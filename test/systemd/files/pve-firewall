@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stub of the pve-firewall command for fw-rollback.sh.
+[ "$1" = status ] && echo "Status: enabled/running" && exit 0
+exit 1

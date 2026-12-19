@@ -1,0 +1,236 @@
+{
+ "acl": [
+  {
+   "path": "/",
+   "propagate": 1,
+   "roleid": "CCAgent",
+   "type": "user",
+   "ugid": "cc-agent@pve"
+  }
+ ],
+ "bridges": [
+  {
+   "active": "1",
+   "comments": null,
+   "iface": "gwout",
+   "ipam": 0,
+   "type": "vnet",
+   "vlanaware": 0
+  },
+  {
+   "active": "1",
+   "comments": null,
+   "iface": "plat",
+   "ipam": 0,
+   "type": "vnet",
+   "vlanaware": 0
+  },
+  {
+   "active": "1",
+   "comments": "claudam:tenant=Upt65v",
+   "iface": "tnUpt65v",
+   "ipam": 0,
+   "type": "vnet",
+   "vlanaware": 0
+  },
+  {
+   "active": "1",
+   "comments": "claudam:tenant=HqxNsP",
+   "iface": "tnHqxNsP",
+   "ipam": 0,
+   "type": "vnet",
+   "vlanaware": 0
+  },
+  {
+   "active": 1,
+   "address": "203.0.113.121",
+   "autostart": 1,
+   "bridge_fd": "0",
+   "bridge_ports": "enp0s2",
+   "bridge_stp": "off",
+   "cidr": "203.0.113.121/26",
+   "families": [
+    "inet"
+   ],
+   "gateway": "203.0.113.126",
+   "iface": "vmbr0",
+   "method": "static",
+   "method6": "manual",
+   "netmask": "26",
+   "priority": 4,
+   "type": "bridge"
+  },
+  {
+   "active": "1",
+   "comments": "claudam:tenant=dJjB9n",
+   "iface": "tndJjB9n",
+   "ipam": 0,
+   "type": "vnet",
+   "vlanaware": 0
+  }
+ ],
+ "pending": {
+  "subnets": {
+   "gwout": [
+    {
+     "cidr": "10.200.1.0/24",
+     "dhcp-range": [],
+     "digest": null,
+     "gateway": "10.200.1.1",
+     "id": "claudam-10.200.1.0-24",
+     "mask": "24",
+     "network": "10.200.1.0",
+     "snat": 1,
+     "subnet": "claudam-10.200.1.0-24",
+     "type": "subnet",
+     "vnet": "gwout",
+     "zone": "claudam"
+    }
+   ],
+   "plat": [
+    {
+     "cidr": "10.221.1.0/24",
+     "dhcp-range": [],
+     "digest": null,
+     "gateway": "10.221.1.1",
+     "id": "claudam-10.221.1.0-24",
+     "mask": "24",
+     "network": "10.221.1.0",
+     "snat": 1,
+     "subnet": "claudam-10.221.1.0-24",
+     "type": "subnet",
+     "vnet": "plat",
+     "zone": "claudam"
+    }
+   ],
+   "tnHqxNsP": [],
+   "tnUpt65v": [],
+   "tndJjB9n": []
+  },
+  "vnets": [
+   {
+    "digest": null,
+    "isolate-ports": 1,
+    "type": "vnet",
+    "vnet": "gwout",
+    "zone": "claudam"
+   },
+   {
+    "digest": null,
+    "type": "vnet",
+    "vnet": "plat",
+    "zone": "claudam"
+   },
+   {
+    "alias": "claudam:tenant=HqxNsP",
+    "digest": null,
+    "type": "vnet",
+    "vnet": "tnHqxNsP",
+    "zone": "claudam"
+   },
+   {
+    "alias": "claudam:tenant=Upt65v",
+    "digest": null,
+    "type": "vnet",
+    "vnet": "tnUpt65v",
+    "zone": "claudam"
+   },
+   {
+    "alias": "claudam:tenant=dJjB9n",
+    "digest": null,
+    "type": "vnet",
+    "vnet": "tndJjB9n",
+    "zone": "claudam"
+   }
+  ],
+  "zones": [
+   {
+    "digest": null,
+    "type": "simple",
+    "zone": "claudam"
+   }
+  ]
+ },
+ "running": {
+  "subnets": {
+   "gwout": [
+    {
+     "cidr": "10.200.1.0/24",
+     "dhcp-range": [],
+     "digest": "3e03de10492806e7c25d53df38e83b9a1a8eb617",
+     "gateway": "10.200.1.1",
+     "id": "claudam-10.200.1.0-24",
+     "mask": "24",
+     "network": "10.200.1.0",
+     "snat": 1,
+     "subnet": "claudam-10.200.1.0-24",
+     "type": "subnet",
+     "vnet": "gwout",
+     "zone": "claudam"
+    }
+   ],
+   "plat": [
+    {
+     "cidr": "10.221.1.0/24",
+     "dhcp-range": [],
+     "digest": "3e03de10492806e7c25d53df38e83b9a1a8eb617",
+     "gateway": "10.221.1.1",
+     "id": "claudam-10.221.1.0-24",
+     "mask": "24",
+     "network": "10.221.1.0",
+     "snat": 1,
+     "subnet": "claudam-10.221.1.0-24",
+     "type": "subnet",
+     "vnet": "plat",
+     "zone": "claudam"
+    }
+   ],
+   "tnHqxNsP": [],
+   "tnUpt65v": [],
+   "tndJjB9n": []
+  },
+  "vnets": [
+   {
+    "digest": "2d4451652a1f89bfabb432ae5e11aa4b95cbc36f",
+    "isolate-ports": 1,
+    "type": "vnet",
+    "vnet": "gwout",
+    "zone": "claudam"
+   },
+   {
+    "digest": "2d4451652a1f89bfabb432ae5e11aa4b95cbc36f",
+    "type": "vnet",
+    "vnet": "plat",
+    "zone": "claudam"
+   },
+   {
+    "alias": "claudam:tenant=HqxNsP",
+    "digest": "2d4451652a1f89bfabb432ae5e11aa4b95cbc36f",
+    "type": "vnet",
+    "vnet": "tnHqxNsP",
+    "zone": "claudam"
+   },
+   {
+    "alias": "claudam:tenant=Upt65v",
+    "digest": "2d4451652a1f89bfabb432ae5e11aa4b95cbc36f",
+    "type": "vnet",
+    "vnet": "tnUpt65v",
+    "zone": "claudam"
+   },
+   {
+    "alias": "claudam:tenant=dJjB9n",
+    "digest": "2d4451652a1f89bfabb432ae5e11aa4b95cbc36f",
+    "type": "vnet",
+    "vnet": "tndJjB9n",
+    "zone": "claudam"
+   }
+  ],
+  "zones": [
+   {
+    "digest": "6cede97e72a33cd97d6f4eba39db3f6f019ae6b3",
+    "type": "simple",
+    "zone": "claudam"
+   }
+  ]
+ }
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run logrotate every 15 minutes (busybox crond, /etc/crontabs/root) so that
+# maxsize in /etc/logrotate.d caps a log between the daily runs (04 section
+# 6.8, 14.9). Alpine's logrotate locks its state file: a run that meets the
+# daily one exits and the next one catches up.
+/usr/sbin/logrotate /etc/logrotate.conf
+exit 0

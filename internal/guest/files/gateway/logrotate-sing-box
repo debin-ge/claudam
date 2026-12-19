@@ -1,0 +1,17 @@
+# sing-box writes about 550 bytes per connection at the default level
+# (04 section 6.8): rotate daily and whenever the file passes 20 MiB, keep
+# 30 compressed files. /etc/periodic/15min/logrotate runs logrotate every
+# 15 minutes so that maxsize takes effect between the daily runs.
+# nodateext: Alpine's logrotate.conf turns dateext on, which names a
+# rotated file by the day and skips a second rotation on the same day.
+/var/log/sing-box.log {
+	daily
+	maxsize 20M
+	rotate 30
+	nodateext
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+}

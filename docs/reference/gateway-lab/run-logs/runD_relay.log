@@ -1,0 +1,28 @@
+# callD.py, 2026-12-08 14:54-14:56 UTC, gateway 512 MiB, work VM 384 MiB
+# platform = sandbox host, reaching gateway eth0:2222 through a qemu hostfwd (source seen by the gateway: 10.0.2.2)
+gw up 65.17033696174622
+work up 6.789770841598511
+--- gw: relay configured rc=0
+config-ok
+ * status: started
+		iifname "eth0" ip saddr 10.0.2.2 tcp dport 2222 accept
+tcp        0      0 0.0.0.0:2222            0.0.0.0:*               LISTEN      
+MemTotal:         478760 kB
+--- work: net + sshd rc=0
+ * status: started
+tcp        0      0 0.0.0.0:22              0.0.0.0:*               LISTEN      
+tcp        0      0 :::22                   :::*                    LISTEN
+R1 platform -> gw:2222 (expect work sshd banner): SSH-2.0-OpenSSH_10.3
+--- R2 work sshd log (expect source 10.210.0.1) rc=0
+Dec  8 14:55:32 localhost auth.info sshd-session[1844]: Connection closed by 10.210.0.1 port 50798 [preauth]
+--- tenant cannot use relay rc=0
+R3 tenant -> 10.210.0.1:2222: [] rc=0
+--- gw sing-box log rc=0
++0000 2026-12-08 14:55:25 INFO inbound/direct[mgmt-in]: tcp server started at 0.0.0.0:2222
++0000 2026-12-08 14:55:32 INFO [1950916155 1ms] inbound/direct[mgmt-in]: inbound connection from 10.0.2.2:37746
++0000 2026-12-08 14:55:32 INFO [1950916155 5ms] outbound/direct[to-work]: outbound connection to 10.210.0.2:22
++0000 2026-12-08 14:55:33 INFO [4164177822 4ms] inbound/redirect[tcp-in]: inbound connection to 10.210.0.1:2222
+--- gw: remove accept rule (grep -c prints 0 remaining rules)
+0
+R4 platform -> gw:2222 without accept rule (expect timeout): FAIL TimeoutError: timed out
+upstream log lines mentioning :22 -> 0

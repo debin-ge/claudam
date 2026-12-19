@@ -1,0 +1,46 @@
+#version:3
+
+auto gwout
+iface gwout
+	address 10.200.1.1/24
+	post-up iptables -t nat -A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+	post-down iptables -t nat -D POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+	post-up iptables -t raw -I PREROUTING -i fwbr+ -j CT --zone 1
+	post-down iptables -t raw -D PREROUTING -i fwbr+ -j CT --zone 1
+	bridge_ports none
+	bridge_stp off
+	bridge_fd 0
+	ip-forward on
+
+auto plat
+iface plat
+	address 10.221.1.1/24
+	post-up iptables -t nat -A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+	post-down iptables -t nat -D POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+	post-up iptables -t raw -I PREROUTING -i fwbr+ -j CT --zone 1
+	post-down iptables -t raw -D PREROUTING -i fwbr+ -j CT --zone 1
+	bridge_ports none
+	bridge_stp off
+	bridge_fd 0
+	ip-forward on
+
+auto tnHqxNsP
+iface tnHqxNsP
+	bridge_ports none
+	bridge_stp off
+	bridge_fd 0
+	alias claudam:tenant=HqxNsP
+
+auto tnUpt65v
+iface tnUpt65v
+	bridge_ports none
+	bridge_stp off
+	bridge_fd 0
+	alias claudam:tenant=Upt65v
+
+auto tndJjB9n
+iface tndJjB9n
+	bridge_ports none
+	bridge_stp off
+	bridge_fd 0
+	alias claudam:tenant=dJjB9n

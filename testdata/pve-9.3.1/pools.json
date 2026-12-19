@@ -1,0 +1,17 @@
+{
+  "path": "/pools",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "poolid": "cc-gw"
+      },
+      {
+        "poolid": "cc-tpl"
+      },
+      {
+        "poolid": "cc-work"
+      }
+    ]
+  }
+}

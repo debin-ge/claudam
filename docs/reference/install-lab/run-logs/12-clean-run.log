@@ -1,0 +1,26 @@
+== clean run of both items on a fresh VM (2026-12-17T10:18:58Z), guest arm64, direct network
+start:        rx_bytes 36609804 disk_used_mb 1973 
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 19, "stage": "verify", "state": "done"} (status calls: 5)
+after nodejs: rx_bytes 112728194 disk_used_mb 2239 
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 39, "stage": "verify", "state": "done"} (status calls: 9)
+after meridian: rx_bytes 380101670 disk_used_mb 2821 
+--- stdout
+0:0 /usr/local/bin
+0:0 /usr/local/lib
+0:0 /usr/local/bin/node
+v26.15.0
+12.2.3
+1.98.0
+2.1.351 (Claude Code)
+. .. .bashrc .npm .profile .ssh 
+1	/root/.npm
+no meridian left running
+1.98.0
+2.1.351 (Claude Code)
+meridian came up after 1s
+npm warn using --force Recommended protections disabled.
+/usr/local/bin/meridian
+/usr/local/bin/claude
+passwordauthentication no

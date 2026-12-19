@@ -1,0 +1,8 @@
+2: enp0s2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master vmbr0 state forwarding priority 32 cost 100 
+9: tap900i0: <BROADCAST,MULTICAST,PROMISC,UP,LOWER_UP> mtu 1500 master fwbr900i0 state forwarding priority 32 cost 2 
+11: fwpr900p0@fwln900i0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master plat state forwarding priority 32 cost 2 
+12: fwln900i0@fwpr900p0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master fwbr900i0 state forwarding priority 32 cost 2 
+13: veth9001i0@enp0s2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master plat state forwarding priority 32 cost 2 
+14: veth9002i0@enp0s2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master gwout state forwarding priority 32 cost 2 
+15: veth9003i0@enp0s2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master tnHqxNsP state forwarding priority 32 cost 2 
+16: veth9004i0@enp0s2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master tnHqxNsP state forwarding priority 32 cost 2 

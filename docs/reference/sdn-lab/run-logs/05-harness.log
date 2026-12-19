@@ -1,0 +1,236 @@
+# rehearse.sh harness, agent code at 831f799 (merge of main 536eece), 2026-12-18
+== 20:03:51 push scripts, stand-ins up
+      VMID NAME                 STATUS     MEM(MiB)   BOOTDISK(GiB) PID       
+       900 cc-ap                running    64                 0.00 3567      
+       901 cc-gw-HqxNsP         running    64                 0.00 3792      
+== 20:05:01 namespaces
+namespaces set up (access point on ccplat)
+== 20:05:02 two reloads (ifreload -a) to accumulate post-up copies as on the real host
+-P POSTROUTING ACCEPT
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-P PREROUTING ACCEPT
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+== 20:05:08 capture before
+captured /root/sdnlab/before
+== 20:05:13 probe before
+fwpr900p0 master ccplat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+kernel bridges: ccplat fwbr900i0 fwbr901i0 fwbr901i1 gwout tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: fwpr900p0 veth9001i0 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 
+veth9001i0 master ccplat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat ifindex 4 addr 10.221.1.1/24 
+plat absent
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+== 20:05:17 migrate (harness)
+$ ./sdnrehearse -node pve01 -token-file /root/rehearse-token -fingerprint <8006> -public-address 203.0.113.121 -dry-run
+== before
+zone cczone type=simple
+vnet ccplat zone=cczone alias="" isolate-ports=
+  subnet cczone-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet gwout zone=cczone alias="" isolate-ports=1
+  subnet cczone-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet tnHqxNsP zone=cczone alias="cc:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=cczone alias="cc:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=cczone alias="cc:tenant=dJjB9n" isolate-ports=
+bridge ccplat 10.221.1.1/24 fe80::f8d9:76ff:fef9:d4a3/64
+bridge gwout 10.200.1.1/24 fe80::d4e8:9cff:fe00:9023/64
+bridge tnHqxNsP fe80::fa:21ff:fe74:7b90/64
+bridge tnUpt65v fe80::445a:f7ff:fefa:9f18/64
+bridge tndJjB9n fe80::2c7e:d9ff:fe4c:25c3/64
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64
+== the transaction
+ 1 POST   zones type=simple zone=claudam
+ 2 DELETE vnets/gwout/subnets/cczone-10.200.1.0-24 
+ 3 PUT    vnets/gwout zone=claudam
+ 4 POST   vnets/gwout/subnets gateway=10.200.1.1 snat=1 subnet=10.200.1.0/24 type=subnet
+ 5 PUT    vnets/tnHqxNsP alias=claudam:tenant=HqxNsP zone=claudam
+ 6 PUT    vnets/tnUpt65v alias=claudam:tenant=Upt65v zone=claudam
+ 7 PUT    vnets/tndJjB9n alias=claudam:tenant=dJjB9n zone=claudam
+ 8 DELETE vnets/ccplat/subnets/cczone-10.221.1.0-24 
+ 9 DELETE vnets/ccplat 
+10 POST   vnets vnet=plat zone=claudam
+11 POST   vnets/plat/subnets gateway=10.221.1.1 snat=1 subnet=10.221.1.0/24 type=subnet
+12 DELETE zones/cczone 
+VNets checked in the dry-run: ccplat gwout tnHqxNsP tnUpt65v tndJjB9n plat; bridges after: present gwout tnHqxNsP tnUpt65v tndJjB9n plat, absent ccplat
+exit 0
+$ ./sdnrehearse -node pve01 -token-file /root/rehearse-token -fingerprint <8006> -public-address 203.0.113.121
+== before
+zone cczone type=simple
+vnet ccplat zone=cczone alias="" isolate-ports=
+  subnet cczone-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet gwout zone=cczone alias="" isolate-ports=1
+  subnet cczone-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet tnHqxNsP zone=cczone alias="cc:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=cczone alias="cc:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=cczone alias="cc:tenant=dJjB9n" isolate-ports=
+bridge ccplat 10.221.1.1/24 fe80::f8d9:76ff:fef9:d4a3/64
+bridge gwout 10.200.1.1/24 fe80::d4e8:9cff:fe00:9023/64
+bridge tnHqxNsP fe80::fa:21ff:fe74:7b90/64
+bridge tnUpt65v fe80::445a:f7ff:fefa:9f18/64
+bridge tndJjB9n fe80::2c7e:d9ff:fe4c:25c3/64
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64
+== the transaction
+ 1 POST   zones type=simple zone=claudam
+ 2 DELETE vnets/gwout/subnets/cczone-10.200.1.0-24 
+ 3 PUT    vnets/gwout zone=claudam
+ 4 POST   vnets/gwout/subnets gateway=10.200.1.1 snat=1 subnet=10.200.1.0/24 type=subnet
+ 5 PUT    vnets/tnHqxNsP alias=claudam:tenant=HqxNsP zone=claudam
+ 6 PUT    vnets/tnUpt65v alias=claudam:tenant=Upt65v zone=claudam
+ 7 PUT    vnets/tndJjB9n alias=claudam:tenant=dJjB9n zone=claudam
+ 8 DELETE vnets/ccplat/subnets/cczone-10.221.1.0-24 
+ 9 DELETE vnets/ccplat 
+10 POST   vnets vnet=plat zone=claudam
+11 POST   vnets/plat/subnets gateway=10.221.1.1 snat=1 subnet=10.221.1.0/24 type=subnet
+12 DELETE zones/cczone 
+VNets checked in the dry-run: ccplat gwout tnHqxNsP tnUpt65v tndJjB9n plat; bridges after: present gwout tnHqxNsP tnUpt65v tndJjB9n plat, absent ccplat
+== applied in 18s
+zone claudam type=simple
+vnet gwout zone=claudam alias="" isolate-ports=1
+  subnet claudam-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet plat zone=claudam alias="" isolate-ports=
+  subnet claudam-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet tnHqxNsP zone=claudam alias="claudam:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=claudam alias="claudam:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=claudam alias="claudam:tenant=dJjB9n" isolate-ports=
+bridge gwout 10.200.1.1/24 fe80::d4e8:9cff:fe00:9023/64
+bridge plat 10.221.1.1/24 fe80::445a:cfff:fe60:c60e/64
+bridge tnHqxNsP fe80::fa:21ff:fe74:7b90/64
+bridge tnUpt65v fe80::445a:f7ff:fefa:9f18/64
+bridge tndJjB9n fe80::2c7e:d9ff:fe4c:25c3/64
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64
+== verified
+exit 0
+== 20:05:41 capture after
+captured /root/sdnlab/after
+== 20:05:45 probe after (access point still configured on ccplat)
+fwpr900p0 master ccplat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+kernel bridges: ccplat fwbr900i0 fwbr901i0 fwbr901i1 gwout plat tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: fwpr900p0 veth9001i0 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+veth9001i0 master ccplat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat ifindex 4 addr 10.221.1.1/24 
+plat ifindex 25 addr 10.221.1.1/24 
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+== 20:05:50 move the access point to plat (PUT config net0 ...,bridge=plat while it runs)
+{"data":null}
+net0: virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1
+qmpstatus: paused
+status: running
+fwpr900p0 master plat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+veth9001i0 moved to plat
+kernel bridges: ccplat fwbr900i0 fwbr901i0 fwbr901i1 gwout plat tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 linkdown 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+veth9001i0 master plat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat ifindex 4 addr 10.221.1.1/24 
+plat ifindex 25 addr 10.221.1.1/24 
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: FAIL (0 received)
+ping apns -> 203.0.113.126: FAIL (0 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+== 20:06:15 capture moved
+captured /root/sdnlab/moved
+== 20:06:19 one more SDN apply without changes
++ POST /cluster/sdn/lock 
+  ok (0.1 s)
++ PUT /cluster/sdn {"lock-token": "<token>", "release-lock": 1}
+  ok (0.2 s)
+  apply task UPID:pve01:00001696:0000B2E0:6B25923B:reloadnetworkall::cc-agent@pve!agent: (returned after 0.2 s)
+  reloadnetworkall: OK
+    pve01: reloading network config
+    info: executing /usr/bin/dpkg -l ifupdown2
+    TASK OK
+  srvreload UPID:pve01:000016E4:0000B6ED:6B259246:srvreload:networking:root@pam:: OK
+    TASK OK
+  apply and reload took 15.4 s
+fwpr900p0 master plat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+kernel bridges: fwbr900i0 fwbr901i0 fwbr901i1 gwout plat tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+veth9001i0 master plat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat absent
+plat ifindex 25 addr 10.221.1.1/24 
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+-P POSTROUTING ACCEPT
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+conntrack-zone rules: 9
+== 20:06:42 capture final
+captured /root/sdnlab/final
+== 20:06:47 done

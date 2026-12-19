@@ -1,0 +1,14 @@
+{
+  "path": "/cluster/firewall/aliases",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "cidr": "203.0.113.121",
+        "digest": "faa20774ab435ece60a33d7088b7d685aacc527e",
+        "ipversion": 4,
+        "name": "local_network"
+      }
+    ]
+  }
+}

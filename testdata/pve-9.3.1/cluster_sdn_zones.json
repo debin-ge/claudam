@@ -1,0 +1,13 @@
+{
+  "path": "/cluster/sdn/zones",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "digest": "1a25e4c2954a9e739e7858db51d75d04a626dcab",
+        "type": "simple",
+        "zone": "cczone"
+      }
+    ]
+  }
+}

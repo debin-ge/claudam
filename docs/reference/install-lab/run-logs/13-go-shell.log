@@ -1,0 +1,39 @@
+== 1 start lab-sleep: the script sleeps 20 s; the exec must end at once
+   exec {"_polls": 2, "_seconds": 0.5, "exitcode": 0, "exited": true}
+{"State":"started","Stage":"","Exit":0,"Seconds":-1,"Tail":""}
+== 2 start again while it runs
+   exec {"_polls": 2, "_seconds": 0.6, "exitcode": 0, "exited": true}
+{"State":"running","Stage":"","Exit":0,"Seconds":-1,"Tail":""}
+== 3 status while it runs
+   exec {"_polls": 2, "_seconds": 0.61, "exitcode": 0, "exited": true}
+{"State":"running","Stage":"","Exit":0,"Seconds":2,"Tail":""}
+== 4 status after 25 s
+   exec {"_polls": 2, "_seconds": 0.55, "exitcode": 0, "exited": true}
+{"State":"done","Stage":"verify","Exit":0,"Seconds":20,"Tail":""}
+== 5 start after done: answers done, runs nothing
+   exec {"_polls": 1, "_seconds": 0.11, "exitcode": 0, "exited": true}
+{"State":"done","Stage":"verify","Exit":0,"Seconds":20,"Tail":""}
+   exec {"_polls": 1, "_seconds": 0.11, "exitcode": 0, "exited": true}
+1
+700 root /var/lib/cc-install
+700 root /var/log/cc-install
+600 root /var/log/cc-install/lab-sleep.1.log
+== 6 start lab-reboot (sleeps 1000 s), then reset the VM while it runs
+   exec {"_polls": 2, "_seconds": 0.53, "exitcode": 0, "exited": true}
+{"State":"started","Stage":"","Exit":0,"Seconds":-1,"Tail":""}
+   exec {"_polls": 1, "_seconds": 0.11, "exitcode": 0, "exited": true}
+{"State":"running","Stage":"","Exit":0,"Seconds":4,"Tail":""}
+up
+== 7 status after the reset
+   exec {"_polls": 1, "_seconds": 0.1, "exitcode": 0, "exited": true}
+{"State":"absent","Stage":"","Exit":0,"Seconds":-1,"Tail":""}
+== 8 start again: runs the whole item again, which sees its marker and ends
+   exec {"_polls": 1, "_seconds": 0.1, "exitcode": 0, "exited": true}
+{"State":"started","Stage":"","Exit":0,"Seconds":-1,"Tail":""}
+   exec {"_polls": 1, "_seconds": 0.11, "exitcode": 0, "exited": true}
+{"State":"done","Stage":"verify","Exit":0,"Seconds":0,"Tail":""}
+   exec {"_polls": 1, "_seconds": 0.11, "exitcode": 0, "exited": true}
+=== cc-install lab-reboot revision 1 started 2026-12-17T11:25:16Z
+=== cc-install lab-reboot revision 1 started 2026-12-17T11:25:34Z
+second run
+=== cc-install lab-reboot revision 1: done (verify, exit 0)

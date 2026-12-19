@@ -1,0 +1,56 @@
+== meridian without a login (2026-12-17T10:16:31Z), 1.98.0
+--- stdout
+-- status before start
+exit 1
+-- --version / --help
+1.98.0
+exit 0
+mem used before: 386 MiB
+-- came up after 1s
+MERIDIAN  ● Offline
+
+  ANTHROPIC_BASE_URL=http://127.0.0.1:3456
+  internal · port 3456
+
+LAST 24 HOURS
+
+  Requests             0  no errors
+  Tokens Out           0  0 in
+  Cache Hit           0%  prompt cache
+  Est. API Value   $0.00  list prices
+  Median Response      —  p95 —
+status exit 0
+/health -> 503 {"status":"unhealthy","version":"1.98.0","backend":"claude","upstream":{"claude":{"state":"ok","since":"2026-12-17T10:16:32.634Z","failingSince":null,"consecutiveFailures":0,"lastReachedAt":null,"lastFailureAt":null,"lastErrorKind":null,"holdUntil":null,"override":null}},"build":{"source":"npm","ver
+/livez -> 200 ok 
+/readyz -> 503 [-]profiles failed: no profiles configured readyz check failed 
+/ -> 200 <!DOCTYPE html> <html lang="en"> <head> <meta charset="utf-8"> <meta name="viewport" content="width=device-width, initial-scale=1"> <title>Meridian</title> <link rel="icon" type="image/svg+xml" href="/telemetry/icon.svg"> <style>      :root {     /* Cool-gray neutral palette. High contrast, surface/
+/v1/models -> 200 {"object":"list","data":[{"id":"claude-sonnet-5-5","object":"model","created":1797502594,"owned_by":"anthropic","display_name":"Claude Sonnet 5.5","context_window":1000000,"capabilities":{"batch":{"supported":true},"citations":{"supported":true},"code_execution":{"supported":true},"context_managemen
+LISTEN 0      511        127.0.0.1:3456      0.0.0.0:*    users:(("node-MainThread",pid=1683,fd=21))
+mem used while running: 430 MiB
+116340 node /usr/local/bin/meridian
+-- log
+[33m⚠ Could not verify Claude auth status. If requests fail, run: claude login[0m
+Meridian running at http://127.0.0.1:3456
+Telemetry dashboard: http://127.0.0.1:3456/telemetry
+Model pins: fable=claude-fable-5-1 opus=claude-opus-5-5 sonnet=claude-sonnet-5-5 haiku=claude-haiku-5-5
+GPT models: claude (no ChatGPT credential source)
+Claude executable: /usr/local/bin/claude (resolved via path-lookup)
+
+Point any Anthropic-compatible tool at this endpoint:
+  ANTHROPIC_API_KEY=x ANTHROPIC_BASE_URL=http://127.0.0.1:3456
+[PROXY] Claude auth status for the default account exited with code 1 reporting loggedIn: false; login required
+status after stop: exit 0
+ls: cannot access '/root/.config/meridian': No such file or directory
+/root/.cache/meridian:
+total 8
+drwx------ 2 root root 4096 Dec 17 10:16 .
+drwx------ 3 root root 4096 Dec 17 10:16 ..
+
+/root/.claude:
+total 12
+drwxr-xr-x 3 root root 4096 Dec 17 10:16 .
+drwx------ 6 root root 4096 Dec 17 10:16 ..
+drwxr-xr-x 2 root root 4096 Dec 17 10:16 backups
+--- stderr
+Error: no Meridian instance is listening on http://127.0.0.1:3456.
+  Start one with: meridian

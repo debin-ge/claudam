@@ -1,0 +1,56 @@
+gw QGA up 85.23186492919922
+work QGA up 5.365652561187744 total 93
+--- gw idle @ 256 MiB rc=0
+MemTotal:         221096 kB
+79.72 2.73
+ * status: started
+mem total=216 used=43 free=54 cache=119 avail=161
+sing-box pid=1836 VmHWM:    56844 kB VmRSS:    56592 kB 
+conntrack=0 TCP: inuse 3 orphan 0 tw 0 alloc 3 mem 0
+AnonPages:          8880 Mapped:            51524 Slab:              21348 SUnreclaim:        14136 KernelStack:        1328 PageTables:         1252 
+oom=0
+--- work net rc=0
+ok
+--- work rechecks rc=0
+R1 tcp by ip http code : 301 1.1.1.1
+R2 trace via https ip  : 
+R3 AAAA answers        : 0
+R3b A answers          : 0
+R4 udp ntp:
+2026-12-08T12:29:37Z Disabled control of system clock
+2026-12-08T12:29:47Z No suitable source for synchronisation
+--- work: start 1x300 held connections rc=0
+started
+hold server: open 300
+--- gw @ 256 MiB with ~300 conns rc=0
+mem total=216 used=65 free=31 cache=120 avail=140
+sing-box pid=1836 VmHWM:    69496 kB VmRSS:    69496 kB 
+conntrack=626 TCP: inuse 603 orphan 0 tw 7 alloc 603 mem 0
+AnonPages:         18428 Mapped:            54860 Slab:              34536 SUnreclaim:        26208 KernelStack:        1360 PageTables:         1280 
+oom=0
+--- work side rc=0
+Mem:            719          64         622           3          33         582
+1
+--- work: start 3x300 held connections rc=0
+started
+hold server: open 679
+--- gw @ 256 MiB with ~900 conns rc=0
+mem total=216 used=93 free=7 cache=116 avail=112
+sing-box pid=1836 VmHWM:    82036 kB VmRSS:    82036 kB 
+conntrack=1909 TCP: inuse 1361 orphan 0 tw 195 alloc 1361 mem 0
+AnonPages:         30840 Mapped:            54988 Slab:              49840 SUnreclaim:        42360 KernelStack:        1376 PageTables:         1308 
+oom=0
+--- work side rc=0
+Mem:            719          72         612           3          34         573
+3
+--- gw @ 256 MiB after bulk rc=0
+mem total=216 used=67 free=35 cache=114 avail=138
+sing-box pid=1836 VmHWM:    82204 kB VmRSS:    82204 kB 
+conntrack=1264 TCP: inuse 3 orphan 0 tw 1 alloc 3 mem 0
+AnonPages:         31008 Mapped:            55068 Slab:              20592 SUnreclaim:        15476 KernelStack:        1376 PageTables:         1308 
+oom=0
+ * status: started
++0000 2026-12-08 12:33:08 [36mINFO[0m [[38;5;132m2953657204[0m 2ms] inbound/redirect[tcp-in]: inbound connection to 203.0.113.10:80
++0000 2026-12-08 12:33:08 [36mINFO[0m [[38;5;132m2953657204[0m 7ms] outbound/socks[exit]: outbound connection to 203.0.113.10:80
+--- work rc=0
+final check:

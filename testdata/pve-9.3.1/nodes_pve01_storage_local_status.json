@@ -1,0 +1,16 @@
+{
+  "path": "/nodes/pve01/storage/local/status",
+  "status": 200,
+  "body": {
+    "data": {
+      "active": 1,
+      "avail": 422479962112,
+      "content": "backup,vztmpl,iso,import,images",
+      "enabled": 1,
+      "shared": 0,
+      "total": 465597493248,
+      "type": "dir",
+      "used": 19391299584
+    }
+  }
+}

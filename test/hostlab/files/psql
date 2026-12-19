@@ -1,0 +1,8 @@
+#!/bin/sh
+# hostlab: with /run/hostlab/fault-import, the import in one transaction
+# fails at its very end (after the whole dump ran), once.
+case " $* " in
+*" --single-transaction "*)
+	if [ -e /run/hostlab/fault-import ]; then rm -f /run/hostlab/fault-import; exec /usr/bin/psql "$@" -c 'SELECT hostlab_fault_injected()'; fi ;;
+esac
+exec /usr/bin/psql "$@"

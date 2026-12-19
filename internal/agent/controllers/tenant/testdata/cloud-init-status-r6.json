@@ -1,0 +1,48 @@
+...{
+  "boot_status_code": "enabled-by-generator",
+  "datasource": "nocloud",
+  "detail": "DataSourceNoCloud [seed=/dev/sr0]",
+  "errors": [],
+  "extended_status": "degraded done",
+  "init": {
+    "errors": [],
+    "finished": 9.64,
+    "recoverable_errors": {
+      "DEPRECATED": [
+        "'user' of type string is deprecated in 22.2 and scheduled to be removed in 27.2. Use 'users' list instead."
+      ]
+    },
+    "start": 8.23
+  },
+  "init-local": {
+    "errors": [],
+    "finished": 6.55,
+    "recoverable_errors": {},
+    "start": 5.76
+  },
+  "last_update": "Thu, 01 Jan 1970 00:00:11 +0000",
+  "modules-config": {
+    "errors": [],
+    "finished": 11.14,
+    "recoverable_errors": {},
+    "start": 10.69
+  },
+  "modules-final": {
+    "errors": [],
+    "finished": 11.72,
+    "recoverable_errors": {
+      "DEPRECATED": [
+        "'user' of type string is deprecated in 22.2 and scheduled to be removed in 27.2. Use 'users' list instead."
+      ]
+    },
+    "start": 11.53
+  },
+  "recoverable_errors": {
+    "DEPRECATED": [
+      "'user' of type string is deprecated in 22.2 and scheduled to be removed in 27.2. Use 'users' list instead.",
+      "'user' of type string is deprecated in 22.2 and scheduled to be removed in 27.2. Use 'users' list instead."
+    ]
+  },
+  "stage": null,
+  "status": "done"
+}

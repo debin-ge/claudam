@@ -1,0 +1,2284 @@
+openapi: 3.1.0
+info:
+  title: claudam-control API
+  version: "1"
+  description: |
+    claudam-control's API for the operator (docs/03-protocol-and-api.md §4).
+    Listens on http://127.0.0.1:7080 only. Requires `Authorization: Bearer <token>` and a `Host`
+    header of one of two classes (03 §4.1): a local name (CLAUDAM_LOCAL_HOSTS, default `127.0.0.1:7080`,
+    `localhost:7080`; reached on the computer itself or through an SSH port forward) takes the admin
+    token and sessions; a public name (CLAUDAM_PUBLIC_HOSTS, the web admin's address) takes sessions only:
+    the admin token there answers 401 Unauthorized and is audited. Any other Host answers 403. No CORS
+    headers are sent.
+    The token is the admin token (admin.token, every route on a local name) or a web admin session token
+    (`cls_…`; an operate session from POST /api/v1/session with the password and a one-time code on a
+    public name, a read session from POST /api/v1/session/read with the admin token on a local name;
+    03 §4.9). Cookies are never read. A session may call only
+    the routes its tier opens (11 §6): reads, the session routes, and the three tiers of changes
+    (the root password and the login private key are in the second); the admin-only routes answer 403 Forbidden with
+    details.reason NotOpenToSessions;
+    a `read` session calling a change or a credentials route gets details.reason ReadScope.
+    The root password, the login private key and every tier 3 route want a one-time code entered in the
+    last 5 minutes (login or POST /api/v1/session/reauth); otherwise 403 Forbidden with details.reason
+    ReauthRequired. The admin token is not asked for one.
+    Checks run in this order: Host header, authentication, the session allow-list, reauthentication,
+    read-only, then the body is read. The audit records the source address of each request (`local` on
+    a local name). Every answer carries `Cache-Control: no-store` and
+    `X-Content-Type-Options: nosniff`.
+    Mutating requests answer 503 `ReadOnly` while the epoch does not match or after an agent
+    refused this controller (StaleController/UnknownController; until the next takeover), and
+    409 `HostWriteBlocked` for a host stopped after a reconciliation conflict.
+    The API never returns proxy passwords, key-directory content, SSH private keys,
+    platform private keys, the tenants' access point host private keys or host root
+    passwords; the work VM password is returned only by `GET /api/v1/tenants/{id}/credentials`, and the
+    login private key the platform generated for a tenant (08 rule 5.18) only by
+    `GET /api/v1/tenants/{id}/credentials/access-key`.
+servers:
+  - url: http://127.0.0.1:7080
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, description: "The admin token, or a session token cls_… (03 §4.9)"}
+  parameters:
+    Host:
+      name: h
+      in: path
+      required: true
+      schema: {type: string}
+    TenantId:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    Limit: {name: limit, in: query, schema: {type: integer}}
+    After: {name: after, in: query, schema: {type: string}}
+    PageLimit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    Before: {name: before, in: query, description: The previous page's nextBefore, schema: {type: integer, minimum: 1}}
+  schemas:
+    BackupRemote:
+      type: object
+      properties:
+        endpoint: {type: string}
+        region: {type: string}
+        bucket: {type: string}
+        prefix: {type: string}
+        pathStyle: {type: boolean}
+        accessKeyId: {type: string}
+        secretSet: {type: boolean}
+        version: {type: integer}
+        updatedAt: {type: string}
+        lastAt: {type: [string, "null"]}
+        lastResult: {type: [string, "null"]}
+        lastObject: {type: [string, "null"]}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [ReadOnly, HostWriteBlocked, IdempotencyKeyReused, Unauthorized, Forbidden, NotFound,
+                ConfirmationRequired, Conflict, Internal, SchemaUnknownField, SchemaMissingField, SchemaInvalidValue,
+                ImmutableFieldChanged, InvariantViolation, UniquenessConflict, ActionNotAllowed, TemplateInUse, Unavailable,
+                RateLimited, PreconditionFailed]
+            message: {type: string}
+            details: {type: object, additionalProperties: true}
+    Session:
+      type: object
+      description: A web admin session (03 §4.9). The token itself is only in the login answer.
+      properties:
+        id: {type: string, description: Public id (not a credential)}
+        actor: {type: string, enum: [admin]}
+        scope: {type: string, enum: [operate, read]}
+        auth: {type: string, enum: [password, token], description: "password: an operate session from the password and a one-time code; token: a read session from the admin token"}
+        label: {type: string, description: Untrusted text given at login}
+        createdAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time, description: "createdAt + CLAUDAM_SESSION_MAX (operate) or CLAUDAM_READ_SESSION_MAX (read)"}
+        idleExpiresAt: {type: string, format: date-time, description: "last use + CLAUDAM_SESSION_IDLE (operate) or CLAUDAM_READ_SESSION_IDLE (read)"}
+        reauthUntil: {type: [string, "null"], format: date-time, description: "The last one-time code + 5 minutes: until then the routes that want reauthentication answer; null for a read session"}
+    Event:
+      type: object
+      properties:
+        id: {type: integer, description: Arrival order (03 §4.2), not time order}
+        time: {type: string, format: date-time}
+        level: {type: string, enum: [Info, Warning, Critical]}
+        code: {type: string}
+        host: {type: string, description: Absent for control-plane events without a host}
+        resource:
+          type: object
+          properties:
+            kind: {type: string}
+            name: {type: string}
+        message: {type: string, description: Untrusted text}
+        details: {type: object, additionalProperties: true}
+        acknowledgedAt: {type: [string, "null"], format: date-time, description: When it was marked seen (03 §4.9)}
+    AuditEntry:
+      type: object
+      properties:
+        id: {type: integer}
+        at: {type: string, format: date-time}
+        actor: {type: string, description: "token or session:<session id>; empty on records older than sessions"}
+        source: {type: string, description: "The source address, or local on a local name (03 §4.9); empty on records older than M12"}
+        method: {type: string}
+        path: {type: string}
+        target:
+          oneOf:
+            - {type: "null"}
+            - {type: object, properties: {kind: {type: string}, name: {type: string}}}
+        status: {type: integer}
+        errorCode: {type: [string, "null"]}
+        summary: {description: The request body as audited (secrets removed, 03 §4.1); null when none}
+        digest: {type: string, description: "sha256:<hex> of summary as recorded; empty when there was no body"}
+    BackupRecord:
+      type: object
+      properties:
+        id: {type: integer}
+        at: {type: string, format: date-time}
+        file: {type: string, description: The file name without its directory; empty when the backup failed before writing one}
+        sizeBytes: {type: integer}
+        sha256: {type: string}
+        result: {type: string, description: ok or the error}
+        epoch: {type: integer}
+        remote:
+          description: The upload of this backup (08 §2.16); null when it was never uploaded
+          oneOf:
+            - {type: "null"}
+            - type: object
+              properties:
+                at: {type: string, format: date-time}
+                result: {type: string, description: ok or the error's first line}
+    ActionRecord:
+      type: object
+      description: As GET /api/v1/actions/{id}, plus issuedAt and finishedAt
+      properties:
+        id: {type: string}
+        host: {type: string}
+        kind: {type: string}
+        target: {type: object, properties: {kind: {type: string}, name: {type: string}}}
+        state: {type: string}
+        reason: {type: string}
+        result: {description: "The agent's result; null before it"}
+        issuedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        finishedAt: {type: [string, "null"], format: date-time}
+    ProxyHistoryEntry:
+      type: object
+      properties:
+        id: {type: integer}
+        at: {type: string, format: date-time}
+        from: {type: string, description: Empty on the import row}
+        to: {type: string}
+        tenant: {type: [string, "null"], description: The tenant it was given to then}
+        reason: {type: string}
+        details: {description: What the verdict was based on (address, result, generation); never a password}
+    SessionListItem:
+      type: object
+      properties:
+        id: {type: string}
+        scope: {type: string, enum: [operate, read]}
+        label: {type: string, description: Untrusted text given at login}
+        actor: {type: string, enum: [admin]}
+        createdAt: {type: string, format: date-time}
+        lastUsedAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        idleExpiresAt: {type: string, format: date-time}
+        userAgent: {type: string, description: Untrusted text}
+        current: {type: boolean, description: The session making the request}
+    ProxySwap:
+      type: object
+      description: The host's proxy swap breaker (03 §4.5)
+      properties:
+        suspended: {type: boolean}
+        failStreak: {type: integer}
+    Host:
+      type: object
+      description: A host (03 §4.3)
+      properties:
+        name: {type: string}
+        address: {type: string}
+        sshPort: {type: integer}
+        hostNumber: {type: integer}
+        wanBridge: {type: string}
+        phase:
+          type: string
+          description: Registered, Enrolling, EnrollFailed, then the HostConfig phase (GET /api/v1/meta controlPhases)
+        connection: {type: string, enum: [Online, Stale, Offline]}
+        cordoned: {type: boolean}
+        schedulable: {type: boolean}
+        unschedulableReasons: {type: array, items: {type: string}}
+        enrollment:
+          type: object
+          properties:
+            step: {type: string}
+            error: {type: [string, "null"]}
+            running: {type: boolean}
+        sshHostKeyFingerprints: {type: array, items: {type: string}}
+        pveCertFingerprint: {type: string}
+        agent:
+          type: object
+          properties:
+            version: {type: string}
+            schemaRevision: {type: integer}
+            certPin: {type: string}
+            storeId: {type: string}
+            lastContactAt: {type: [string, "null"], format: date-time}
+            bootId: {type: string}
+            writeBlockedReason: {type: [string, "null"]}
+            tooOldFor:
+              type: array
+              items:
+                type: object
+                properties:
+                  kind: {type: string}
+                  name: {type: string}
+                  minSchemaRevision: {type: integer}
+        writeBlocked: {type: [string, "null"], description: "Why writes to the host are stopped (409 HostWriteBlocked), null if they are not"}
+        proxySwap: {$ref: "#/components/schemas/ProxySwap"}
+        firewallConfirm:
+          type: object
+          description: The firewall confirmation flow (03 §3.3); in this process's memory only, empty after a restart
+          properties:
+            running: {type: boolean}
+            attempt: {type: integer, description: 0 when not running}
+            confirmedBy:
+              type: string
+              enum: [external, local]
+              description: >-
+                How this control plane confirms a transaction: external, or local when CLAUDAM_EXTERNAL_CHECKS=off
+                (the probes run from the host itself; 03 §3.3, 08 rule 1.17)
+        agentUpgrade:
+          type: object
+          description: An agent upgrade (03 §3.4); in this process's memory only, empty after a restart
+          properties:
+            running: {type: boolean}
+            version: {type: [string, "null"]}
+        config:
+          type: [object, "null"]
+          description: null before the first PATCH config
+          properties:
+            generation: {type: integer}
+            spec: {type: object}
+            status: {oneOf: [{$ref: "#/components/schemas/HostConfigStatus"}, {type: "null"}]}
+        capacity:
+          type: [object, "null"]
+          description: The scheduler's view (cores, MiB, GiB per storage); null without a capacity report
+          properties:
+            cpu: {oneOf: [{$ref: "#/components/schemas/CapacityUsage"}, {type: "null"}]}
+            memory: {oneOf: [{$ref: "#/components/schemas/CapacityUsage"}, {type: "null"}]}
+            storage:
+              type: object
+              additionalProperties: {$ref: "#/components/schemas/CapacityUsage"}
+            slotsFree: {type: integer}
+            tenantsFit: {type: integer}
+        facts: {type: [object, "null"], description: "Read from the agent only with ?facts=1 (up to 10 s); null otherwise"}
+    CapacityUsage:
+      type: object
+      description: One capacity dimension as the scheduler sees it
+      properties:
+        limit: {type: integer}
+        used: {type: integer, description: The VMs that exist (reported by the agent)}
+        pending: {type: integer, description: Declared VMs not created yet}
+    HistoryEntry:
+      type: object
+      properties:
+        id: {type: integer, description: "Pages GET /api/v1/tenants/{id}/history with before"}
+        at: {type: string, format: date-time}
+        from: {type: string}
+        to: {type: string}
+        reason: {type: string}
+        generation: {type: [integer, "null"]}
+    ActionRef:
+      type: object
+      properties:
+        actionId: {type: string}
+        state: {type: string}
+    Confirm:
+      type: object
+      required: [confirm]
+      properties:
+        confirm: {type: string, description: Name of the object}
+    Access:
+      type: object
+      description: >-
+        A tenant's way in through the host's access point (03 §4.6). state is the agent's account state
+        (Active, Pending, Failed, Inactive) when the control plane declared the account; NoKey without a
+        registered key; NoAccessPoint when the host has no access point that is not purged and Present, or the
+        tenant is not scheduled. Inactive with a control-plane reason when the key is registered but the tenant
+        has no account: PendingDeletion, Deleting, NotDelivered, WaitingForHostKey, NoPlatformKey (checked in
+        this order). Pending with reason AgentTooOld when the access point is not sent because the agent's
+        schema revision is too old; Pending with an empty reason while the agent has not reported the account.
+        port, login and knownHosts are present once the access point is declared; externalCheck only while the
+        account is Active.
+      properties:
+        key:
+          type: [object, "null"]
+          properties:
+            type: {type: string}
+            fingerprint: {type: string, description: "SHA256:…"}
+            comment: {type: string}
+            setAt: {type: string, format: date-time}
+            source:
+              type: string
+              enum: [generated, registered]
+              description: >-
+                generated: the platform generated the key pair (08 rule 5.18); registered: registered with PUT
+                access-key, or brought back by a takeover
+            privateKeyStored: {type: boolean, description: GET credentials/access-key can return the private key}
+        state: {type: string, enum: [Active, Pending, Failed, Inactive, NoKey, NoAccessPoint]}
+        reason: {type: string}
+        port: {type: [integer, "null"], description: basePort + slot}
+        login: {type: [string, "null"], description: "ssh -p <port> <id>@<host address>"}
+        knownHosts: {type: [string, "null"], description: "[<host address>]:<port> ssh-ed25519 … (this tenant's own host key)"}
+        externalCheck:
+          type: [object, "null"]
+          properties:
+            result: {type: string, enum: [Pass, Unreachable, HostKeyMismatch, Inconclusive]}
+            at: {type: string, format: date-time}
+    AccessPointResult:
+      type: object
+      properties:
+        name: {type: string, description: "ap-<n>"}
+        generation: {type: integer}
+        spec: {type: object, description: "spec.accounts is {count, tenants}: no key material, as in GET"}
+        endpoint:
+          type: object
+          properties:
+            address: {type: string}
+            ports: {type: string, description: '"lo:hi", basePort+1 to basePort+240'}
+    # The agents' status objects (02 §1.4, §2.2, §3.2, §4.2, §10.2), as the
+    # structs in internal/resources/status.go; a test keeps the property
+    # names equal to the struct fields. Phases, condition types and reasons
+    # are plain strings here: GET /api/v1/meta lists them.
+    Condition:
+      type: object
+      properties:
+        type: {type: string}
+        class: {type: string, enum: [Step, Health]}
+        status: {type: string, enum: ["True", "False", "Unknown"]}
+        reason: {type: string}
+        message: {type: string, description: Untrusted text}
+        observedGeneration: {type: integer}
+        inputsDigest: {type: string}
+        lastTransitionTime: {type: string, format: date-time}
+        details: {type: object, additionalProperties: true}
+    LastAction:
+      type: object
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        state: {type: string}
+    CommonStatus:
+      type: object
+      properties:
+        observedGeneration: {type: integer}
+        phase: {type: string}
+        conditions: {type: array, items: {$ref: "#/components/schemas/Condition"}}
+        lastAction: {$ref: "#/components/schemas/LastAction"}
+    BlockedInfo:
+      type: object
+      properties:
+        reason: {type: string}
+        step: {type: string}
+        since: {type: string, format: date-time}
+    FailedInfo:
+      type: object
+      description: Why a delete ran out of retries (02 §4.2)
+      properties:
+        step: {type: string}
+        reason: {type: string}
+        message: {type: string, description: Untrusted text}
+        since: {type: string, format: date-time}
+    WaitingTask:
+      type: object
+      properties:
+        type: {type: string}
+        user: {type: string}
+        since: {type: string, format: date-time}
+        own: {type: boolean}
+    WaitingInfo:
+      type: object
+      description: What the resource waits on while a VM is locked or has an active task (04 §4.1)
+      properties:
+        step: {type: string, description: "A step condition, Delete or Health"}
+        vmid: {type: integer}
+        lock: {type: string}
+        tasks: {type: array, items: {$ref: "#/components/schemas/WaitingTask"}}
+        foreign: {type: boolean}
+        since: {type: string, format: date-time}
+        overdue: {type: boolean}
+        message: {type: string}
+    GatewayStatus:
+      type: object
+      properties:
+        vmid: {type: integer}
+        incarnation: {type: integer}
+        power: {type: string}
+        template: {type: string}
+        configDigest: {type: string}
+        secretVersion: {type: integer}
+    WorkStatus:
+      type: object
+      properties:
+        vmid: {type: integer}
+        incarnation: {type: integer}
+        power: {type: string}
+        template: {type: string}
+        sshHostKeys: {type: array, items: {type: string}}
+        software:
+          type: array
+          description: >-
+            Progress of each install item in this work VM, in declaration order (02 §4.2).
+            Recorded before delivery only; absent when the tenant has no install items.
+          items: {$ref: "#/components/schemas/SoftwareProgress"}
+    SoftwareProgress:
+      type: object
+      required: [name, revision, state]
+      properties:
+        name: {type: string}
+        revision: {type: integer}
+        state: {type: string, enum: [Pending, Running, Done, Failed]}
+        seconds: {type: integer, description: Spent so far or in total; absent while Pending.}
+    SoftwareItem:
+      type: object
+      description: >-
+        An install item (03 §4.10) without its script. Items live only in the control plane; a tenant's chosen
+        items are copied into its declaration with their content when it is scheduled, patched with software or
+        reset.
+      required: [name, revision, description, verify, timeoutSeconds, scriptSha256, scriptBytes, usedBy, updatedAt]
+      properties:
+        name: {type: string, pattern: "^[a-z][a-z0-9-]{0,31}$"}
+        revision: {type: integer, minimum: 1, description: "Up by one when script, verify or timeoutSeconds change; kept across a delete"}
+        description: {type: string, description: "At most 200 bytes of UTF-8, no control characters; never sent to an agent"}
+        verify: {type: string}
+        timeoutSeconds: {type: integer, minimum: 60, maximum: 1800}
+        scriptSha256: {type: string, description: Lowercase hex}
+        scriptBytes: {type: integer}
+        usedBy: {type: integer, description: Tenants not purged that chose it}
+        updatedAt: {type: string, format: date-time}
+    TenantStatus:
+      allOf:
+        - {$ref: "#/components/schemas/CommonStatus"}
+        - type: object
+          properties:
+            everReady: {type: boolean}
+            blocked: {oneOf: [{$ref: "#/components/schemas/BlockedInfo"}, {type: "null"}]}
+            failed: {$ref: "#/components/schemas/FailedInfo"}
+            gateway: {$ref: "#/components/schemas/GatewayStatus"}
+            work: {$ref: "#/components/schemas/WorkStatus"}
+            egressIP: {type: string}
+            waiting: {$ref: "#/components/schemas/WaitingInfo"}
+    FirewallTxInfo:
+      type: object
+      properties:
+        id: {type: string}
+        state: {type: string}
+        nonce: {type: string}
+        canaryPort: {type: integer}
+        rulesDigest: {type: string}
+        firstEnable: {type: boolean}
+    FirewallTxOutcome:
+      type: object
+      properties:
+        id: {type: string}
+        result: {type: string, enum: [Confirmed, Reverted, Aborted]}
+        reason: {type: string}
+    FirewallStatus:
+      type: object
+      properties:
+        state: {type: string, enum: [Disabled, Armed, PendingConfirm, Confirmed, Drifted]}
+        pendingChange: {type: boolean}
+        baselineDigest: {type: string}
+        transaction: {oneOf: [{$ref: "#/components/schemas/FirewallTxInfo"}, {type: "null"}]}
+        lastTransaction: {oneOf: [{$ref: "#/components/schemas/FirewallTxOutcome"}, {type: "null"}]}
+    AgentFailure:
+      type: object
+      properties:
+        version: {type: string}
+        sha256: {type: string}
+        reason: {type: string}
+    AgentStatus:
+      type: object
+      properties:
+        version: {type: string}
+        schemaRevision: {type: integer}
+        state: {type: string}
+        lastConfirmed: {type: string}
+        target: {type: string}
+        lastFailure: {$ref: "#/components/schemas/AgentFailure"}
+    BootStatus:
+      type: object
+      properties:
+        id: {type: string}
+        time: {type: string, format: date-time}
+    PausedStatus:
+      type: object
+      properties:
+        active: {type: boolean}
+        until: {type: [string, "null"], format: date-time}
+        source: {type: string}
+    DeleteQuota:
+      type: object
+      properties:
+        usedInWindow: {type: integer}
+        grantRemaining: {type: integer}
+    CapacityReport:
+      type: object
+      properties:
+        cpu: {type: object, properties: {limitCores: {type: integer}, usedCores: {type: integer}}}
+        memory: {type: object, properties: {limitMiB: {type: integer}, usedMiB: {type: integer}}}
+        storage:
+          type: object
+          additionalProperties:
+            type: object
+            properties: {limitGiB: {type: integer}, usedGiB: {type: integer}}
+    HostConfigStatus:
+      allOf:
+        - {$ref: "#/components/schemas/CommonStatus"}
+        - type: object
+          properties:
+            firewall: {$ref: "#/components/schemas/FirewallStatus"}
+            agent: {$ref: "#/components/schemas/AgentStatus"}
+            boot: {$ref: "#/components/schemas/BootStatus"}
+            paused: {$ref: "#/components/schemas/PausedStatus"}
+            capacity: {$ref: "#/components/schemas/CapacityReport"}
+            deleteQuota: {$ref: "#/components/schemas/DeleteQuota"}
+    VersionedSum:
+      type: object
+      properties:
+        version: {type: string}
+        checksum: {type: string}
+    TemplateManifest:
+      type: object
+      properties:
+        imageChecksum: {type: string}
+        recipeVersion: {type: integer}
+        singBox: {$ref: "#/components/schemas/VersionedSum"}
+        gwVersion: {type: string}
+        apVersion: {type: string}
+        packages: {type: array, items: {type: string}}
+    TemplateStatus:
+      allOf:
+        - {$ref: "#/components/schemas/CommonStatus"}
+        - type: object
+          properties:
+            manifest: {$ref: "#/components/schemas/TemplateManifest"}
+            referencedBy: {type: integer}
+    AccessPointVM:
+      type: object
+      properties:
+        vmid: {type: integer}
+        incarnation: {type: integer}
+        power: {type: string}
+        template: {type: string}
+        configDigest: {type: string}
+    AccessForward:
+      type: object
+      properties:
+        ports: {type: string, description: '"lo:hi"'}
+        inSync: {type: boolean}
+    RelayCheck:
+      type: object
+      properties:
+        result: {type: string}
+        at: {type: string, format: date-time}
+    AccessAccountState:
+      type: object
+      properties:
+        tenant: {type: string}
+        state: {type: string, enum: [Active, Pending, Failed, Inactive]}
+        reason: {type: string}
+        accountDigest: {type: string}
+        port: {type: integer}
+        sshd: {type: string}
+        hostKeyVersion: {type: integer}
+        hostKeyFingerprint: {type: string}
+        relay: {$ref: "#/components/schemas/RelayCheck"}
+    AccessPointStatus:
+      allOf:
+        - {$ref: "#/components/schemas/CommonStatus"}
+        - type: object
+          properties:
+            everReady: {type: boolean}
+            blocked: {oneOf: [{$ref: "#/components/schemas/BlockedInfo"}, {type: "null"}]}
+            failed: {$ref: "#/components/schemas/FailedInfo"}
+            waiting: {$ref: "#/components/schemas/WaitingInfo"}
+            vm: {$ref: "#/components/schemas/AccessPointVM"}
+            forward: {$ref: "#/components/schemas/AccessForward"}
+            accounts: {type: array, items: {$ref: "#/components/schemas/AccessAccountState"}}
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Action:
+      description: Action issued
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ActionRef"}
+paths:
+  /api/v1/status:
+    get:
+      summary: Overview
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  controller:
+                    type: object
+                    properties:
+                      id: {type: string}
+                      epoch: {type: integer}
+                      epochLabel: {type: string, description: "takeover count and random suffix, e.g. 6-1a2b3c4d (03 §3.7)"}
+                      readOnly: {type: [string, "null"]}
+                      version: {type: string}
+                  hosts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: {type: string}
+                        phase: {type: string}
+                        connection:
+                          type: string
+                          enum: [Online, Stale, Offline]
+                          description: >-
+                            From the agent's last contact: within 1 minute, 1 to 10 minutes, longer or never
+                            (01 §5.1). Offline hosts are not schedulable.
+                        cordoned: {type: boolean}
+                        schedulable: {type: boolean}
+                        agentVersion: {type: string}
+                        firewall: {type: string}
+                        tenants: {type: integer, description: Tenants on the host not purged}
+                        capacity:
+                          type: [object, "null"]
+                          properties:
+                            slotsFree: {type: integer}
+                            tenantsFit: {type: integer}
+                        writeBlocked: {type: [string, "null"]}
+                        proxySwap: {$ref: "#/components/schemas/ProxySwap"}
+                        accessPoint:
+                          type: [object, "null"]
+                          description: null when the host has no access point that is not purged (03 §4.2)
+                          properties:
+                            phase: {type: string, description: The agent's phase; empty before its first status}
+                            externalCheck:
+                              type: [object, "null"]
+                              description: >-
+                                The latest external check: failed lists tenants found Unreachable or HostKeyMismatch;
+                                result is Failed if any failed, else Inconclusive if any was, else Pass. null before
+                                the first check.
+                              properties:
+                                result: {type: string, enum: [Pass, Failed, Inconclusive]}
+                                failed: {type: array, items: {type: string}}
+                            accounts:
+                              type: object
+                              properties:
+                                active: {type: integer}
+                                pending: {type: integer}
+                                failed: {type: integer}
+                                inactive: {type: integer}
+                  tenants:
+                    type: object
+                    properties:
+                      byPhase: {type: object, additionalProperties: {type: integer}}
+                      attentionTotal: {type: integer, description: How many need attention; attention lists at most 100, by id}
+                      attention:
+                        type: array
+                        description: "{id, phase, reason}, the same rule as the tenant list's attention: Failed, Blocked, Degraded or Unschedulable tenants, Deleting tenants whose reason starts with Delete/ (a delete out of retries or held by the delete quota; the error is in the detail's status.failed.message, 03 §4.6), and tenants whose status.waiting.overdue is true (reason is waiting.message; 04 §4.1). For Degraded, reason is the first false health condition as <type>/<reason>, e.g. ProxyHealthy/ProxyUnreachable (01 §5.6)"
+                        items: {type: object, properties: {id: {type: string}, phase: {type: string}, reason: {type: string}}}
+                  proxies:
+                    type: object
+                    properties:
+                      byState: {type: object, additionalProperties: {type: integer}}
+                  held:
+                    type: array
+                    description: Resources a takeover held back (03 §3.7)
+                    items:
+                      type: object
+                      properties:
+                        host: {type: string}
+                        kind: {type: string}
+                        name: {type: string}
+                        generation: {type: integer}
+                        reason: {type: string}
+                  events:
+                    type: object
+                    properties:
+                      criticalSince: {type: array, items: {type: object}}
+                  backup:
+                    type: object
+                    properties:
+                      lastAt: {type: [string, "null"], description: The latest backup, failed ones included}
+                      lastResult: {type: [string, "null"]}
+                      lastOkAt: {type: [string, "null"], description: The latest successful backup}
+                      remote:
+                        type: object
+                        description: Upload to S3-compatible storage (08 2.16)
+                        properties:
+                          configured: {type: boolean}
+                          lastAt: {type: [string, "null"]}
+                          lastResult: {type: [string, "null"]}
+                          lastObject: {type: [string, "null"]}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/v1/status/brief:
+    get:
+      summary: The status bar's poll (03 §4.9)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  controller:
+                    type: object
+                    properties:
+                      id: {type: string}
+                      epoch: {type: integer}
+                      epochLabel: {type: string}
+                      readOnly: {type: [string, "null"]}
+                      version: {type: string}
+                  backup:
+                    type: object
+                    properties:
+                      lastOkAt: {type: [string, "null"], format: date-time}
+        "401": {$ref: "#/components/responses/Error"}
+  /api/v1/meta:
+    get:
+      summary: The tables of 02 the web admin shows, from internal/resources (03 §4.9)
+      description: >-
+        Fixed for a program version. phases are each kind's status.phase values; Tenant and HostConfig also have
+        controlPhases, the phases the tenant and host lists report. conditions are in the order of 02 §7, class
+        Step or Health.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resources:
+                    type: object
+                    description: HostConfig, Tenant, Template, AccessPoint
+                    additionalProperties:
+                      type: object
+                      properties:
+                        phases: {type: array, items: {type: string}}
+                        controlPhases: {type: array, items: {type: string}}
+                        conditions:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              type: {type: string}
+                              class: {type: string, enum: [Step, Health]}
+                              reasons: {type: array, items: {type: string}}
+                        blockedReasons: {type: array, items: {type: string}}
+                  genericStepReasons: {type: array, items: {type: string}}
+                  events: {type: object, additionalProperties: {type: string, enum: [Info, Warning, Critical]}}
+                  proxyStates: {type: array, items: {type: string}}
+  /api/v1/session:
+    post:
+      summary: Log in to the web admin with the password and a one-time code (03 §4.9)
+      description: >-
+        No authentication; only on a public name (on a local name 403 Forbidden with details.reason
+        PublicHostOnly). Only Content-Type application/json, body at most 4 KiB (else 400 SchemaInvalidValue,
+        details.field Content-Type). The old body with token or scope answers 400 SchemaInvalidValue. A wrong
+        password, a wrong code, a code already used and no password set yet all answer the same 401
+        Unauthorized. A valid session token in the Authorization header is revoked. Rate limits per source
+        (5 failures in a row lock it for 60 s, doubling up to 15 min; IPv6 by /64) and for everyone (50
+        failures in an hour pause all logins and reauthentications for 15 min): 429 RateLimited with
+        Retry-After, and nothing is compared. Works while read-only. The audit record holds only result and
+        label.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, code]
+              properties:
+                password: {type: string, writeOnly: true}
+                code: {type: string, writeOnly: true, description: The authenticator's 6-digit one-time code}
+                label: {type: string, maxLength: 40, description: No control characters}
+      responses:
+        "200":
+          description: Logged in; sessionToken appears only here
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessionToken: {type: string, description: "cls_ + base64url of 32 random bytes"}
+                  session: {$ref: "#/components/schemas/Session"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429":
+          description: RateLimited
+          headers:
+            Retry-After: {schema: {type: integer}, description: Seconds}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+    get:
+      summary: Who is calling
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  via: {type: string, enum: [token, session]}
+                  session:
+                    oneOf:
+                      - {type: "null"}
+                      - {$ref: "#/components/schemas/Session"}
+        "401": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Log out (revoke the current session); with the admin token it does nothing
+      responses:
+        "204":
+          description: Logged out
+          headers:
+            Clear-Site-Data: {schema: {type: string, const: '"cache", "storage"'}, description: Only when a session was revoked}
+        "401": {$ref: "#/components/responses/Error"}
+  /api/v1/session/read:
+    post:
+      summary: Exchange the admin token for a read session (the dev environment, 11 §8.1)
+      description: >-
+        Admin token only, so only on a local name. The session can only read (03 §4.9); it lasts
+        CLAUDAM_READ_SESSION_IDLE and CLAUDAM_READ_SESSION_MAX and ends when the admin token changes. Works while
+        read-only. The audit record holds only result and label.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                label: {type: string, maxLength: 40, description: No control characters}
+      responses:
+        "200":
+          description: The session; sessionToken appears only here
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessionToken: {type: string, description: "cls_ + base64url of 32 random bytes"}
+                  session: {$ref: "#/components/schemas/Session"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/v1/session/reauth:
+    post:
+      summary: Enter a one-time code again (03 §4.9 step 4)
+      description: >-
+        Only a session from the password login (else 403 Forbidden, details.reason SessionOnly). Body rules as the
+        login. A right code moves reauthUntil to now + 5 minutes; a wrong one answers 401 Unauthorized and the
+        session stays. Shares the login's rate limits (429 RateLimited with Retry-After). Works while read-only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: {type: string, writeOnly: true, description: The authenticator's 6-digit one-time code}
+      responses:
+        "200":
+          description: Reauthenticated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session: {$ref: "#/components/schemas/Session"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429":
+          description: RateLimited
+          headers:
+            Retry-After: {schema: {type: integer}, description: Seconds}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  /api/v1/system/admin-credential:
+    get:
+      summary: Whether the web admin's password and authenticator are set (admin token only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  set: {type: boolean, description: A password and authenticator are in use}
+                  updatedAt: {type: [string, "null"], format: date-time, description: The last confirmation}
+                  pending: {type: boolean, description: A new pair waits for its confirmation}
+        "403": {$ref: "#/components/responses/Error"}
+    put:
+      summary: Set or replace the password; a new authenticator secret (admin token only)
+      description: >-
+        The password has at least 12 characters and at most 1024 bytes (else 400 SchemaInvalidValue, details.field
+        password). Stored as pending: the old password and authenticator keep working until the confirmation;
+        another PUT replaces the pending pair. otpauthUri is a secret and appears only here. Works while read-only.
+        The audit record holds only the result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: {type: string, writeOnly: true}
+      responses:
+        "200":
+          description: Pending
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  otpauthUri: {type: string, description: "otpauth://totp/claudam:admin?secret=<base32>&issuer=claudam&algorithm=SHA1&digits=6&period=30"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /api/v1/system/admin-credential/confirm:
+    post:
+      summary: Confirm the pending password and authenticator with a code; every session ends (admin token only)
+      description: >-
+        The code is checked against the pending secret: wrong answers 400 SchemaInvalidValue with details.field code
+        and the pending pair stays; no pending pair answers 409 Conflict. On success the pending pair replaces the
+        one in use, the code cannot log in, and every session (read sessions too) is revoked. Works while
+        read-only. The audit record holds only the result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code]
+              properties:
+                code: {type: string, writeOnly: true}
+      responses:
+        "200":
+          description: In use
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  set: {type: boolean, const: true}
+                  updatedAt: {type: string, format: date-time}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/sessions:
+    get:
+      summary: The live sessions, newest first (03 §4.9)
+      description: >-
+        Not revoked and before both deadlines: operate sessions from the password login, and read sessions issued
+        under the current admin token. Never a session token or its digest. To end them all, set a new password
+        and authenticator (09 §13.2); a new admin token ends the read sessions (09 §11).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/SessionListItem"}}
+  /api/v1/sessions/{id}:
+    delete:
+      summary: Revoke another session (also while read-only)
+      description: >-
+        409 for the session making the request (log out with DELETE /api/v1/session); 404 for one already revoked,
+        expired or unknown.
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        "204": {description: Revoked}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/events:
+    get:
+      summary: Events, including the control plane's own
+      description: >-
+        By default in arrival order (id) after `after`, answering {items, lastId}. With order=desc newest first by
+        event time, equal times by id, answering {items, nextCursor}: pass nextCursor as cursor for the next page;
+        it is null on the last page. code, since and acknowledged filter both orders.
+      parameters:
+        - {name: after, in: query, schema: {type: integer}}
+        - {name: limit, in: query, schema: {type: integer, maximum: 1000, default: 200}}
+        - {name: level, in: query, schema: {type: string, enum: [Info, Warning, Critical]}}
+        - {name: host, in: query, schema: {type: string}}
+        - {name: resource, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: since, in: query, description: Only events after this time, schema: {type: string, format: date-time}}
+        - {name: order, in: query, schema: {type: string, enum: [asc, desc], default: asc}}
+        - {name: cursor, in: query, description: Opaque; only with order=desc, schema: {type: string}}
+        - {name: acknowledged, in: query, description: "false: only events not marked seen; true: only marked ones", schema: {type: string, enum: ["true", "false"]}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Event"}}
+                  lastId: {type: integer, description: Ascending order only}
+                  nextCursor: {type: [string, "null"], description: order=desc only}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/events/ack:
+    post:
+      summary: Mark events seen (03 §4.9)
+      description: >-
+        1 to 200 ids, else 400 SchemaInvalidValue with details.field ids. Events already marked keep their time;
+        unknown ids are skipped.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids]
+              properties:
+                ids: {type: array, minItems: 1, maxItems: 200, items: {type: integer}}
+      responses:
+        "200":
+          description: How many were newly marked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  acknowledged: {type: integer}
+                  at: {type: string, format: date-time, description: The time written to the newly marked ones}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/actions:
+    get:
+      summary: Action records, newest first by id (a ULID)
+      parameters:
+        - {name: host, in: query, schema: {type: string}}
+        - {name: target, in: query, description: The target's name, schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: before, in: query, description: The previous page's nextBefore (an action id), schema: {type: string}}
+        - {$ref: "#/components/parameters/PageLimit"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ActionRecord"}}
+                  nextBefore: {type: [string, "null"], description: The last item's id when the page is full}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/actions/{id}:
+    get:
+      summary: Action record (control-plane copy, including Lost)
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  host: {type: string}
+                  kind: {type: string}
+                  target: {type: object, properties: {kind: {type: string}, name: {type: string}}}
+                  state:
+                    type: string
+                    description: >-
+                      Pending until sent to the agent, then the agent's state (02 §6.2: Accepted, Running,
+                      Succeeded, Failed, Rejected, Expired); Lost when the agent's store changed before a result
+                  reason: {type: string}
+                  result: {description: "The agent's result; null before it"}
+                  expiresAt: {type: string, format: date-time}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/system/backup:
+    post:
+      summary: Back up now (also while read-only)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: {type: string}
+                  sha256: {type: string}
+                  sizeBytes: {type: integer}
+                  remote:
+                    description: This backup's upload; null when uploads are off or the control plane is read-only
+                    oneOf:
+                      - {type: "null"}
+                      - {type: object, properties: {object: {type: string}, result: {type: string}}}
+        "500": {$ref: "#/components/responses/Error"}
+  /api/v1/system/backups:
+    get:
+      summary: Backup records, newest first
+      parameters:
+        - {$ref: "#/components/parameters/Before"}
+        - {$ref: "#/components/parameters/PageLimit"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/BackupRecord"}}
+                  nextBefore: {type: [integer, "null"], description: The last item's id when the page is full}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/audit:
+    get:
+      summary: The audit log, newest first
+      parameters:
+        - {name: target, in: query, description: "The target's name (tenant id, host name, …)", schema: {type: string}}
+        - {name: actor, in: query, description: Exact match, schema: {type: string}}
+        - {$ref: "#/components/parameters/Before"}
+        - {$ref: "#/components/parameters/PageLimit"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/AuditEntry"}}
+                  nextBefore: {type: [integer, "null"], description: The last item's id when the page is full}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/system/backup-remote:
+    get:
+      summary: Backup upload configuration, without the secret access key (null when off)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: "null"}
+                  - $ref: "#/components/schemas/BackupRemote"
+    put:
+      summary: Set the backup upload configuration (03 4.2); secretAccessKey is required the first time and kept when absent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [endpoint, bucket, accessKeyId]
+              properties:
+                endpoint: {type: string, description: "https://host[:port], no path"}
+                region: {type: string, default: us-east-1}
+                bucket: {type: string}
+                prefix: {type: string, default: claudam/, description: empty or segments ending in /}
+                pathStyle: {type: boolean, default: false}
+                accessKeyId: {type: string}
+                secretAccessKey: {type: string, writeOnly: true}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupRemote"}
+        "400": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Turn backup uploads off; objects in the bucket stay
+      parameters:
+        - {name: confirm, in: query, required: true, schema: {type: string, const: backup-remote}}
+      responses:
+        "200": {description: OK}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/system/takeover:
+    post:
+      summary: Take over as the controller (next epoch, with a random suffix; 03 §3.7)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: {type: string, const: takeover}
+                reason: {type: string}
+      responses:
+        "200":
+          description: Takeover result per host (03 §3.7); allowed while read-only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  epoch: {type: integer}
+                  epochLabel: {type: string}
+                  hosts:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        host: {type: string}
+                        state: {type: string, enum: [done, offline, error]}
+                        error: {type: string}
+                        agentEpoch: {type: integer, description: "the agent's epoch when it refused this takeover as stale"}
+                        agentEpochLabel: {type: string}
+                        reseeded: {type: boolean}
+                        imported: {type: array, items: {type: object}}
+                        held: {type: array, items: {type: object}}
+                        purged: {type: array, items: {type: object}}
+                        conflicts: {type: array, items: {type: object}}
+                        proxies: {type: array, items: {type: object}}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/resources/{kind}/{name}/held:
+    post:
+      summary: Decide about a resource a takeover held back
+      parameters:
+        - {$ref: "#/components/parameters/Host"}
+        - {name: kind, in: path, required: true, schema: {type: string}}
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision, confirm]
+              properties:
+                decision: {type: string, enum: [resend, drop]}
+                confirm: {type: string, description: the resource name}
+      responses:
+        "200": {description: Decided}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/system/ssh-public-key:
+    get:
+      summary: The control plane's SSH public key (one line)
+      responses:
+        "200": {description: OK, content: {text/plain: {schema: {type: string}}}}
+  /api/v1/openapi.json:
+    get:
+      summary: This document as JSON
+      responses:
+        "200": {description: OK}
+  /api/v1/hosts:
+    get:
+      summary: List hosts (facts are always null here)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hosts: {type: array, items: {$ref: "#/components/schemas/Host"}}
+    post:
+      summary: Register a host (fingerprints are checked before anything else)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, address, hostNumber, sshHostKeyFingerprints, pveCertFingerprint]
+              properties:
+                name: {type: string, description: PVE node name}
+                address: {type: string, description: public IPv4 address}
+                sshPort: {type: integer, default: 22}
+                hostNumber: {type: integer, minimum: 1, maximum: 99}
+                sshHostKeyFingerprints:
+                  type: array
+                  description: '"SHA256:…" or whole ssh-keygen -lf lines'
+                  items: {type: string}
+                pveCertFingerprint: {type: string, description: '"AA:BB:…" or openssl "sha256 Fingerprint=AA:BB:…"'}
+                wanBridge: {type: string, default: vmbr0}
+      responses:
+        "201": {description: Registered (phase Registered)}
+        "400": {$ref: "#/components/responses/Error"}
+        "409":
+          description: >-
+            A fingerprint does not match (error.details.which is ssh or pve, error.details.seen what the
+            host presented), or the name or host number is taken
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "502": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}:
+    parameters: [{$ref: "#/components/parameters/Host"}]
+    get:
+      summary: One host
+      description: >-
+        agent.tooOldFor lists [{kind, name, minSchemaRevision}]: resources not sent because the agent reports an older
+        schema revision (AccessPoint and Access templates need 2; 03 §3.2a). It does not affect scheduling.
+        connection is Online, Stale or Offline, as in /api/v1/status. Removing a host is not implemented yet
+        (03 §4.3). ETag is the HostConfig generation ("0" before the first PATCH config), for If-Match.
+      parameters:
+        - {name: facts, in: query, description: "1: read the agent's facts now (up to 10 s)", schema: {type: string, enum: ["1"]}}
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag: {schema: {type: string}, description: '"<HostConfig generation>"'}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Host"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/enroll:
+    post:
+      summary: Start enrollment (root password lives only in this request's memory)
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [rootPassword]
+                  properties: {rootPassword: {type: string, writeOnly: true}}
+                - type: object
+                  required: [reenroll]
+                  properties: {reenroll: {type: boolean, const: true}}
+      responses:
+        "202": {description: Started; follow host.enrollment (step, error, running)}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/config:
+    patch:
+      summary: JSON Merge Patch on HostConfig.spec
+      parameters:
+        - {$ref: "#/components/parameters/Host"}
+        - name: If-Match
+          in: header
+          description: >-
+            '"<generation>"' as in the host's ETag: when the configuration is at another generation nothing changes
+            and the answer is 412 PreconditionFailed with details.generation (08 rule 7.21). Without it, as before.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content: {application/merge-patch+json: {schema: {type: object}}}
+      description: >-
+        Validated like the agent would (strict fields, rules, mutability); sets given unsorted are sorted. Firewall
+        rule changes only take effect after firewall-apply.
+      responses:
+        "200":
+          description: Stored (generation unchanged when the result equals the current spec)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generation: {type: integer}
+                  spec: {type: object}
+                  firewallApplyNeeded: {type: boolean}
+          headers:
+            ETag: {schema: {type: string}, description: '"<generation>"'}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {description: No configuration yet (host not enrolled), or writes to the host are stopped}
+        "412": {$ref: "#/components/responses/Error"}
+        "422":
+          description: >-
+            ImmutableFieldChanged; changing the naming family (sdn.zone) answers it with details.field sdn.zone:
+            the family changes only through migrate-objects
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  /api/v1/hosts/{h}/migrate-objects:
+    post:
+      summary: Move the host's PVE objects to the new names (M11-07)
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      description: >-
+        For a host set up before the rename (HostConfig sdn.zone cczone): stores the next HostConfig generation in
+        the new naming family (sdn.zone claudam, sdn.vnets.ccplat as sdn.vnets.plat, the cc pools replaced by the
+        claudam pools, everything else unchanged); the agent then converges by the normal reconcile (04 §15.4).
+        Follow the HostConfig conditions SDNReady, PoolsReady and ObjectsMigrated; once all are true, run
+        firewall-apply so the host rules' comments carry the new prefix. Once only; there is no way back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              additionalProperties: false
+              properties:
+                confirm: {type: string, description: The host name}
+      responses:
+        "200":
+          description: Stored as the next generation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [generation, spec, firewallApplyNeeded]
+                properties:
+                  generation: {type: integer}
+                  spec: {type: object}
+                  firewallApplyNeeded: {type: boolean, description: Always true}
+          headers:
+            ETag: {schema: {type: string}, description: '"<generation>"'}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409":
+          description: >-
+            Nothing stored. Conflict with details.reason NoConfig (no HostConfig yet), AlreadyMigrated (the
+            HostConfig is in the new family), AgentTooOld (schema revision below 5 or an upgrade not confirmed;
+            details.schemaRevision, details.agentState), NotConverged (observedGeneration is not the generation,
+            or a step condition is not true; details.conditions), ResourcesInTransit (tenants, the access point or
+            templates of the host being created, changed or deleted, or not converged at their generation;
+            details.resources [{kind, name, phase}]), HostBusy (an enrollment, reinstall, trial-write probe or
+            layout migration of the host is running); or HostWriteBlocked
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+  /api/v1/hosts/{h}/actions/{action}:
+    post:
+      summary: Host actions
+      parameters:
+        - {$ref: "#/components/parameters/Host"}
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [firewall-apply, reboot, upgrade-packages, run-checks, retry, resume, pause, allow-bulk-delete,
+              cordon, uncordon, reinstall-agent, probe-trial, resume-proxy-swap]
+      requestBody:
+        description: >-
+          reinstall-agent takes {confirm: <host>, renewCertificate?, resetStore?, bundledVersion?} and answers 202
+          {name, reinstall, version} without an action id (it runs over SSH; follow host.enrollment, step
+          "Reinstall/…"). It skips the upgrade trial and installs the version the agent last reported, or with
+          bundledVersion the one built with this claudam-control; 409 Conflict, with the host untouched, when that
+          version is not in the program library or not known yet, or while an enrollment, reinstall or trial
+          runs (taken before the 202, so enrollment.running is true from then on).
+          probe-trial takes {confirm: <host>} and answers 202 without an action id: it runs the trial-write
+          probe over SSH (creates and removes a temporary VNet and VM, applying SDN twice); follow
+          host.enrollment, step "ProbeTrial/…"; the result is the event CP_PROBE_TRIAL_DONE or
+          CP_PROBE_TRIAL_FAILED with the trial report. 409 Conflict while an enrollment, reinstall or trial runs.
+          retry takes {scope: Steps|Flapping|DeleteQuota}; pause takes {durationSeconds: 1..86400, note?};
+          firewall-apply, run-checks and resume take no body. firewall-apply runs the whole 03 §3.3 flow and
+          returns the FirewallApply id; 409 Conflict while a flow already runs for the host, or while an
+          enrollment, reinstall, trial or layout migration runs for it.
+          reboot and upgrade-packages take {confirm: <host>} and are bound to the boot id the agent last
+          reported (409 Conflict before it reported one); the agent refuses them while tenants or templates
+          are being built, a firewall transaction is open, the other one runs, or within the minimum interval
+          (30 / 60 minutes). allow-bulk-delete takes {count: 1..240, validSeconds: 1..3600, confirm: <host>}.
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        "202": {$ref: "#/components/responses/Action"}
+        "200": {description: Flag changed (cordon/uncordon)}
+  /api/v1/hosts/{h}/agent-release:
+    put:
+      summary: Upgrade the agent to a registered version
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: {type: string}
+                force: {type: boolean, default: false}
+      description: 409 Conflict while an upgrade, or an enrollment, reinstall, trial or layout migration, runs for the host.
+      responses:
+        "202":
+          description: Upgrade started; the result is the event CP_AGENT_UPGRADED or CP_AGENT_UPGRADE_FAILED
+          content:
+            application/json:
+              schema: {type: object, properties: {version: {type: string}, sha256: {type: string}}}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/migrate-layout:
+    post:
+      summary: Migrate the host from the layout before the rename to claudam
+      description: >-
+        Moves the host's agent from the layout before the rename (/etc/cc-agent, cc-agent.service, the PVE
+        user cc-agent@pve) to the claudam-agent layout and removes the old PVE user and role (04 §15.5). It
+        runs over SSH with the control-plane key and stops the agent for a while; the VMs keep running.
+        Answers 202 without an action id; the host is taken before the answer, so enrollment.running is true
+        from then on. Follow host.enrollment, step "MigrateLayout/…"; the result is the event
+        CP_HOST_LAYOUT_MIGRATED or CP_HOST_LAYOUT_MIGRATION_FAILED. 409 Conflict, with the host untouched,
+        when the host is not enrolled, its agent reported a schema revision below 4, or an enrollment,
+        reinstall, trial, layout migration, agent upgrade or firewall confirmation runs for it, or its object
+        migration has not converged (the HostConfig is in the new family and not converged or ObjectsMigrated
+        is not true). Checks on
+        the host that fail (upgrade trial, pending firewall transaction, running upgrade unit, pending
+        network changes) stop at step Preconditions without changing anything; a failure in steps 3 to 7
+        is rolled back. Calling it again continues where it stopped; on a migrated host it changes nothing.
+        The new PVE token's secret is written to a file on the host and never reaches the control plane.
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: {type: string, description: The host name}
+      responses:
+        "202":
+          description: Migration started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: {type: string}
+                  migrateLayout: {type: string, enum: [started]}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/default-templates:
+    put:
+      summary: Templates used for new tenants
+      description: Both are required and must be Present templates of the host with the matching role (not necessarily Ready); otherwise 400 SchemaInvalidValue.
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gateway, work]
+              properties:
+                gateway: {type: string}
+                work: {type: string}
+      responses:
+        "200":
+          description: The defaults now set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gateway: {type: string}
+                  work: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/access-point:
+    parameters: [{$ref: "#/components/parameters/Host"}]
+    get:
+      summary: The host's access point (03 §4.8)
+      description: >-
+        spec.accounts is {count, tenants} only; endpoint is the public address and port range; externalCheck is the
+        latest check from this computer, per account (Pass, Unreachable, HostKeyMismatch, Inconclusive), or null.
+        Each tenant's host key is in the tenant's access.knownHosts.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: {type: string}
+                  generation: {type: integer}
+                  spec: {type: object}
+                  status: {oneOf: [{$ref: "#/components/schemas/AccessPointStatus"}, {type: "null"}]}
+                  endpoint: {type: object, properties: {address: {type: string}, ports: {type: string}}}
+                  externalCheck:
+                    type: [object, "null"]
+                    properties:
+                      at: {type: string, format: date-time}
+                      accounts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            tenant: {type: string}
+                            port: {type: [integer, "null"]}
+                            result: {type: string, enum: [Pass, Unreachable, HostKeyMismatch, Inconclusive]}
+        "404": {$ref: "#/components/responses/Error"}
+    patch:
+      summary: Set up the access point or change its exposure, template or sizes (JSON Merge Patch)
+      description: >-
+        Applies to {template, sizes, exposure: {basePort}}. The first patch needs template; basePort defaults to 20000
+        and sizes to 2 cores, 2048 MiB, 4 GiB; the control plane fills in the rest and names it ap-<next>. The template
+        must be a Present Access template of this host; sizes may not exceed capacity.platformReserve and diskGiB must
+        equal the template's disk. basePort+1..basePort+240 must lie within 1024-32767 and contain none of 22, 111,
+        2222, 3128, 8006, 9443 nor any port of HostConfig firewall.extraRules (400 SchemaInvalidValue). Needs an
+        enrolled host with a HostConfig (409); 409 while the access point is being deleted. A new basePort changes every
+        tenant's login and knownHosts; template and sizes are used at the next rebuild.
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              properties:
+                template: {type: string}
+                sizes: {type: object, properties: {cores: {type: integer}, memoryMiB: {type: integer}, diskGiB: {type: integer}}}
+                exposure: {type: object, properties: {basePort: {type: integer}}}
+      responses:
+        "200":
+          description: Stored
+          content: {application/json: {schema: {$ref: "#/components/schemas/AccessPointResult"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Declare the access point Absent (forwarding first, then the VM; every session ends)
+      description: Not counted against the delete quota. Deleting it again answers the same. A later PATCH creates a new one.
+      parameters: [{name: confirm, in: query, required: true, schema: {type: string}, description: The host name}]
+      responses:
+        "200": {description: "{name, generation}"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/access-point/actions/rebuild:
+    post:
+      summary: Rebuild the access point (incarnation + 1); host keys and port forwarding stay
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      requestBody:
+        content: {application/json: {schema: {type: object, properties: {template: {type: string}}}}}
+      responses:
+        "200": {description: "{name, generation}"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/hosts/{h}/access-point/actions/retry:
+    post:
+      summary: Send Retry to the access point
+      parameters: [{$ref: "#/components/parameters/Host"}]
+      requestBody:
+        content: {application/json: {schema: {type: object, properties: {scope: {type: string, enum: [Steps, Flapping, DeleteQuota]}}}}}
+      responses:
+        "202": {$ref: "#/components/responses/Action"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/artifacts:
+    get:
+      summary: Agent versions the control plane carries, and the releases that failed on a host
+      description: >-
+        03 §4.9. For the agent upgrade of the third tier: pick from items, and a version in failed for the
+        host needs force. No signature and no file path.
+      parameters:
+        - {name: host, in: query, required: false, schema: {type: string}, description: Only this host's failed releases}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [installVersion, items, failed]
+                properties:
+                  installVersion:
+                    type: [string, "null"]
+                    description: >-
+                      What an enrollment or a reinstall with bundledVersion installs: the version built with this
+                      claudam-control when registered, else the latest registered; null when none is
+                  items:
+                    type: array
+                    description: Newest first (by when registered, then by version)
+                    items:
+                      type: object
+                      required: [version, sha256, sizeBytes, schemaRevision, minControllerVersion, addedAt]
+                      properties:
+                        version: {type: string}
+                        sha256: {type: string}
+                        sizeBytes: {type: integer}
+                        schemaRevision: {type: [integer, "null"], description: Null when not recorded}
+                        minControllerVersion: {type: [string, "null"], description: Null when not recorded}
+                        addedAt: {type: string, format: date-time}
+                  failed:
+                    type: array
+                    description: Newest first; not retried by themselves (05 §2.5)
+                    items:
+                      type: object
+                      required: [host, version, sha256, reason, at]
+                      properties:
+                        host: {type: string}
+                        version: {type: string}
+                        sha256: {type: string}
+                        reason: {type: string}
+                        at: {type: string, format: date-time}
+  /api/v1/templates:
+    get:
+      summary: Templates and their phases
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        host: {type: string}
+                        name: {type: string}
+                        role: {type: string, enum: [Gateway, Work, Access]}
+                        vmid: {type: integer}
+                        state: {type: string, enum: [Present, Absent]}
+                        generation: {type: integer}
+                        observedGeneration: {type: integer}
+                        phase: {type: string, description: "The agent's phase for the current generation; empty before it"}
+                        default: {type: boolean}
+                        usedBy:
+                          type: object
+                          description: >-
+                            The rule of DELETE (03 §4.4): it can be deleted when tenants is 0, accessPoint is null
+                            and default is false
+                          properties:
+                            tenants: {type: integer, description: "Tenants on the host whose spec is Present (pending deletion included) and names it"}
+                            accessPoint: {type: [string, "null"], description: The host's access point using it, when not purged and Present}
+                        status: {$ref: "#/components/schemas/TemplateStatus", description: "Absent before the agent's first status"}
+    post:
+      summary: Build a template
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, role, image]
+              properties:
+                host: {type: string}
+                role: {type: string, enum: [Gateway, Work, Access]}
+                image:
+                  type: object
+                  properties:
+                    url: {type: string}
+                    checksum: {type: string}
+                singBox:
+                  type: object
+                  properties:
+                    url: {type: string}
+                    checksum: {type: string}
+      responses:
+        "201":
+          description: >-
+            Declared. The control plane picked name (gw-/work-/ap-<year>.<month>.<n>), VMID and build address; a Work
+            image without checksum takes the value from SHA256SUMS next to it. Gateway and Access images need a
+            checksum; an Access template (1 core, 512 MiB, 4 GiB) is sent only to agents of schema revision 2 or more.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  host: {type: string}
+                  name: {type: string}
+                  generation: {type: integer}
+                  spec: {type: object}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
+  /api/v1/templates/{name}:
+    delete:
+      summary: Retire a template (409 while a tenant or a Present access point uses it, or it is a host default)
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - {name: host, in: query, required: true, schema: {type: string}}
+      responses:
+        "200": {description: "{generation}: the template's new generation, Absent"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/templates/{name}/actions/retry:
+    post:
+      summary: Retry template steps (removes the half-built leftovers and builds again)
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - {name: host, in: query, required: false, schema: {type: string}, description: "Template names are unique across hosts; optional check"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope: {type: string, enum: [Steps]}
+      responses:
+        "202": {$ref: "#/components/responses/Action"}
+  /api/v1/proxies/import:
+    post:
+      summary: Import proxies (CSV address,port,user,password or JSON)
+      requestBody:
+        required: true
+        content:
+          text/csv: {schema: {type: string}}
+          application/json: {schema: {type: array, items: {type: object}}}
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  imported: {type: integer}
+                  skipped: {type: array, items: {type: object, properties: {line: {type: integer}, reason: {type: string}}}}
+  /api/v1/proxies:
+    get:
+      summary: List proxies (never passwords)
+      parameters:
+        - {name: state, in: query, schema: {type: string, enum: [Free, Assigned, Used, Bad, Suspect, Duplicate, Disabled]}}
+        - {name: after, in: query, description: Last proxy id of the previous page, schema: {type: integer}}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  proxies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer}
+                        address: {type: string}
+                        port: {type: integer}
+                        username: {type: string}
+                        originalHost: {type: [string, "null"], description: The domain name it was imported with}
+                        state: {type: string}
+                        stateReason: {type: string, description: "The self-check's error class and the like; may be empty"}
+                        tenantId: {type: [string, "null"]}
+                        egressIP: {type: [string, "null"]}
+                        lastCheckedAt: {type: [string, "null"], format: date-time}
+                        note: {type: string}
+  /api/v1/proxies/{id}:
+    patch:
+      summary: Disable or free a proxy
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                state: {type: string, enum: [Disabled, Free], description: "Disabled: not while Assigned. Free: only from Suspect, Bad, Duplicate or Disabled"}
+                note: {type: string}
+      responses:
+        "200": {description: The proxy}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/proxies/{id}/history:
+    get:
+      summary: A proxy's state changes, newest first (never its password)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {$ref: "#/components/parameters/Before"}
+        - {$ref: "#/components/parameters/PageLimit"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/ProxyHistoryEntry"}}
+                  nextBefore: {type: [integer, "null"], description: The last item's id when the page is full}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/software:
+    get:
+      summary: Install items by name, without their scripts (03 §4.10)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/SoftwareItem"}}
+  /api/v1/software/{name}:
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string}}
+    get:
+      summary: One install item with its script
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: "#/components/schemas/SoftwareItem"}
+                  - {type: object, required: [script], properties: {script: {type: string}}}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      summary: Create or replace an install item
+      description: >-
+        Fields as 02 §4.3: script 1 byte to 16 KiB and verify 1 to 512 bytes of printable ASCII and tabs (script also
+        newlines), timeoutSeconds 60 to 1800 (default 600). A new item takes revision 1, or the next one when the
+        name was used before; a change of script, verify or timeoutSeconds takes the next revision; a description
+        alone keeps it; the same content changes nothing. Tenants already declared keep what was copied. 400
+        SchemaInvalidValue with details.field for a bad field, and with details.pattern (PEMPrivateKey,
+        AnthropicKey, GitHubToken, AWSAccessKeyID, SlackToken) when script or verify looks like it holds a secret;
+        the answer never repeats the text. The audit records name, revision and scriptSha256, never the script.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [script, verify]
+              additionalProperties: false
+              properties:
+                description: {type: string}
+                script: {type: string}
+                verify: {type: string}
+                timeoutSeconds: {type: integer, minimum: 60, maximum: 1800, default: 600}
+      responses:
+        "201":
+          description: Created
+          content: {application/json: {schema: {$ref: "#/components/schemas/SoftwareItem"}}}
+        "200":
+          description: Replaced, or unchanged
+          content: {application/json: {schema: {$ref: "#/components/schemas/SoftwareItem"}}}
+        "400": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Delete an install item
+      description: >-
+        Declarations it was copied into keep it. A scheduled tenant that still chooses it gets 400 (details.unknown)
+        at its next PATCH with software or reset-work; one not scheduled yet goes ahead without it when it is
+        scheduled, the name is taken out of its list and CP_TENANT_SOFTWARE_SKIPPED records it.
+      parameters:
+        - {name: confirm, in: query, required: true, schema: {type: string}, description: The item's name}
+      responses:
+        "204": {description: Deleted, or there was none}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants:
+    get:
+      summary: List tenants
+      parameters:
+        - {name: phase, in: query, schema: {type: string}}
+        - {name: host, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/After"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        host: {type: [string, "null"]}
+                        slot: {type: [integer, "null"]}
+                        phase: {type: string}
+                        reason: {type: string}
+                        egressIP: {type: [string, "null"]}
+                        deliveredAt: {type: [string, "null"], format: date-time}
+                        note: {type: string, description: Untrusted text}
+                        createdAt: {type: string, format: date-time}
+                        accessState: {type: string, description: "access.state of the tenant's detail"}
+                        generation: {type: [integer, "null"], description: The declared generation; null before it is on a host}
+                        observedGeneration: {type: [integer, "null"], description: The generation of the agent's latest status}
+                        attention: {type: boolean, description: "Failed, Blocked, Degraded or Unschedulable, Deleting with a reason starting with Delete/ (a stuck delete, e.g. Delete/ApplyFailed; the error is in status.failed.message), or status.waiting.overdue (then reason is waiting.message). For Degraded, reason is the first false health condition as <type>/<reason>"}
+    post:
+      summary: Open tenants
+      description: >-
+        Every tenant scheduled here also gets a login key the platform generates (08 rule 5.18; not when a key
+        was registered before scheduling). The answer never holds the private key: it is kept in the idempotency
+        table. Read it with GET /api/v1/tenants/{id}/credentials/access-key.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [count]
+              properties:
+                count: {type: integer, minimum: 1, maximum: 240}
+                host: {type: string, description: Place only on this host}
+                note: {type: string, maxLength: 200, description: "At most 200 characters, no control characters (as PATCH)"}
+                software:
+                  type: array
+                  maxItems: 16
+                  items: {type: string}
+                  description: >-
+                    Install items for every tenant of the batch, in install order; empty or left out installs
+                    nothing. Unknown names (listed in details.unknown), repeats or a list over the limits of 02 §4.3
+                    are 400 SchemaInvalidValue. Part of the idempotency comparison. A tenant with items is placed
+                    only on a host whose agent is at schema revision 3 with its upgrade confirmed; otherwise it is
+                    Unschedulable with AgentTooOld
+      responses:
+        "201":
+          description: Scheduled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenants: {type: array, items: {type: object, properties: {id: {type: string}, phase: {type: string}}}}
+                  unschedulable: {type: integer}
+        "400": {description: "Idempotency-Key header missing, count out of range, or software refused", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "422": {description: "IdempotencyKeyReused: the key came with a different body", content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /api/v1/tenants/{id}:
+    parameters: [{$ref: "#/components/parameters/TenantId"}]
+    get:
+      summary: One tenant (no passwords)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  host: {type: [string, "null"]}
+                  slot: {type: [integer, "null"]}
+                  phase: {type: string}
+                  reason: {type: string}
+                  proxySwaps: {type: integer}
+                  everReady: {type: boolean}
+                  deliveredAt: {type: [string, "null"], format: date-time}
+                  deleteAfter: {type: [string, "null"], format: date-time}
+                  note: {type: string}
+                  createdAt: {type: string, format: date-time}
+                  purgedAt: {type: [string, "null"], format: date-time}
+                  software: {type: array, items: {type: string}, description: "The install items chosen, by name, in install order; also before scheduling"}
+                  generation: {type: [integer, "null"]}
+                  spec:
+                    type: [object, "null"]
+                    description: >-
+                      The declaration. Each item of work.software carries scriptSha256 instead of script (GET
+                      /api/v1/software/{name} shows the current script)
+                  status:
+                    description: "The agent's latest status (02 §4.2)"
+                    oneOf: [{$ref: "#/components/schemas/TenantStatus"}, {type: "null"}]
+                  proxy:
+                    type: [object, "null"]
+                    properties:
+                      id: {type: integer}
+                      address: {type: string}
+                      port: {type: integer}
+                      state: {type: string}
+                  access: {$ref: "#/components/schemas/Access"}
+                  history:
+                    type: array
+                    description: The latest 20 phase changes, oldest first; older ones from /history
+                    items: {$ref: "#/components/schemas/HistoryEntry"}
+                  historyTotal: {type: integer}
+    patch:
+      summary: Change proxy, power, limits, install items, note
+      description: >-
+        Refused (409 Conflict) for Unschedulable tenants and from PendingDeletion on, except that a body with only
+        software replaces the list of an Unschedulable tenant (generation null in the answer). The note lives in the
+        control plane only: a body with only note adds no generation, sends nothing and is taken while the host's
+        writes are stopped; with other fields it is set in the same transaction. proxy null counts as absent. 409
+        for a purged tenant. Checks run in this order: 404 for an unknown tenant, 400 for the body, then the
+        tenant's and host's state. A proxy change marks
+        the old proxy Used; "auto" takes the lowest Free proxy (409 when the pool has none). software replaces the
+        tenant's list and copies the items' current content into the declaration, the same list again included;
+        an empty list removes them. It is used only by a tenant whose install step is not done yet or at its next
+        reset-work. Checked as at POST /api/v1/tenants; a non-empty list on a host whose agent is below schema
+        revision 3 is 409 Conflict with details.reason AgentTooOld.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                proxy:
+                  oneOf:
+                    - {type: string, enum: [auto]}
+                    - {type: object, required: [id], properties: {id: {type: integer}}, additionalProperties: false}
+                work: {type: object, required: [power], properties: {power: {type: string, enum: [Unmanaged, Running, Stopped]}}}
+                diskLimits: {type: object, description: The whole spec.work.diskLimits}
+                limits: {type: object, description: The whole spec.gateway.limits}
+                software: {type: array, maxItems: 16, items: {type: string}, description: Install item names in install order}
+                note: {type: string, maxLength: 200, description: "At most 200 characters, no control characters; empty clears it"}
+      responses:
+        "200":
+          description: >-
+            The tenant's generation after the change (with only note, the current one); null when the tenant is not
+            scheduled yet. note is there when it was sent.
+          content:
+            application/json:
+              schema: {type: object, properties: {generation: {type: [integer, "null"]}, note: {type: string}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Delete after a grace period
+      description: >-
+        grace > 0: the work VM is stopped and the tenant waits as PendingDeletion until the grace runs out
+        (undelete cancels). grace = 0: declared Absent at once. An Unschedulable tenant is purged at once.
+      parameters:
+        - {name: confirm, in: query, required: true, schema: {type: string}}
+        - {name: grace, in: query, description: Seconds (default CLAUDAM_DELETE_GRACE), schema: {type: integer, minimum: 0, maximum: 2592000}}
+      responses:
+        "200": {description: "{id, phase, deleteAfter}"}
+  /api/v1/tenants/{id}/history:
+    get:
+      summary: A tenant's phase changes, newest first (03 §4.9)
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+        - {name: before, in: query, description: Only entries older than this id, schema: {type: integer, minimum: 1}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/HistoryEntry"}}
+                  total: {type: integer}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants/{id}/credentials:
+    get:
+      summary: Work VM root password (audited, Cache-Control no-store)
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+        - {name: confirm, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  user: {type: string, enum: [root]}
+                  password: {type: string}
+  /api/v1/tenants/{id}/credentials/access-key:
+    parameters:
+      - {$ref: "#/components/parameters/TenantId"}
+      - {name: confirm, in: query, required: true, schema: {type: string}, description: The tenant id}
+    get:
+      summary: The login private key the platform generated (08 rule 5.18; audited, Cache-Control no-store)
+      description: >-
+        OpenSSH format, no passphrase, comment claudam-<id>. Can be read again until the stored private key is
+        dropped, the tenant's own key is registered, the key is revoked or the tenant is purged. Every call is
+        audited with a fixed summary (the fingerprint, never the key). 404 NotFound with details.reason NoStoredKey
+        when no private key is stored. A `read` session gets 403 ReadScope.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  fingerprint: {type: string, description: "SHA256:… of the registered public key"}
+                  fileName: {type: string, description: "claudam-<id>, the file name suggested to the tenant"}
+                  privateKey: {type: string, description: "-----BEGIN OPENSSH PRIVATE KEY-----…"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Drop the stored login private key; the registered public key and the account stay
+      responses:
+        "204": {description: Dropped (also when none was stored)}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants/{id}/access-key:
+    parameters: [{$ref: "#/components/parameters/TenantId"}]
+    put:
+      summary: Register the tenant's SSH public key (replaces the one registered)
+      description: >-
+        One OpenSSH public key line without options: ssh-ed25519, ecdsa-sha2-nistp256/384/521,
+        sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com; RSA is refused (400 SchemaInvalidValue,
+        details.hint). The comment (at most 100 characters, no control characters) stays in the control plane. The
+        same key again only updates the comment. Either way the key counts as registered and a stored generated
+        login private key is dropped (08 rule 5.18). A tenant scheduled before per-tenant host keys gets its access point
+        host key now. 409 Conflict while PendingDeletion, Deleting, Deleted or Purged. The audit records only the key
+        type and fingerprint.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [publicKey]
+              additionalProperties: false
+              properties:
+                publicKey: {type: string, example: "ssh-ed25519 AAAA… alice@laptop"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access: {$ref: "#/components/schemas/Access"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Revoke the tenant's key; its account leaves the access point and its sessions end; a stored login private key is dropped
+      responses:
+        "204": {description: Revoked (also when none was registered)}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants/{id}/actions/{action}:
+    post:
+      summary: Tenant actions
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+        - name: action
+          in: path
+          required: true
+          schema: {type: string, enum: [verify, restart-gateway-services, retry, rebuild-gateway, reset-work, undelete, generate-access-key]}
+      requestBody:
+        description: >-
+          verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota}
+          (default Steps); rebuild-gateway {template?}; reset-work {confirm: <id>, template?, software?: [name…]}
+          (software left out keeps the tenant's list, given replaces it; either way the items' current content is
+          copied in; a kept list naming a deleted item is 400 with details.unknown and nothing changes; a non-empty
+          list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key
+          {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no
+          longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or
+          Purged).
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        "202": {description: "verify, restart-gateway-services, retry: action sent to the agent ({actionId})"}
+        "200": {description: "rebuild-gateway, reset-work: {generation}; undelete: {id, phase}; generate-access-key: {access}, never the private key"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}

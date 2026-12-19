@@ -1,0 +1,60 @@
+gw QGA up 71.6086163520813
+work QGA up 6.290066242218018 total 80
+--- gw idle @ 256 MiB rc=0
+MemTotal:         221096 kB
+68.83 3.16
+ * status: started
+mem total=216 used=45 free=53 cache=119 avail=160
+sing-box pid=1833 VmHWM:    56960 kB VmRSS:    56740 kB 
+conntrack=0 TCP: inuse 3 orphan 0 tw 0 alloc 3 mem 0
+AnonPages:          8688 Mapped:            51820 Slab:              21428 SUnreclaim:        14240 KernelStack:        1280 PageTables:         1240 
+oom=0
+--- gw socks address fixup rc=0
+/etc/nftables.nft:1
+/etc/sing-box/config.json:1
+ * status: started
+--- gw add counters rc=0
+3
+--- gw limits fixup rc=0
+limits-fixed
+16384
+65536 65536
+ * status: started
+--- work net rc=0
+ok
+--- work: start 3x300 held connections rc=0
+started
+hold server: open 900
+--- gw @ 256 MiB with ~900 conns rc=0
+mem total=216 used=101 free=6 cache=108 avail=103
+sing-box pid=2075 VmHWM:    78672 kB VmRSS:    78672 kB 
+conntrack=1803 TCP: inuse 1803 orphan 0 tw 0 alloc 1803 mem 0
+AnonPages:         31724 Mapped:            50732 Slab:              55848 SUnreclaim:        50224 KernelStack:        1328 PageTables:         1308 
+oom=0
+--- work side rc=0
+Mem:            719          77         608           3          34         568
+3
+--- work: start 7x300 held connections rc=0
+started
+hold server: open 300
+--- gw @ 256 MiB with ~2100 conns rc=0
+mem total=216 used=98 free=36 cache=81 avail=107
+sing-box pid=2075 VmHWM:    90812 kB VmRSS:    57720 kB 
+conntrack=1203 TCP: inuse 603 orphan 0 tw 0 alloc 603 mem 0
+AnonPages:         50476 Mapped:             9840 Slab:              31368 SUnreclaim:        27656 KernelStack:        1344 PageTables:         1336 
+oom=0
+--- work side rc=0
+Mem:            719          81         605           3          33         565
+1
+--- gw nft counters rc=0
+udp dport != 53 ct state new limit rate over 100/second burst 200 packets counter packets 0 bytes 0 drop
+iifname "eth1" meta l4proto tcp ct state new ct count over 2048 counter packets 0 bytes 0 reject with tcp reset
+iifname "eth1" meta l4proto tcp ct state new limit rate over 200/second burst 400 packets counter packets 0 bytes 0 drop
+--- gw @ 256 MiB after bulk rc=0
+mem total=216 used=63 free=70 cache=83 avail=143
+sing-box pid=2075 VmHWM:    90812 kB VmRSS:    32828 kB 
+conntrack=5 TCP: inuse 3 orphan 0 tw 0 alloc 3 mem 0
+AnonPages:         25440 Mapped:             9932 Slab:              17900 SUnreclaim:        15196 KernelStack:        1264 PageTables:         1336 
+oom=0
+ * status: started
+errors=6 lines=9029 size=1232541

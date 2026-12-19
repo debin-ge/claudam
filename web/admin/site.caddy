@@ -1,0 +1,62 @@
+# The web admin's site, shared by its two entry files (11 §2.1, §4.3):
+# web/admin/Caddyfile (the web container under Compose) and
+# deploy/host/Caddyfile (claudam-web on the host). Each entry file imports
+# this file from its own directory and then, inside its site block:
+#
+#   import site <upstream> <static root>
+#
+# and defines the snippet (transport) before that site block: the headers
+# its own transport adds to every response (HSTS on the host; nothing under
+# Compose, which has no HTTPS).
+
+(security) {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Cross-Origin-Opener-Policy same-origin
+	}
+}
+
+(site) {
+	# Access log on stdout. Authorization and Cookie are logged redacted
+	# (log_credentials stays off).
+	log {
+		output stdout
+		format json
+	}
+
+	import transport
+
+	# The browser's Host header goes through as it is; claudam-control tells
+	# its local and public names apart by it (03 §4.1).
+	handle /api/* {
+		reverse_proxy {args[0]}
+	}
+
+	handle {
+		import security
+		root * {args[1]}
+
+		# Fingerprinted files: cached for a year; a missing one is a 404.
+		@assets path /assets/*
+		handle @assets {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+
+		# Everything else is the page; it switches on the path itself.
+		handle {
+			header Cache-Control no-cache
+			try_files {path} /index.html
+			file_server
+		}
+	}
+
+	handle_errors {
+		import transport
+		import security
+		header Cache-Control no-store
+		respond "{err.status_code} {err.status_text}"
+	}
+}

@@ -1,0 +1,25 @@
+{
+  "input": {
+    "schema": 1,
+    "tenant": "aB3xQ9",
+    "accountDigest": "",
+    "authorizedKeys": [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGNjLWZpeHR1cmUtdGVuYW50LWxvZ2luLWtleS1hQjN4"
+    ],
+    "relay": {
+      "address": "10.200.1.17",
+      "port": 2222
+    },
+    "workHostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGNjLWZpeHR1cmUtd29yay1ob3N0LWtleS1hQjN4UTku",
+    "port": 20007,
+    "platformKey": {
+      "privateKey": "",
+      "secretVersion": 1
+    },
+    "hostKey": {
+      "privateKey": "",
+      "secretVersion": 2
+    }
+  },
+  "digest": "sha256:0de6da835990f6001f65844d4ac2e65522b6ac76bb688acf15bc6808262a5601"
+}

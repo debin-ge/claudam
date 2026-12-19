@@ -1,0 +1,14 @@
+{
+  "path": "/storage/local",
+  "status": 200,
+  "body": {
+    "data": {
+      "content": "images,iso,import,vztmpl,backup",
+      "digest": "d7a489f1825a9b8bd00ae98509e8147e6cdc7c86",
+      "path": "/var/lib/vz",
+      "prune-backups": "keep-all=1",
+      "storage": "local",
+      "type": "dir"
+    }
+  }
+}

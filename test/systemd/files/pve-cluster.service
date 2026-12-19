@@ -1,0 +1,13 @@
+# Placeholder for PVE's pve-cluster: like pmxcfs it puts a filesystem
+# over /etc/pve, so anything written there before it starts is hidden.
+[Unit]
+Description=placeholder pve-cluster (bind mount over /etc/pve)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/mount --bind /srv/pmxcfs /etc/pve
+ExecStop=/bin/umount /etc/pve
+
+[Install]
+WantedBy=multi-user.target

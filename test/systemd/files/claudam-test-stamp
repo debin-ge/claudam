@@ -1,0 +1,4 @@
+#!/bin/sh
+# Append one line per call to /run/claudam-test/<name> (/run is per boot).
+mkdir -p /run/claudam-test
+cut -d' ' -f1 /proc/uptime >>"/run/claudam-test/$1"

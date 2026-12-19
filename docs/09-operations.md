@@ -1,0 +1,762 @@
+# 09 运维手册
+
+日期：2026-12-09（北京时间）
+配套：《01-architecture.md》v0.4 第 13 节。
+本文写的是出了状况怎么办。正常使用时一切经 claudam-control 的接口，你不需要在宿主机上敲命令。下面标了「手动」的步骤是例外：只在对应的通道全都断了的时候才用，都在 PVE 网页的节点 Shell 里执行。这些流程在 M7 阶段要全部演练一遍（《06-implementation-plan.md》第 2 节）。
+
+---
+
+## 1. 接入前：读两个指纹
+
+登记宿主机时要提交你自己读到的 SSH 主机密钥指纹和 8006 的证书指纹，控制面连上去比对。在 PVE 网页的节点 Shell 里执行，都是只读的：
+
+```bash
+for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$f"; done
+openssl x509 -in /etc/pve/local/pve-ssl.pem -noout -fingerprint -sha256
+```
+
+如果你给 PVE 换过自定义证书，第二条里的文件换成 `/etc/pve/local/pveproxy-ssl.pem`。本机 2026-12-08 读到的 8006 证书指纹记在《07-facts-and-environment.md》第 1 节。
+
+---
+
+## 2. 自救矩阵
+
+四条通道，按优先顺序用：
+
+| 通道 | 依赖什么 | 能做什么 |
+|---|---|---|
+| A. 9443 | agent 在跑；控制面的证书；防火墙放行 | 一切日常操作 |
+| B. 22 | sshd 在跑；控制面的 SSH 私钥；防火墙放行 | 重装 agent、读日志、任何命令 |
+| C. 8006 | PVE 在跑；root 密码（和二次验证） | 网页里的节点 Shell，等于 root |
+| D. 服务商面板 | 服务商账号 | 重装系统。宿主机上的一切都没了 |
+
+各种故障下哪条还能用、该怎么办：
+
+| 故障 | A | B | C | 处理 |
+|---|---|---|---|---|
+| agent 进程崩溃或卡死 | 断 | 通 | 通 | systemd 会自己重启；连续失败会自动回滚到最后确认的版本。还不行：调「重装 agent」接口（走 B） |
+| agent 升级后连不上 | 断 | 通 | 通 | 等 10 分钟自动回滚。没回滚：重装 agent |
+| 防火墙规则写错把 9443 挡了 | 断 | 可能断 | 可能断 | 事务没确认，5 分钟后自动恢复到改动之前。底线规则保证了 22、8006、9443 三条总在规则集里，所以这种情况只可能来自程序缺陷 |
+| 防火墙事务期间宿主机重启 | — | — | — | 开机守卫在 agent 之前把规则恢复 |
+| 有人在网页里把防火墙规则改坏了 | 视情况 | 视情况 | 通 | 走 C：手动执行 `pve-firewall stop` 先停掉防火墙，再让控制面发起一次防火墙事务把规则写回 |
+| agent 的证书过期 | 断 | 通 | 通 | 调「重装 agent」接口并带上重签证书的选项（走 B） |
+| 本机 PVE 接口不可用 | 通 | 通 | 断 | agent 暂停一切改动并报告；VM 继续运行。走 B 看 `pveproxy`、`pve-cluster` 的状态 |
+| agent 的本地库损坏 | 通 | 通 | 通 | agent 自己建新库并等待重新播种；控制面发现库标识变了，自动重发 |
+| agent 在和你对着改 | 通 | 通 | 通 | 发 `Pause` 动作；或手动 `touch /etc/claudam-agent/pause` |
+| 你的电脑坏了或丢了 | 断 | 断 | 通 | 第 3、4 节 |
+| SSH 私钥丢了但控制面还在 | 通 | 断 | 通 | 重新接入（第 3.3 节） |
+| root 密码忘了 | 通 | 通 | 断 | 走 B 重设 |
+| 应用 SDN 后 `vmbr0` 的地址或默认路由变了（严重事件 `HOST_UPLINK_CHANGED`） | 多半断 | 多半断 | 视情况 | agent 已自己停止一切改动（原因 `UplinkChanged`），VM 照常运行。不要重启宿主机，不要再改网络或 SDN。A 还通时先在控制面看事件和宿主机状态；能打开 8006 就在节点的网络页里看 `vmbr0` 的地址和网关，只看不改，把现象交给开发，按只读的结论再定怎么改回。改回后 agent 每分钟核对一次，对了就自动解除。A、B、C 都断就只剩 D |
+| 网络配置或引导坏了 | 断 | 断 | 断 | 只剩 D。这就是设计上尽量不碰这两样的原因 |
+
+A、B、C 同时断的情况只有最后一行。A 和 B 用的凭据都在你的电脑上，所以「电脑没了」时只剩 C，而 C 现在只靠 root 密码——这是把 8006 的加固定为上线门槛的原因。
+
+**搬家以后（M12，第 13 节）。** A 和 B 的凭据（控制面的证书、SSH 私钥）都在宿主机上的密钥目录里，你电脑上有一份副本；控制面经本机连 agent，A 不再经过公网。上表照旧适用，另有这几种：
+
+| 故障 | 处理 |
+|---|---|
+| 你的电脑坏了或丢了 | 控制面照常在宿主机上跑，各组不受影响。电脑上的副本（管理令牌、SSH 私钥、恢复密钥、密钥目录）是全部凭据，丢了按第 4 节处理；坏了而没有被别人拿到，就从你另存的副本恢复到新电脑上 |
+| 宿主机被入侵 | 控制面和全部密钥随之泄露，按第 4 节处理：新的控制面先起在你的电脑上（第 3.1 节的「搬回你的电脑」）。宿主机本身要不要重装由你定，08 第 1.7 条不承诺恢复 |
+| 界面打不开（证书没申请下来、Caddy 没起来）、被全局限速挡在外面、手机丢了 | 应急入口（第 13.3 节）：经 SSH 端口转发用管理令牌 |
+| claudam-control 或数据库起不来 | 走 B：`systemctl status claudam-control postgresql@17-main`、`journalctl -u claudam-control`；退回上一个版本（第 13.7 节）。agent 照常按已有声明工作 |
+
+
+---
+
+## 3. 恢复流程
+
+### 3.1 控制面数据库损坏，或者换了一台电脑（有备份）
+
+1. 用恢复密钥解开备份文件；在新环境里放好其中的密钥目录，恢复数据库，启动 Compose。
+2. claudam-control 以只读方式启动：恢复出来的数据库本身带着「从备份恢复」的只读标记（第 8 节）；代际号和密钥目录里的不一致时也只读。`GET /api/v1/status` 会写明原因。
+3. 调 `POST /api/v1/system/takeover`。控制面换一个更大的代际号（写成「第几次-后缀」，如 `6-1a2b3c4d`），逐台宿主机接管，把 agent 上更新的资源导回数据库。
+4. 看接管的结果（返回里，也记在 `CP_TAKEOVER_DONE` 事件里）：有没有「数据库里有而 agent 上没有」的资源等你决定（`GET /api/v1/status` 的 `held`；逐个调 `POST /api/v1/hosts/{h}/resources/{kind}/{name}/held`，`resend` 重发或 `drop` 丢弃）；有没有冲突（号位或代理被另一组占着），冲突的组没有导回，按返回里写的处理；备份之后开通的组，资源导回来了，但它们的工作 VM 密码明文和平台私钥在备份里没有，这几组以后需要时只能重装工作 VM。
+5. 备份之后变化过的代理状态，按导回的 `Tenant` 里实际在用的代理重新对一遍（控制面在接管时自动做，结果列在返回里）。
+
+**控制面在宿主机上时（M12 起）。** 第 1 步改由部署器做：`claudam-deploy restore --version <版本> --backup <文件> --recovery-key <文件>`，和搬家是同一条命令（第 13.6 节第 4 步）：在你电脑上解开备份，经 SSH 把密钥目录和 `db.sql` 送到宿主机，以 `claudam-control` 的身份经套接字导入（第 8 节），起服务，接管；之后第 3 到 5 步照旧，经 SSH 端口转发调接口（第 13.3 节）。
+
+**从宿主机搬回你的电脑。** 反过来走搬家（第 13.6 节）：先经 SSH 转发备一份，`claudam-deploy stop` 停掉宿主机上的 claudam-control 和界面（停了就不再起来，两个控制面同时在跑时 agent 只认代际号大的那个，旧的被拒并记 `CONTROLLER_STALE_REJECTED`）；在你电脑上按本节第 1 步用 Compose 恢复这份备份；第 2 到 5 步照旧。这时界面又只在本机，`CLAUDAM_EXTERNAL_CHECKS` 回到 `on`。
+
+### 3.2 agent 的本地库或数据密钥丢了
+
+不需要你做什么。agent 建新库，控制面重新播种，agent 按归属标记认领现有的 VM；交付过的工作 VM 按标记里的 `delivered` 认领，不会再进 VM 探测（04 第 7.4 节）。数据密钥丢了的，控制面重发密钥。期间各组照常运行。
+
+要等的：各组按开通位一组一组过一遍，每组重做一次代理自检（两轮，间隔 30 秒），所以组多时要过一阵才都回到 `Ready`；宿主机防火墙按当前生效的规则记基线（03 第 3.5 节）。补不回来的：各组 `status` 里工作 VM 的 SSH 主机密钥、验收探测结果和模板名，到下次重装才有。删除额度的计数从零开始。演练：`reinstall-agent` 带 `resetStore: true`（第 3.4 节），旧库改名留在宿主机上。
+
+### 3.3 密钥目录丢了，没有备份（或者只丢了 SSH 私钥、CA）
+
+这种情况下 A 和 B 都用不了。宿主机的 SSH 已经不收密码，所以要先经 C 手动放一把新的公钥，再重新接入：
+
+1. 新起一个 claudam-control（它会生成全新的密钥目录和实例标识）。
+2. 调 `GET /api/v1/system/ssh-public-key` 取新的控制面公钥。**手动**：在 PVE 网页的节点 Shell 里把这一行追加到 `/etc/pve/priv/authorized_keys`，并删掉旧的那一行。
+3. 像第一次接入那样登记宿主机、提交两个指纹；调接入接口时带 `reenroll: true`（不需要 root 密码）。
+4. 接入器用密钥登录，换掉宿主机上的控制面 CA 证书、`controller.json`（新的实例标识、代际号、指纹）、发布签名公钥；重新给 agent 签证书；重启 agent。**agent 的本地库保留。**
+5. 数据库如果也没了：所有宿主机都重新接入后调 `POST /api/v1/system/takeover`（`confirm` 填 `takeover`），控制面从 agent 导入全部资源（《03-protocol-and-api.md》第 3.7 节）。能恢复的是每一组的声明；恢复不了的是只存在于控制面的东西——代理池清单和各代理的密码、工作 VM 的密码明文、平台私钥。各组会继续运行；导回的组用的代理不在池里，接管结果里会逐个列出；要换代理得重新导入代理清单。
+
+改名之前接入、布局还没迁的宿主机（现在的 `pve01`）上，这一节的重新接入和「重装 agent」带的重签证书都做不了：接入器登录之后就停下，不动宿主机（04 第 15.1 节）。布局迁走之前，密钥目录的备份更要紧；迁布局见第 10.2 节。
+
+所以密钥目录和数据库必须有一份不在这台电脑上的备份。
+
+### 3.4 agent 彻底起不来
+
+调「重装 agent」接口（走 B）。接入器换程序、保留本地库和密钥、重启。默认重装 agent 现在的版本；怀疑就是这个版本坏了，带 `bundledVersion: true` 装控制面带的版本（不走试用期，装上就算数）。连 B 也不通时，手动在节点 Shell 里看 `systemctl status claudam-agent` 和 `journalctl -u claudam-agent`，把输出给到开发的人。
+
+---
+
+## 4. 电脑丢失或被入侵
+
+搬家以后（M12）：你电脑上的副本（管理令牌、SSH 私钥、恢复密钥、密钥目录）照样是全部凭据，丢了照本节处理；宿主机被入侵时同样照本节处理，新的控制面先起在你的电脑上。另加一步：经应急入口换界面的密码和验证器（第 13.2 节）。
+
+电脑上有能控制所有宿主机的全部凭据，拿到电脑的人和你有同样的权限，代际号拦不住他。处置要快，顺序如下：
+
+| 步 | 做什么 | 通道 |
+|---|---|---|
+| 1 | 切断：**手动**在每台宿主机上执行 `systemctl stop claudam-agent`，并从 `/etc/pve/priv/authorized_keys` 里删掉控制面的那一行公钥。此后旧凭据在 A、B 上都没用了。各组继续运行，只是暂时没有巡检和自愈 | C |
+| 2 | 改 PVE 的 root 密码（它没存在电脑上，但稳妥起见） | C |
+| 3 | 在新电脑上起 claudam-control，让它生成全新的密钥目录（记下这次显示的恢复密钥），然后停掉。有备份时：把新目录里的 `master.key` 和 `instance.json` 换成备份里 `keys/` 下的那两个文件（其余文件**不要**恢复），按第 8 节恢复数据库，再启动。实例标识要和数据库对得上，接管才做得了；旧的 CA、客户端证书、SSH 密钥、发布签名都不再用 | — |
+| 3a | 有备份时调 `POST /api/v1/system/takeover`。这时宿主机还只认旧证书，接管结果里它们都是「离线」，各宿主机被挡住写入；等第 4 步重新接入后，控制面连上时自动把每台的接管做完 | — |
+| 4 | 按第 3.3 节重新接入每台宿主机（先经 C 手动加一行新公钥）。新的 CA、新的指纹、新的 SSH 密钥、新的发布签名随之换上 | C，然后 B |
+| 5 | 数据库是从备份恢复的：旧密文要用旧主密钥解，所以第 3 步沿用了备份里的 `master.key`。这把主密钥在丢失的电脑上也有，它保护的代理密码和工作 VM 密码明文按第 6、7 步当作已泄露处理。换成新主密钥并重新加密全部密文的功能暂不做，后期再考虑（`key_id` 列已留好） | — |
+| 6 | 把所有代理的账号密码当作已泄露：联系代理的提供方更换，或者逐组换代理 | A |
+| 7 | 工作 VM 的 root 密码明文也在数据库里：视情况重设。重设的办法是在那一组的详情页点「重装工作 VM…」（接口 `reset-work`）：工作 VM 代次加一，生成新密码，**工作 VM 上的数据会清掉**，并计入删除额度。root 密码是「仅创建时」的字段（02 第 4.1 节的可变性表），不重装改不了 | A |
+| 8 | 平台替租户生成、控制面还存着私钥的登录密钥（组详情「接入」里写着「平台生成，私钥存着」的组，08 第 5.18 条）也当作已泄露：逐组先「撤销公钥…」（断开正在进行的会话），再「生成登录密钥…」，把新私钥和发给租户的内容重新发给租户。私钥已经删掉的、用租户自己公钥的组不用动。不清数据 | A |
+
+---
+
+## 5. 有租户之后升级和重启宿主机
+
+| 步 | 做什么 |
+|---|---|
+| 1 | 确认没有组正在开通、更新或删除；没有模板在建；没有未决的防火墙事务。有的话 agent 会拒绝。agent 看的是各组已发布的阶段：一组刚收下、第一步还没做完时看不出来；M10-09 之前的版本整个第一轮都看不出来（08 第 7.22 条）。以确认框里列的检查为准 |
+| 2 | 确认控制面刚做过备份 |
+| 3 | 发 `upgrade-packages`。看结果里的前后版本、是否需要重启、PVE 版本是否还在测试范围内 |
+| 4 | PVE 版本超出了测试范围：先不要开通新组；对着真机跑一遍一致性用例（《06-implementation-plan.md》第 3 节），通过后再继续 |
+| 5 | 需要重启时发 `reboot`。所有组的网络会中断几分钟。目前没有通知租户的机制，需要你自己提前告知 |
+| 6 | 重启后确认：宿主机回到 `Ready`；防火墙仍是 `Confirmed`；各组回到 `Ready`；超线程仍是关的 |
+
+每次只做一台宿主机。
+
+管理界面上这几步在宿主机详情的「改配置、防火墙、升级、重启」里做（第三档，要输入宿主机名）：每个确认框先列出第 1、2 步的检查结果（有没有组没收敛、模板在建、防火墙事务未决、升级或重装在跑，最近一次成功的备份是不是在一小时之内），重启的框里提醒先通知租户；`upgrade-packages` 跑完显示要不要重启和 PVE 版本，重启之后列出第 6 步要看的几项。这些只是列出来，不替 agent 拒收。
+
+**重启顺带清掉 PVE 重复加的规则。** 每应用一次 SDN（开一组、删一组），nat 表的两条 SNAT 各多一份、raw 表的连接跟踪分区规则多两份（《07-facts-and-environment.md》第 2.16 节）。不影响转发，重启后回到一份，不需要为它专门重启。以后要改宿主机的公网地址、出口网卡或开了 SNAT 的网段时，旧规则会排在前面先命中，改完必须重启一次。
+
+---
+
+## 6. 日常看什么
+
+你的电脑上线时打开管理界面的总览页（M9-05 起，《11-web-admin.md》第 5 节），下表七样都在这一页上：需要关注的组和原因、各宿主机、组和代理池的计数、严重事件、备份、接管后暂不下发的资源。界面打不开时照旧调一次 `GET /api/v1/status`（带管理令牌），看的还是这几样：
+
+| 看什么 | 正常应该是 |
+|---|---|
+| `controller.readOnly` | 假 |
+| 各宿主机的阶段和连接 | `Ready`、`Online` |
+| 各宿主机的 `firewall` | `Confirmed` |
+| `tenants.attention` | 空。有 `Blocked`、`Failed`、`Degraded` 的组会列在这里，带原因。调度不上的组（`Unschedulable`）在 M9-02 之前的控制面上只在组列表里标出；M9-02 起（控制面重建之后）这里也列，最多列 100 组，总数看 `attentionTotal`（08 第 7.20 条） |
+| 总览的「没标已看的严重事件」 | 空。离线期间发生的严重事件会在这里，不限多久以前；看过、处理过的在事件页标为已看（M9-09 起，控制面重建之后；之前是 `events.criticalSince`，只有最近 24 小时） |
+| `backup.lastAt`、`backup.lastResult` | 一天之内，结果是成功。`lastAt` 是最近一次，失败的也算；M9-02 起（控制面重建之后）直接看 `backup.lastOkAt`（最近一次成功的） |
+| `proxies.byState` | `Free` 的数量够用 |
+
+离线期间发生的事要等上线才看得到，这是不做告警外发的代价。
+
+**用完 PVE 控制台就关掉。** 在网页里打开某台 VM 的控制台，PVE 会把这个会话记成针对这台 VM 的活动任务（`vncproxy`），直到控制台关掉。agent 把有活动任务的 VM 当作进行中（04 第 4.1 节）。所以控制台开着时，agent 对这台 VM 的改动（重装、删除等）会一直等，不报错，状态停在 `Converging`。R7 重装工作 VM 时就因此等了约 9 分钟（07 第 2.12 节）。现在看得到在等什么：那一组的 `status.waiting` 写明是哪台 VM、什么任务、谁开的、从什么时候起；等别人的任务满 5 分钟，组列表和 `GET /api/v1/status` 的 `attention` 会列出它，并记 `TENANT_VM_BUSY`。看到「a console is open」就去关控制台。
+
+---
+
+## 7. 暂停开关
+
+你要在宿主机上亲自处理问题时，先让 agent 停手：
+
+| 方式 | 做法 |
+|---|---|
+| 远程 | 调 `pause` 动作，给一个时长；到时自动恢复，或调 `resume` |
+| 本机（**手动**） | `touch /etc/claudam-agent/pause`；处理完 `rm /etc/claudam-agent/pause` |
+
+暂停期间 agent 仍然观察和回报，只是不做任何改动。防火墙事务的回退和升级的回滚不受暂停影响。暂停状态会显示在宿主机的阶段里，不会被忘掉。
+
+---
+
+## 8. 备份
+
+| 项 | 说明 |
+|---|---|
+| 内容 | 数据库的完整导出，加密钥目录的全部文件，打成一个文件。数据库里的密钥列（代理密码、root 密码、各组的平台私钥和主机私钥、还存着的登录私钥）在导出里是用主密钥加密的密文，主密钥在 `keys/` 里，整个文件再用恢复密钥加密。删掉一组存着的登录私钥后做的备份里就没有它了，之前的备份等按保留期轮换掉 |
+| 加密 | 用密钥目录里的一把公钥加密。对应的私钥叫恢复密钥，在 claudam-control 第一次初始化时显示一次，由你抄走另存，不留在这台电脑上。没有恢复密钥就解不开备份。格式是 age（X25519 接收方）：有恢复密钥，用标准的 `age` 工具就能解开，不需要 claudam-control |
+| 频率 | 每天一次，保留 14 份；另可随时调接口做一次 |
+| 存放 | 写到你电脑上的备份目录（M12 起是宿主机的 `/var/lib/claudam/backups`；MinIO 配好之前，以后的备份只在宿主机上，要另外拷一份出来：`claudam-deploy fetch-backup`）。配置了兼容 S3 的存储时（本节下面），每份写成后另传一份到存储桶；没配置时**你需要自己把它同步到另一个地方**（另一台设备或云盘）：只放在同一台电脑上等于没有备份 |
+| 不备份的 | agent 的本地库（可以从控制面重建）；宿主机上的 VM 磁盘（本期不承诺故障恢复）；管理界面的登录会话（M9 起；从备份恢复出来要重新登录，05 第 2.5 节） |
+| 检查 | `status` 里有最近一次备份的时间和结果；备份失败是严重事件 |
+| 演练 | 上线前做一次完整的恢复演练（上线门槛第 5 项） |
+| 文件 | `claudam-backup-<UTC 时间>-e<代际号的可读写法>.tar.age`（如 `-e6-1a2b3c4d`），先写临时文件再改名。解开后是一个 tar：`manifest.json`（版本、代际号、时间、`db.sql` 的 sha256）、`db.sql`（`pg_dump` 的纯 SQL 导出，不带属主和权限）、`keys/`（密钥目录的全部文件） |
+| 恢复后只读 | `db.sql` 的最后一句把实例标成只读（原因写明「从备份恢复」）。所以任何一份备份恢复出来，claudam-control 都以只读方式启动，直到你做接管（第 3.1 节）。正在运行的那个数据库不受影响：这句只在导出的文件里 |
+
+**上传到兼容 S3 的存储（2026-12-16 加，08 第 2.16 条）。** 都在你的电脑上经接口做，不碰宿主机。
+
+1. 在服务商那边：建一个只给备份用的私有存储桶；建一把只能写入和读取这个桶的访问密钥（AWS 的写法是 `s3:PutObject`、`s3:GetObject`），不给删除和列目录；给桶设生命周期规则（比如 90 天后删除），要防误删可以再开对象锁。claudam-control 不删远端的对象。
+2. 配置：`PUT /api/v1/system/backup-remote`（03 第 4.2 节）。秘密访问密钥只写不读，之后只改别的项时可以不再给它。保存后马上在后台把最新一份备份传上去。
+3. 核对：`GET /api/v1/status` 的 `backup.remote`，事件 `CP_BACKUP_UPLOADED`。失败是严重事件 `CP_BACKUP_UPLOAD_FAILED`，之后每小时补传最新一份。
+4. 恢复时先从存储桶把文件下载下来（服务商的网页、`aws s3 cp`、`rclone` 都行），再照下面的命令解开。
+5. 关掉：`DELETE /api/v1/system/backup-remote?confirm=backup-remote`。桶里已有的对象不动。
+
+配置存在数据库里，所以从备份恢复、接管之后，上传跟着恢复；只读时不上传。
+
+从备份恢复数据库的命令（在你的电脑上，**不是**宿主机上；第 3.1 节第 1 步）：
+
+```bash
+age -d -i <恢复密钥文件> claudam-backup-….tar.age > backup.tar
+mkdir restore && tar -xf backup.tar -C restore
+docker compose -f deploy/compose.yaml stop claudam-control
+docker compose -f deploy/compose.yaml exec -T db dropdb -U claudam claudam
+docker compose -f deploy/compose.yaml exec -T db createdb -U claudam claudam
+docker compose -f deploy/compose.yaml exec -T db psql -U claudam -d claudam -v ON_ERROR_STOP=1 < restore/db.sql
+```
+
+控制面在宿主机上时（M12 起）不用上面的 Docker 命令：部署器的 `restore` 在你电脑上解开备份，经 SSH 的标准输入把 `db.sql` 交给宿主机上以 `claudam-control` 身份运行的 `psql -v ON_ERROR_STOP=1 -d claudam`（经 Unix 套接字，不经 Docker），密钥目录同样经标准输入送过去（第 13.6 节）。备份文件、恢复密钥都不上命令行参数。
+
+密钥目录：换电脑时把 `restore/keys/` 的内容放进 `deploy/keys/`；原来的密钥目录还在时不要覆盖它（第 4 节的情况只取 `master.key`）。然后 `docker compose -f deploy/compose.yaml up -d`。
+
+恢复密钥丢了（控制面还在）：已有的备份都解不开了，等于没有备份，要马上换一把。claudam-control 只在启动时读一次 `backup.pub`，不需要别的改动。都在你的电脑上做：
+
+1. 生成新的一对：`age-keygen -pq=false -o <私钥文件>`（X25519，08 第 2.12 节定的格式；age 1.4.0 默认生成的是抗量子的混合密钥，claudam-control 不认）。私钥只写进这个文件，屏幕上打印的是公钥（`age1…` 开头的一行）。
+2. 把私钥文件另存到别处（不在这台电脑上），本机这份删掉。
+3. `docker compose -f deploy/compose.yaml stop claudam-control`；把 `deploy/keys/backup.pub` 的内容换成新公钥（一行，文件权限保持只读）；再 `start`。
+4. 立刻调 `POST /api/v1/system/backup` 做一份，用新私钥按上面的命令解开，看 `manifest.json` 里的代际号和时间对得上。
+5. 旧的备份没有私钥谁也解不开，留着或删掉都行。
+
+---
+
+## 9. 平台接入点和租户接入
+
+设计在 04 第 14 节。下面的操作都在你的电脑上做，不在宿主机上敲命令：管理界面上做得到的写在前面（第一、二档，11 第 6 节；第二档的按钮点开是一个确认框，要手动输入组编号或宿主机名），后面是同一件事的接口写法。`$CC` 指 `http://127.0.0.1:7080/api/v1`，请求都带管理令牌。
+
+### 9.1 第一次设置
+
+1. 建接入点的模板：管理界面的「模板」页，「建模板」里选宿主机、角色 `Access`，填镜像地址和校验和（镜像同网关模板），点「建模板」；在下面的列表里等它 `Ready`。接口：`POST $CC/templates`，`{"host":"pve01","role":"Access","image":{…}}`。
+2. 设置接入点：在宿主机详情点「接入点」，这时写着「这台宿主机没有接入点」；点「设置接入点…」，选第 1 步建的模板，端口段和规格空着用缺省值（`basePort` 20000，第 n 号位的组用 `20000 + n`；2 核、2048 MiB、4 GiB），输入宿主机名确认。接口：`PATCH $CC/hosts/pve01/access-point`，`{"template":"ap-…"}`；要换一段端口才带 `"exposure":{"basePort":…}`。
+3. 在宿主机详情点「接入点」，等阶段为 `Ready`（接口：`GET $CC/hosts/pve01/access-point` 的 `status.phase`）。这时还没有账号，没有端口在听，`externalCheck` 是空的；外面通不通要等第一组开了接入才测得到（第 9.2 节）。
+
+### 9.2 给一组开接入
+
+2026-12-18 起（08 第 5.18 条），开组时平台已经替每组生成了一把登录密钥并登记好公钥，不用再向租户要公钥；租户想用自己的，走下面的第 1、2 步换掉。
+
+1. 默认：什么都不用做，公钥在调度时已登记（组详情「接入」里写着「平台生成」）。交付之后点「看私钥…」，输入组编号，私钥显示 60 秒，点「复制私钥」。接口：`GET $CC/tenants/<编号>/credentials/access-key?confirm=<编号>`，取 `privateKey`。每次看都记审计。复制后私钥会留在电脑的剪贴板里，页面清不掉：发完之后复制一段别的内容把它盖掉。
+   租户要用自己的：让他发来一把公钥（`~/.ssh/id_ed25519.pub` 这样的一行）。RSA 不收，请他用 `ssh-keygen -t ed25519` 生成一把。在「接入」里点「换公钥」贴进这一行（没有登记过的是「登记」）。接口：`PUT $CC/tenants/<编号>/access-key`，`{"publicKey":"ssh-ed25519 AAAA… 他的注释"}`。平台生成的那把随之作废，存着的私钥删掉。
+   已经开好、没有平台生成的密钥的组（2026-12-18 之前开的）：点「生成登录密钥…」，输入组编号；会替换已登记的公钥。接口：`POST $CC/tenants/<编号>/actions/generate-access-key`，`{"confirm":"<编号>"}`。
+2. 私钥怎么发（到第 4 步发给租户时）：私钥和第 4 步的内容分两条发，最好走两个不同的渠道（比如一个用聊天、一个用邮件），不要贴进公开的频道或工单。私钥没有口令，租户收到后可以自己 `ssh-keygen -p -f ~/.ssh/claudam-<编号>` 加一个。发完、租户确认能登进去之后，可以点「删掉存着的私钥…」：之后平台给不出这把私钥，租户丢了只能重新生成。接口：`DELETE $CC/tenants/<编号>/credentials/access-key?confirm=<编号>`。
+3. 在同一页等「接入」的状态为 `Active`（通常 1 分钟内），再等「从外面测」为 `Pass`（控制面从你的电脑连这一组的端口 `access.port`，读到的是这一组的主机公钥）。接口：`GET $CC/tenants/<编号>` 的 `access.state`、`access.externalCheck.result`。
+   想自己再看一次：`ssh-keyscan -t ed25519 -p <access.port> 203.0.113.121`，输出的公钥应当和 `access.knownHosts` 里的一致。
+4. 点「复制发给租户的内容」，发给他：复制的就是第 9.3 节的文字，已经填好 `access.login` 和 `access.knownHosts`；公钥是平台生成的时候用带 `-i` 的那一版。里面不含私钥。一次给好几组发，在接入点页点「导出发给各组的内容」，存下来的文本文件里每一组一段，还没 `Active` 的组写明原因。
+
+### 9.3 发给租户的内容
+
+```
+Your environment is ready.
+
+1. Add this line to ~/.ssh/known_hosts (it lets ssh verify the server the first time):
+   <access.knownHosts>
+
+2. Connect with:
+   <access.login>
+
+You are root on your own VM. This connection gives you a terminal only:
+running a remote command, scp/sftp and port forwarding are not available.
+Use git or curl inside the VM to fetch files.
+```
+
+公钥是平台生成的（`access.key.source` 为 `generated`）时用这一版，私钥另外发：
+
+```
+Your environment is ready.
+
+1. Save the private key I sent you separately as ~/.ssh/claudam-<编号> and run:
+   chmod 600 ~/.ssh/claudam-<编号>
+
+2. Add this line to ~/.ssh/known_hosts (it lets ssh verify the server the first time):
+   <access.knownHosts>
+
+3. Connect with:
+   ssh -i ~/.ssh/claudam-<编号> <access.login 里 ssh 之后的部分>
+
+You are root on your own VM. This connection gives you a terminal only:
+running a remote command, scp/sftp and port forwarding are not available.
+Use git or curl inside the VM to fetch files.
+```
+
+用户名区分大小写，照原样发。
+
+### 9.4 撤销一组的接入
+
+在这一组的详情页，「接入」里点「撤销公钥…」，输入组编号确认。接口：`DELETE $CC/tenants/<编号>/access-key`。接入点上这一组的账号被撤掉，他正在进行的会话立即断开；平台生成、还存着的私钥一起删掉。组本身不受影响。怀疑私钥泄露时先这样撤销，再「生成登录密钥…」发新的：直接「重新生成…」挡得住新连接，挡不住已经连着的会话。删除一组、重装工作 VM 时会自动撤掉；重装之后新的工作 VM 交付了，控制面自动把账号加回来（公钥不用重新登记）。
+
+要一下子关掉所有租户的接入：接入点页点「删除接入点…」，输入宿主机名（不是接入点的名字）确认。接口：`DELETE $CC/hosts/pve01/access-point?confirm=pve01`。先删端口转发、再删接入点。以后再「设置接入点」（`PATCH`）建回来，各组的端口（`basePort` 没改的话）和主机公钥都不变，租户那边不用改。
+
+### 9.5 出问题时
+
+| 看到的 | 意思 | 怎么办 |
+|---|---|---|
+| 某一组的 `externalCheck` 为 `Unreachable`，而接入点 `Ready` | 宿主机里面这一组正常，外面连不进这一组的端口 | 先看你的电脑能不能上网；再看 `PortForwardInSync`、`SSHReachable`（`details` 里有没有这个编号）。都正常而外面还是不通：只有个别组不通，多半是那个端口被扫描、被限速了，过一阵再测；所有组都不通，可能是服务商在网络上挡了这一段，换一段试（接入点页「改接入点设置…」改 `basePort`，接口是 `PATCH` 改 `exposure.basePort`；所有组的端口都会变，要把新的 `access.login`、`access.knownHosts` 重新发给每个租户，用接入点页的「导出发给各组的内容」） |
+| 某一组的 `externalCheck` 为 `HostKeyMismatch` | 这个端口上答话的不是这一组的 sshd | 不要让这个租户连。先撤掉这一组的接入（第 9.4 节），再查 |
+| `PortForwardInSync` 为假，`Flapping` | agent 一小时内写回了好几次，有别的东西在改宿主机的 nat 表 | agent 已经停下只报告。告诉我，先查是什么在改，再在接入点页点「解除抖动（retry Flapping）…」（接口：`POST $CC/hosts/pve01/access-point/actions/retry`，`{"scope":"Flapping"}`） |
+| `SSHReachable` 为假 | 宿主机连不到接入点上 `details` 里那几组的 sshd | 看 `AccessPointHealthy`（agent 会重启停了的 sshd）；必要时在接入点页点「重建接入点…」（接口：`POST $CC/hosts/pve01/access-point/actions/rebuild`；所有组的会话全断，租户重连即可，端口和主机公钥不变） |
+| 账号 `Failed`，`HostKeyMismatch` | 经中转看到的工作 VM 主机公钥和交付时记的不一样 | 租户自己换了主机密钥，或者出了别的事。先问租户；他确实换了，本期只能重装工作 VM（清数据）或请他换回 |
+| 账号 `Failed`，`RelayUnreachable` | 接入点连不到这一组网关的中转口 | 看这一组的网关、工作 VM 的电源；工作 VM 关着时不核对 |
+| 账号 `Inactive` | 这一组不满足生效条件 | 看 `reason`：没交付、在删、重装后还没交付 |
+
+宿主机重启后，端口转发在 agent 起来后一分钟内写回；这之前租户连不上，各组照常运行。
+
+
+---
+
+## 10. 升级控制面
+
+搬家以后（M12）控制面在宿主机上，升级改用部署器（第 13.7 节）；本节的 Compose 写法只用于你电脑上的开发环境，以及搬回你电脑的情况（第 3.1 节）。
+
+都在你的电脑上做，不碰宿主机。M9 起 `web` 容器和 claudam-control 用同一个版本号，一起构建、一起换（11 第 2.1 节）。
+
+1. 先备一份：`POST /api/v1/system/backup`。
+2. 构建并换上新版本：
+
+```bash
+export CLAUDAM_VERSION=$(git describe --tags --always --dirty)
+```
+
+```bash
+make agent VERSION=$CLAUDAM_VERSION
+```
+
+```bash
+docker compose -f deploy/compose.yaml up -d --build
+```
+
+3. 核对：`GET /api/v1/status` 的 `controller.version` 是新的版本号；M9 起界面的状态栏两个版本一样。
+
+加了 `web` 之后的第一次（M9-03）：Compose 的网络变了（数据库挪进只有 claudam-control 连得到的内部网络，11 第 2.1 节），所以数据库和 claudam-control 的容器都会重建，数据在 `deploy/data/` 里不动；`web` 镜像构建时要连 npm 的登记处装依赖。核对时另在浏览器里打开 `http://claudam.localhost:7088`，能看到登录页。
+4. 宿主机上的 agent 不跟着换。要升级它另走 03 第 3.4 节。
+
+数据库的迁移只向前：新版本启动时把库迁到最新，之后再换回旧版本的镜像，它会因库的版本比自己新而拒绝启动。要退回只能用第 1 步的备份恢复（第 8 节）；恢复出来是只读的，要接管（第 3.1 节）。
+
+### 10.1 改名为 claudam 后的第一次升级
+
+2026-12-18 起全部改名为 claudam（08 第 3.5 条）。在这之前起的控制面：Compose 项目名 `cc-platform`，服务 `cc-control`，容器 `cc-platform-db-1`、`cc-platform-cc-control-1`、`cc-platform-web-1`，数据库的角色和库名都是 `cc`，环境变量 `CC_*`。现在的 `deploy/compose.yaml`：项目名 `claudam`，服务 `claudam-control`，角色和库名 `claudam`，环境变量 `CLAUDAM_*`（新程序看到旧的 `CC_*` 拒绝启动，说明改成什么）。这一次不能直接走上面的第 2 步：直接 `up` 会按新项目名另起一套，第二个 PostgreSQL 打开同一个 `deploy/data/postgres`，可能把库弄坏；新程序也连不上名叫 `cc` 的库。按下面的顺序做，只做一次，都在你的电脑上：
+
+1. 在仓库根目录跑切换脚本。它会问一次，输入 `claudam` 才往下走：
+
+```bash
+sh deploy/rename-claudam.sh
+```
+
+   它依次：经还在跑的旧控制面备一份（管理令牌经标准输入交给 curl，不上命令行）；按旧项目名停掉并删掉旧的容器和网络；只按新名字起数据库；把角色和库从 `cc` 改名为 `claudam`（经一个临时超级用户，做完删掉）；用 `deploy/data/db_password` 里的密码按 claudam-control 的连法登录一次，登不上才重设密码；改写 `deploy/data/db_url` 里的角色和库名（密码部分不动，不显示）。数据、密钥、备份、录像都不动。每一步先看现状、做过的跳过，所以中途断了（或报错、按原因处理之后）再跑一次，从断的地方接着做。旧控制面已经不在跑时，备份做不了，它会停下：确认手里有一份新的备份（第 8 节）之后加 `--no-backup` 再跑。
+2. 走上面的第 2 步（`CLAUDAM_VERSION`、`make agent`、`docker compose … up -d --build`）。
+3. 核对：容器名是 `claudam-db-1`、`claudam-claudam-control-1`、`claudam-web-1`；下面这条什么也不输出（旧项目一个容器都不剩）：
+
+```bash
+docker ps -a --filter label=com.docker.compose.project=cc-platform --format '{{.Names}}'
+```
+
+   第 3 步的版本号核对照做；宿主机的 `connection` 是 `Online`，阶段不变（`GET /api/v1/status`）。
+4. 在 `http://claudam.localhost:7088` 重新登录一次：地址、cookie 名、令牌前缀都换了，改名前签发的会话全部失效（11 第 3.2 节）。`make web-dev` 连的网络是 `claudam_default`。旧的镜像（`cc-control:…`、`cc-web:…`）留着不碍事，要省空间可以自己删。
+
+控制面停着的这一会儿，宿主机上的 agent 照常按已有的声明收敛，claudam-control 起来后自己重连。它对还没升级的 agent 照旧说旧协议（03 第 1.2 节），所以之后照常能升级 agent（03 第 3.4 节）。宿主机上、PVE 上的名字不在这一步换：先升 agent（升到结构修订号 5 的版本，下面两步都够用），再迁布局（第 10.2 节，方案 `proposals/rename-claudam.md` 第 5.3 节），再迁 PVE 上的对象（第 10.3 节，方案第 5.4 节）；迁之前 agent 在那台宿主机上照旧写旧名字（04 第 15 节）。
+
+改过名之后不要回到改名前的代码：它连的是名叫 `cc` 的角色和库。要退回，只能用第 1 步的备份按第 8 节恢复到新版本上。之后的升级照常走上面的第 2 步。
+
+
+### 10.2 迁移宿主机上的布局（改名的第 5.3 步）
+
+改名之前接入的宿主机（`pve01`）上，agent 的目录、单元、程序名和 PVE 用户还是 `cc-agent` 的（04 第 15.1 节）。这一步把它们换成 `claudam-agent` 的，一台宿主机做一次，由你发起；PVE 上的资源池、SDN、VM 名等不在这一步换（方案第 5.4 节）。控制面经 SSH 做完全部，不用你在宿主机上敲命令（04 第 15.5 节）。
+
+1. 先做：agent 已经升到结构修订号不低于 4 的版本（升到 5 的，第 10.3 节也够用），试用期已过（第 10.1 节之后的「升级 agent」，宿主机详情里 agent 的修订号不低于 4）；立即备份一份（第 8 节）；宿主机详情里防火墙没有未决的事务、没有升级或重装在跑；最好挑没有组在开通的时候。
+2. 在管理界面宿主机详情的「危险操作」里，「名字的家族」一组（只在改名之前建的宿主机上有）点「迁移到新布局」，输入宿主机名（第三档，11 第 6 节）；或者调接口 `POST /api/v1/hosts/pve01/migrate-layout`，正文 `{"confirm": "pve01"}`（03 第 4.3 节）。回 409 的，看 `message`：agent 的修订号不够就先升级；别的流程在跑就等它结束。
+3. 跟着看宿主机详情里「接入的进度」：`MigrateLayout/Preconditions` 到 `MigrateLayout/Done`。中间 agent 停几十秒，宿主机的连接会变成 `Stale` 或 `Offline` 再回来，各组和防火墙不受影响。
+4. 核对：事件 `CP_HOST_LAYOUT_MIGRATED`；宿主机 `Online`，阶段不变，agent 的版本、库标识没变；几分钟后 `HostConfig` 的条件都回到原样（agent 在新布局上把 SSH 加固、sysctl、关超线程的文件换成新名字，04 第 15.1 节）。
+
+**失败了。** 看事件 `CP_HOST_LAYOUT_MIGRATION_FAILED` 的 `details`：`step` 是停在哪一步，`error` 是原因。
+
+| 情形 | 做什么 |
+|---|---|
+| 停在 `Preconditions` | 宿主机上什么都没动。按 `error` 处理（等试用期过、等防火墙事务结束、等软件包升级结束、先处理待应用的网络改动，09 第 2 节），再点一次 |
+| 停在 `Identity` | agent 一直在跑。多半是 `pvesh` 报错，看 `error`；处理后再点一次 |
+| 停在 `StopAgent` 到 `Start`，`rolledBack` 为真，`agentAnswers` 为真 | 已经退回旧布局，旧 agent 在跑（Warning）。按 `error` 查原因，处理后再点一次 |
+| 同上，`rolledBack` 为假或 `agentAnswers` 为假 | 严重事件：宿主机停在新旧之间，agent 可能没在跑，VM 照常运行。先再点一次迁移（往前做完是最快的恢复）；还不行，把事件的 `details` 给到开发的人 |
+| 停在 `RemoveOldIdentity` | 新 agent 已经在跑、核过了，只是旧的 PVE 用户、角色或留作退回的文件没删完。再点一次 |
+
+迁移途中 claudam-control 重启了的，`enrollment.step` 停在半路、没有事件：再点一次。
+
+### 10.3 把宿主机上 PVE 的对象迁到新名字
+
+方案 `proposals/rename-claudam.md` 第 5.4 节，做法在 04 第 15.4 节。迁之前这台宿主机上 PVE 的名字是旧的（区域 `cczone`、平台 VNet `ccplat`、资源池和 VM 名 `cc-…`），照常工作；迁不迁不影响开通和使用。迁的是 PVE 上的对象，不是宿主机上的目录和单元（那是布局，方案第 5.3 节）。
+
+**之前。**
+
+1. 宿主机的 agent 升到结构修订号 5 的版本，升级已经确认（03 第 3.4 节）。
+2. 宿主机详情里的步骤条件都为真（配置收敛在当前一代）。
+3. 没有在路上的组、接入点、模板：不在开通、换代理、重装、删除、建模板的中间。挑一个不开通新组的时候做。
+4. SDN 那一段先在沙箱的嵌套 PVE 里演练过（04 第 15.4.7 节，06 第 3 节 M11 的验收表）。
+
+不满足时接口回 409，界面上写明是哪一条，什么都没发。
+
+**做。**
+
+1. 宿主机详情的第三档操作里点「把 PVE 上的对象迁到新名字」，重新验证、手动输入宿主机名。控制面发出新一代的宿主机配置，返回新的代次。
+2. 看宿主机详情的条件：`SDNReady`、`PoolsReady`、`ObjectsMigrated` 先变假、再依次变真，一般一两分钟。中间平台接入点断一会儿（从它的网卡换到 `plat` 到 agent 再应用一次 SDN、把留在内核里的 `ccplat` 删掉，04 第 15.4.1 节；沙箱里十几二十秒，真机上没量过），各组的网关不断；接入点的端口转发随后由接入点自己改成新链（事件 `ACCESS_FORWARD_RESTORED`，这一次是预期的）。
+3. 三个都为真之后，点一次「应用防火墙」：宿主机防火墙规则的备注换成 `claudam:` 开头，规则本身不变，照常走事务和外部确认（03 第 3.3 节）。在这之前宿主机详情里「有未应用的防火墙改动」为真，说的就是这件事。
+4. 核对（只读，在 PVE 网页上看就行）：数据中心 → SDN 里只有区域 `claudam`，VNet 是 `gwout`、`plat` 和各组的 `tn…`；资源池只有 `claudam-gw`、`claudam-tpl`、`claudam-work`；网关、模板、接入点的名字是 `claudam-…`；**已交付的工作 VM 名字不变**（还是 `cc-work-…`，这是对的：名字是它的主机名，改了 cloud-init 会当成新机器，07 第 2.28 节）。之后新开的工作 VM 用新名字。
+
+**停住了。**
+
+| 看到的 | 意思 | 怎么办 |
+|---|---|---|
+| `SDNReady` 为假，`LegacyZoneUnsupported` | 旧区域设了 IPAM、DHCP 等 agent 不会迁的选项，消息里写着是哪一项；什么都没改 | 别在网页里动 SDN，把条件的消息发给我们，另行处理 |
+| `SDNReady` 为假，`OwnershipConflict` | 已经有叫 `claudam` 的区域或叫 `plat` 的 VNet，不是 agent 建的 | 同上 |
+| `SDNReady` 为假，`ForeignPendingSDNChanges` 或 `PendingNetworkChanges` | 有人在 PVE 网页里改了 SDN 或宿主机网络而没点应用 | 和平常一样：在网页里应用或撤掉那份改动，agent 定时重看，自己接着做 |
+| `SDNReady` 为假，`UplinkChanged` | 应用之后 `vmbr0` 不对（严重事件 `HOST_UPLINK_CHANGED`） | 按第 2 节那一行处理 |
+| `PoolsReady` 为假，`LegacyPoolNotEmpty` | 旧资源池里除了 VM 还有存储、网络资源或子池，agent 不删这个池 | 在网页里把那几项从旧池里拿走，agent 自己接着删 |
+| `ObjectsMigrated` 为假，`InProgress` | 在等 SDN 那一段，或者某台 VM 带锁、有任务（控制台开着也算） | 等；消息里写着在等什么，控制台开着就关掉 |
+| `ObjectsMigrated` 为假，`BridgeNotRemoved` | 接入点已换到 `plat`，但内核里的 `ccplat` 上还挂着别的网卡（条件的 `details` 里 `ports` 列着），agent 不重载；这时接入点不通 | 把条件的消息发给我们，另行处理；别在 PVE 网页里改网络。那块网卡拿走之后 agent 自己接着清理 |
+| 迁的途中宿主机重启过，接入点停着 | 开机时 `ccplat` 已不存在，接入点起不来；`ObjectsMigrated` 把它的网卡（停着时也能改）换到 `plat` 之后，接入点的控制器把它起来（04 第 15.4.3 节） | 等；`AccessPointRunning` 变真就好了 |
+| 接入点一直不通、`ObjectsMigrated` 为假而消息里有 `hotplug problem` | 运行中的接入点换网桥没成（07 第 2.30 节，演练要核的一项） | 把条件的消息发给我们，另行处理；别在 PVE 网页里改接入点 |
+
+迁移中途 agent 重启、控制面重启都没关系：每一段都是先看现状再改，做过的跳过（04 第 15.4 节）。迁过之后不能迁回旧名字。
+
+---
+
+## 11. 换管理令牌
+
+M9 起，换管理令牌会让全部会话失效（08 第 8.9 条）：浏览器要重新登录，开发环境要重新起。2026-12-18 起（M12）只作废用管理令牌换来的只读会话（开发环境），界面的会话不受影响；要一次撤销界面的全部会话，换密码和验证器（第 13.2 节）。什么时候换：怀疑令牌泄露；想撤销开发环境的会话。
+
+控制面在宿主机上时用部署器：`claudam-deploy rotate-admin-token` 在你电脑上生成新令牌，写进你电脑上的副本，经 SSH 的标准输入写进宿主机的 `admin.token` 并重启 claudam-control；令牌不上屏幕、不进命令行参数。下面的命令是你电脑上 Compose 的写法。只撤销其中一个，在系统页「有效的会话」里点「撤销」（M9-09 起），不用换令牌。
+
+都在你的电脑上做。claudam-control 只在启动时读一次 `admin.token`；密钥目录缺文件时它拒绝启动（03 第 5 节），所以是把文件内容换掉，不是删掉。M9-01 实现时核对过：claudam-control 读这个文件时去掉首尾的空白，要求至少 32 个字符；首次启动生成的令牌是 32 字节随机数的 base64url（43 个字符，权限 400），下面第二条命令生成的是同一种写法；换了令牌并重启后，之前的会话全部返回 401，用新令牌登录正常（单元测试）。
+
+```bash
+docker compose -f deploy/compose.yaml stop claudam-control
+```
+
+```bash
+chmod u+w deploy/keys/admin.token && openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' > deploy/keys/admin.token && chmod 400 deploy/keys/admin.token
+```
+
+```bash
+docker compose -f deploy/compose.yaml start claudam-control
+```
+
+新令牌只写进文件，不在屏幕上显示、不进命令行参数。之后用旧令牌的脚本都返回 401，要改成读这个文件。已有的备份里是旧令牌：从那些备份恢复出来的控制面用旧令牌，上面没有会话。
+
+## 12. 安装项：开通时给工作 VM 装环境
+
+设计在 02 第 4.3 节、04 第 7.3a 节，接口在 03 第 4.10 节。M10 加，代码和管理界面都做了（M10-03 到 M10-07）；真机上还没开过带安装项的组（M10-08），下面经代理的用时和流量等那时再补。都在你的电脑上做：管理界面上做得到的写在前面（新建、修改、删除安装项和重装是第二档，确认框里要手动输入名字或组编号，11 第 6 节），后面是同一件事的接口写法。`$CC` 指 `http://127.0.0.1:7080/api/v1`，请求都带管理令牌。
+
+**用之前。** 宿主机的 agent 要升到认识安装项的版本（结构修订号 3）并且升级已经确认，控制面要升到 M10-06 之后；先升 agent，再升控制面（10 的 M10）。没升的话，带安装项的组停在 `Unschedulable`（`AgentTooOld`，见第 12.4 节最后），不带的照常开通。
+
+**是什么。** 一个安装项是一段脚本、一条核对命令和一个时限。开通时给这一批选几项，agent 在交付之前按次序在工作 VM 里以 root 逐项执行，全部装完、再验一遍网络和 SSH 主机公钥，这一组才 `Ready`。不选就什么都不装。交付之后不进工作 VM：已经交付的组不会补装、不会升级，要装只能重装（数据清空）。
+
+### 12.1 开通时选
+
+管理界面的「组」页，「开通」里的「安装项」一栏：在「没选的安装项」里点选，选了的按次序排在上面，用每一项旁边的上下箭头调次序（往前挪就先装）；下面显示选了几项、脚本合计多大、时限合计多久，超出上限时「开通」按钮不能点。接口：`POST $CC/tenants`，`{"count":1,"software":["nodejs","meridian"]}`，次序就是安装的次序。
+
+开通之后在组详情的「安装项」卡片里看：逐项显示「等着装」「正在装」「装好了」「失败」和用时，以及抄进声明的是第几版、核对命令、脚本的 SHA-256；安装项后来又改过的，旁边注明它现在是第几版。这些来自 `status.work.software`；`WorkSoftwareInstalled` 是第十个步骤条件，在「开通进度和健康」里。
+
+还没调度的组（`Unschedulable`）也能在这张卡片里改选哪些，调度时按当时各项的内容抄进声明。
+
+装的时候这一组占着开通位，后面的组等它；这期间宿主机不能重启、不能升级软件包。
+
+### 12.2 仓库里带的两项
+
+| 名字 | 装什么 | 沙箱里的实测（直接出网，07 第 2.25 节） | 真机上经代理（07 第 2.26 节） |
+|---|---|---|---|
+| `nodejs` | Node 官方的压缩包解到 `/usr/local`，再把 npm 升到最新。取的都是当时的最新版，不固定版本 | 19 秒；下载 76 MB；占磁盘 266 MB | 20 秒 |
+| `meridian` | `npm install -g @rynfar/meridian @anthropic-ai/claude-code`（带 `--allow-scripts`），然后起一次、确认它听上端口、停掉。要排在 `nodejs` 后面 | 39 秒；下载 267 MB；占磁盘 582 MB | 22 秒 |
+
+下载走这一组自己的代理，流量算在它头上。真机上第一次经代理装（2026-12-17）：两项一次装成，安装这一步 49 秒，从提交到交付约 3 分钟；带两项的组比不带的多等不到 1 分钟。经代理的流量：工作 VM 开机以来收了约 509 MB，几乎都是这两项下的，比沙箱量的 343 MB 多（没有拆开多在哪，07 第 2.26 节）；连网关自己的在内，这一组那天在代理上下行约 511 MB、上行约 5 MB。两项是第一次升级时插进数据库的，之后改、删都随你，以后的版本不会改回去。
+
+不固定版本的后果：不同日子开的组装到的版本不同；上游哪天发了一版坏的，开通会停在这一步，不会交付出去。
+
+装完之后租户要知道的：
+
+- Meridian 没有做成服务，也没有登录任何账号。要用的人在工作 VM 里自己起（`meridian`），自己登录（`meridian profile add <名字> --headless`，打开它打印的网址，把代码贴回终端）。平台不往 VM 里放任何账号和令牌。
+- 它只听 VM 本机的 `127.0.0.1:3456`。经接入点只有终端，端口转发是被拒的，所以从租户自己的电脑上连不到它；用它的客户端要跑在工作 VM 里。
+- `/var/lib/claudam-install/`、`/var/log/claudam-install/` 里是安装用的脚本和日志，可以删。
+
+### 12.3 加一项、改一项
+
+管理界面的「安装项」页（导航「资源」下）：
+
+- 列表里每一项有修订号、说明、核对命令、时限、脚本的大小和 SHA-256、几组选着它；点「看脚本」才去取脚本。
+- 「新建安装项」：填名字、说明、脚本、核对命令、时限，点开确认框后输入这一项的名字。脚本里有非 ASCII 字符的，界面标出第几行第几列、是哪个字符，不发出去；密钥的写法只由控制面查，被拒时照原样显示它给的原因。
+- 「修改安装项」：打开时重新取一次现在的脚本，取到了才能改。
+- 「删除安装项」：确认框里写着还有几组选着它。
+
+接口：`PUT $CC/software/<名字>`，`{"description":"…","script":"…","verify":"…","timeoutSeconds":600}`。改了脚本、核对命令或时限，修订号加一；只改说明不加。`GET $CC/software` 看列表，`GET $CC/software/<名字>` 看脚本。删除是 `DELETE $CC/software/<名字>?confirm=<名字>`；删掉再建同名的，修订号接着往上加。
+
+改安装项**不影响已经有声明的组**，包括正在开通的。要让一组用上新内容：组详情「安装项」卡片里点「改安装项」，列表不变也可以直接存，存的时候按各项现在的内容重新抄进声明（接口 `PATCH $CC/tenants/<编号>`，`{"software":[…]}`）；或者重装。各项内容都没变时，存了也不出新的一版声明。
+
+删掉一项之后：
+
+- 已经调度了的组，下次改安装项或重装时要先把它从列表里去掉：重装时沿用的列表里有已经删掉的项，返回 400（`details.unknown` 列出它），代次不加。
+- 还没调度的组（`Unschedulable`），调度时跳过它，其余的照常开通，这一组的列表里也去掉它，并记一条 `CP_TENANT_SOFTWARE_SKIPPED` 事件（「事件」页，`details.skipped` 是跳过的名字）。在它调度之前按原名建回来的话，照样装。
+
+脚本怎么写：
+
+- 只能有可打印的 ASCII、换行和制表符，最长 16 KiB。不能有中文，注释也不行。
+- **不能放密钥、令牌、密码。** 脚本在声明、历史、备份和 VM 里都是明文。
+- 以 root 跑，`HOME=/root`，当前目录 `/root`，没有终端。不等人输入：`apt-get` 带 `-y`，别的工具带各自的「不问」参数。
+- 重复执行结果一样。失败后重试是整项重跑。
+- 开头写 `set -eu`，中间一步失败就停，不要带着错继续。
+- 用 `apt-get` 时带 `-o DPkg::Lock::Timeout=300`：系统自己的更新任务可能正占着锁。
+- 下载的东西能固定版本和校验值的就固定。`curl … | sh` 装的是对方当时给的内容，今天和明天可能不一样。
+- 起了后台进程要自己停掉；只是试一下的话用临时的 `HOME`，别在 `/root` 下留东西。
+- 只依赖列表里排在前面的项，没有依赖解析。
+- 不要改 SSH 主机密钥、不要开密码登录、不要改网络和解析的配置：装完后的核对会因此不过。
+- 核对命令是一条，60 秒内退出码为 0 才算装上了，例如 `node --version`。
+- 时限 60 到 1800 秒；一组各项合计不超过 3600 秒，最多 16 项。
+
+写新的一项之前，可以先在 `docs/reference/install-lab/` 的沙箱里跑通（那里的 VM 是 arm64、直接出网，和真机不完全一样）。
+
+### 12.4 装失败了
+
+这一组停在 `Failed`。组详情「安装项」卡片里那一项标着「失败」，下面是哪一项、第几版、停在哪（`script` 是脚本、`verify` 是核对命令、`interrupted` 是安装进程没了、`output` 是读不懂 VM 的回答）、退出码、用了几秒，以及这一项日志的最后 1 KiB（工作 VM 里安装程序的输出，原样显示成文字，内容不可信）。这些是 `WorkSoftwareInstalled` 条件的 `details`：`item`、`revision`、`stage`、`exit`、`seconds`、`logTail`。完整的日志在工作 VM 的 `/var/log/claudam-install/<名字>.<修订号>.log`，要看得用 PVE 控制台登进去（root 密码经 `credentials` 接口取）。同一项连续失败 3 次才停，前两次自己重试。
+
+| 想怎样 | 界面上 | 接口 |
+|---|---|---|
+| 再试一次（比如刚才是代理抖了） | 组详情「操作」里的「重试失败的步骤」 | `retry`（`Steps`） |
+| 改好脚本再试 | 「安装项」页里「修改安装项」，再到这一组的「安装项」卡片点「改安装项」，列表不变直接存（为的是重抄内容） | `PUT $CC/software/<名字>`，再 `PATCH` 这一组的 `software` |
+| 不要这一项了，先交付 | 「改安装项」去掉它再存 | `PATCH` 这一组的 `software` 去掉它 |
+| 要干净的环境 | 「危险操作」里的「重装工作 VM（清空数据）」，框里可以顺手改列表 | `reset-work` |
+
+几点说明：
+
+- 后三种都是新的一版声明，新的一版本身就让这一组走出 `Failed`（01 第 6.4 节），存完它就接着装，**不用再点重试**。装好的项不会重装。
+- 「改好脚本再试」要真的改了脚本、核对命令或时限：只改说明的话修订号不加，存了也不出新的一版，组还停在 `Failed`。
+- 「不要这一项了」：这一项装了一半的东西留在 VM 里。列表里还剩别的项时，交付之前照样再做一次装完后的核对；**全部去掉时这一步直接完成，不再核对**，装了一半的东西如果改过 SSH 或网络的设置也查不出来。拿不准就用重装。
+- 重装：数据清空，计入删除额度。各项按现在的内容重新抄进声明。
+
+原因是 `PostInstallCheckFailed` 时，安装全做完了，但装完后的核对没过：`details` 里写哪一项检查不过，`hostKeyChanged` 是某个安装程序换了 SSH 主机密钥。改掉脚本里的问题之后重装，不要重试：VM 已经被改过了。
+
+原因是 `AgentTooOld`（组停在 `Unschedulable`）：宿主机的 agent 还没升到认识安装项的版本（结构修订号 3），或者升了但升级还没确认（还在试用期里，或者这台控制面正在给它升级）。agent 升级并确认之后，控制面每分钟重新调度一次，它自己过去。对已经开通在旧 agent 上的组改安装项，会被拒（409，`details.reason` 是 `AgentTooOld`），界面上连同中文的原因一起显示；把列表改空不受这个限制。
+
+原因是 `SoftwareInvalid`（组停在 `Unschedulable`）：还没调度的组在等的时候，它选的某一项改大了，整份超出上限（最多 16 项、脚本合计 64 KiB、时限合计 3600 秒）。控制面不替它挑掉哪一项。在这一组的「安装项」卡片里少选几项，或者把那一项改小，下一分钟就过去。选的项被删了不会这样：调度时跳过它（第 12.3 节）。
+
+---
+
+---
+
+## 13. 控制面在宿主机上（M12）
+
+2026-12-18 定（08 第 1.16 到 1.18、8.11 条；方案 `proposals/control-plane-on-host.md`、`proposals/web-admin-public.md`）。所有改动都由你电脑上的部署器经 SSH 发起（08 第 1.4 条「经 SSH 下发」），你不在宿主机上敲命令。部署器在仓库里用 `go run ./cmd/claudam-deploy <命令>` 跑，下面简写成 `claudam-deploy <命令>`。部署器每一步打出在宿主机上执行了什么，输出里不带密钥；密钥只经 SSH 的标准输入传，不进命令行参数。
+
+部署器读你电脑上的 `.local/deploy.env`（不进版本库，CLAUDE.md「真机」一节）：
+
+| 项 | 说明 |
+|---|---|
+| `HOST` | 宿主机的公网地址。只写地址，不写名字：部署器哪里都不用你电脑上的 DNS（第 13.6 节第 1 步） |
+| `SSH_PORT` | 缺省 22 |
+| `SSH_KEY` | 控制面的 SSH 私钥，缺省 `deploy/keys/ssh/id_ed25519`（它已经在宿主机的授权密钥里，08 第 1.16 条） |
+| `SSH_HOST_KEY` | 宿主机的 SSH 主机公钥指纹（`SHA256:…`），对不上就不连。取自控制面登记宿主机时记下的那个 |
+| `DOMAIN` | 界面的域名 |
+| `REPO` | 发布包所在的 GitHub 仓库（`<账号>/<仓库>`） |
+| `NODE` | PVE 的节点名，用来核对连对了机器 |
+| `KEYS` | 你电脑上密钥目录的副本，缺省 `deploy/keys`。部署器从里面读管理令牌（经 SSH 转发调接口用）和 `ca-agents.crt`（预检时核 agent 的证书）；`rotate-admin-token` 把新令牌写回这里 |
+
+不认识的项部署器拒绝（拼错了不会被悄悄忽略）。同一台宿主机同一时间只跑一个部署器：每次运行在宿主机上占着 `/run/claudam-deploy.lock`，另一个会被拒。
+
+| 命令 | 做什么 |
+|---|---|
+| `check` | 只读预检（第 13.6 节第 1 步） |
+| `restore` | 从备份装并接管：搬家，也是控制面在宿主机上时的恢复（第 13.6 节、第 3.1 节） |
+| `install` | 用一个密钥目录从头装，不导入、不接管（只在测试里用，第 13.6 节） |
+| `upgrade`、`rollback` | 升级、退回（第 13.7 节）；`make host-deploy VERSION=<版本>` 即 `upgrade` |
+| `stop` | 停掉并停用 claudam-control 和界面，开机也不再起来（搬回你的电脑时用，第 3.1 节） |
+| `restart` | 重启两者（清零登录限速，第 13.3 节）。`stop` 过的拒绝重启：要再起来用 `upgrade` 或 `restore` |
+| `credential --save <文件>` | 设或换界面的密码和验证器（第 13.2 节） |
+| `rotate-admin-token` | 换管理令牌（第 11 节） |
+| `fetch-backup [--dir <目录>]` | 把宿主机上还没拷过来的备份拷到你电脑上，缺省 `deploy/backups`，逐个核对 sha256（第 8 节） |
+
+每个命令每一步先看宿主机的现状，做过的跳过（输出里 `=` 开头），改了的写出来（`+` 开头）；任何一步断了，再跑一次同一条命令接着做完，不留半截。
+
+### 13.1 宿主机上的样子
+
+| 部分 | 怎么跑 | 用户 | 地址 |
+|---|---|---|---|
+| claudam-agent | systemd（不变） | root | 9443（公网地址和 `127.0.0.1`） |
+| claudam-control | `claudam-control.service` | `claudam-control` | `127.0.0.1:7080` |
+| 界面（Caddy 和页面） | `claudam-web.service` | `claudam-web` | 公网 443，只认域名 |
+| PostgreSQL 17 | Debian 的包，`postgresql@17-main.service` | `postgres` | 不听 TCP，只开 Unix 套接字 `/var/run/postgresql`，套接字属组 `claudam-db`（组里只有 `postgres` 和 `claudam-control`），权限 0770 |
+
+| 路径 | 内容 | 属于 |
+|---|---|---|
+| `/opt/claudam/releases/<版本>/` | 发布包解开的内容，只读 | root |
+| `/opt/claudam/current` | 指向当前版本的链接 | root |
+| `/var/lib/claudam/{keys,backups,recordings}` | 密钥目录、备份、录制 | `claudam-control`，0700 |
+| `/etc/claudam/control.env` | claudam-control 的环境变量（不含密钥） | root，0644 |
+| `/etc/systemd/system/claudam-{control,web}.service` | 两个单元，从发布包里拷 | root |
+| `/etc/systemd/system/postgresql@17-main.service.d/claudam.conf` | 数据库的 `MemoryMax=1G`，从发布包里拷 | root |
+| `/var/lib/claudam-web` | Caddy 的证书和 ACME 账号（`StateDirectory`） | `claudam-web`，0700 |
+| `/etc/postgresql/17/main/conf.d/claudam.conf`、`pg_hba.conf`、`pg_ident.conf` | `listen_addresses = ''`、套接字的属组和权限；`pg_hba` 只留两行：`postgres` 经 peer 进任何库，`claudam` 库只认系统用户 `claudam-control`，经 `pg_ident` 对到角色 `claudam` | postgres |
+
+`control.env` 的要点：`CLAUDAM_LISTEN=127.0.0.1:7080`；`CLAUDAM_DATABASE_URL=postgres:///claudam?host=/var/run/postgresql&user=claudam`（没有密码）；`CLAUDAM_KEYS_DIR`、`CLAUDAM_BACKUP_DIR`、`CLAUDAM_RECORDINGS_DIR` 指向上表的目录；`CLAUDAM_ARTIFACTS_DIR=/opt/claudam/current/agents`；`CLAUDAM_LOCAL_HOSTS=127.0.0.1:7080,localhost:7080`；`CLAUDAM_PUBLIC_HOSTS=<域名>`；`CLAUDAM_EXTERNAL_CHECKS=off`（08 第 1.17 条）。claudam-control 连 agent 照旧用宿主机记录里的公网地址，从本机发出，走回环网卡、不出宿主机（07 第 2.29 节第 1 项）；登记和换证书时的 SSH 同理。claudam-web 也读这个文件（`EnvironmentFile`），Caddy 的配置从 `CLAUDAM_PUBLIC_HOSTS` 取域名；systemd 在套上沙箱之前读它，所以 `InaccessiblePaths=/etc/claudam` 不碍事（07 第 2.29 节）。
+
+**隔离**（原来靠容器，现在靠 systemd 的沙箱）：两个单元都有 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`PrivateDevices`、`ProtectKernelTunables`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`LockPersonality`、`SystemCallFilter=@system-service`。claudam-control：能力为空，只有 `/var/lib/claudam` 可写，`MemoryMax=512M`。claudam-web：能力只有 `CAP_NET_BIND_SERVICE`；`StateDirectory=claudam-web` 存证书；`InaccessiblePaths=/var/lib/claudam /etc/claudam`，看不到密钥目录；`RestrictAddressFamilies=AF_INET AF_INET6`，开不了 Unix 套接字，所以连不了数据库；`MemoryMax=128M`。数据库 `MemoryMax=1G`。claudam-control 对数据库是 `Wants=` 加 `After=`，不是 `Requires=`：数据库重启时 claudam-control 不跟着停，自己重连（下一段）。三者合计约 1.6 GiB，在给 PVE 自己留的那份里（07 第 3.5 节），容量公式不改。PostgreSQL 和 Caddy 都不碰宿主机的 iptables、转发开关和网卡。
+
+PostgreSQL 的小版本安全更新跟着宿主机平常的软件包升级走（「升级软件包」动作）；升级时库会重启，claudam-control 自己重连（07 第 2.29 节第 4 项）。
+
+### 13.2 设密码和验证器；手机丢了
+
+界面的账号只有一个，没有用户名（08 第 8.11 条）。设、换、手机丢了重设都是同一个做法，经 SSH 转发、用管理令牌：
+
+```bash
+go run ./cmd/claudam-deploy credential --save <文件>
+```
+
+它开一条 SSH 端口转发，在终端里问两次新密码（不回显，至少 12 个字符），调 `PUT /api/v1/system/admin-credential`；把返回的 `otpauth://` 链接写进你指定的本地文件（`--save`，权限 0600，不在屏幕上显示），你用验证器应用导入（大多数应用能扫二维码，也能手输链接里的 `secret`）；再问一次验证器上显示的码，调 `…/confirm`。确认成功后全部会话作废，用新密码和码重新登录。确认之前旧的密码和验证器照常能用。
+
+- 验证器应用自己的备份（换手机时的迁移）由你管，平台不管。没有恢复码：手机丢了只能这样重设，所以 SSH 私钥和管理令牌的副本要和恢复密钥一样保管。
+- 部署器第一次装完时会提示你做这一步。
+
+### 13.3 应急入口
+
+外面锁不死的入口，不经界面、不受登录限速：
+
+```bash
+ssh -N -L 7080:127.0.0.1:7080 -i deploy/keys/ssh/id_ed25519 root@<宿主机地址>
+```
+
+然后在你电脑上用管理令牌调 `http://127.0.0.1:7080`（`Host` 是本机名字）。
+
+| 情况 | 用它做什么 |
+|---|---|
+| 证书申请不下来，界面打不开 | 看状态；经 SSH 看 `journalctl -u claudam-web` |
+| 全局限速把你也挡在外面 | 等 15 分钟，或者重启 claudam-control 清零（部署器 `restart`） |
+| 手机丢了 | 重设密码和验证器（第 13.2 节） |
+| 怀疑界面的会话被偷了 | `DELETE /api/v1/sessions/{id}` 撤销，或换密码和验证器（全部作废） |
+
+前提是宿主机的 sshd 允许端口转发（07 第 2.29 节第 2 项，部署器的预检里实际试一次）。这不是「手动」改宿主机，只是你电脑上的一条 ssh 命令。
+
+### 13.4 主域名的规矩
+
+界面直接用主域名（08 第 8.11 条，P6），主域名归界面独占：
+
+- **PVE 的网页不要用域名开**：`https://<域名>:8006` 也能打开 PVE，浏览器会把界面的会话令牌带给 pveproxy（cookie 不分端口）。PVE 照旧用 IP 开，或另起一个子域名。
+- 主域名上以后不能再开别的网页服务；真要开（比如官网），先把界面挪到子域名，全部会话随之作废。
+- 租户用 SSH 连主域名上的接入点端口不要紧：SSH 不带 cookie。
+- 域名的 A 记录指向宿主机的公网地址；不加 AAAA（宿主机没有 IPv6）。CAA 记录 `0 issue "letsencrypt.org"` 可选。
+- 证书申请会写进公开的证书透明日志：域名和宿主机的对应关系是公开的。
+
+### 13.5 开 443
+
+在搬家之前做，由还在你电脑上的控制面发起：那时防火墙事务的外部确认是真的（08 第 1.17 条）。443 上那时还没有服务在听，开早了不要紧。
+
+`PATCH /api/v1/hosts/{h}/config`，在 `firewall.extraRules` 里加一条：`vmbr0` 进来、tcp 443、放行（第三档）。agent 照常走防火墙事务（03 第 3.3 节），控制面从外面确认。不涉及 22、8006、9443（底线 1），agent 不用改。
+
+### 13.6 第一次装和搬家
+
+搬家只做一次，用第 3.1 节「换了一台电脑（有备份）」的流程（R12 演练过）。不直接拷 PostgreSQL 的数据目录：你的电脑是 arm64，宿主机是 amd64。先后：
+
+1. **只读预检**：`claudam-deploy check`。不改任何东西：SSH 主机密钥对得上、节点名对得上；系统是 Debian 13、用得到的命令都在；本机握手（宿主机上连 `127.0.0.1:9443` 和公网地址的 9443，看得到 agent 的证书，且是 `KEYS` 里 `ca-agents.crt` 签的）；`ssh -L` 能转发（经部署器自己的 SSH 连接转发到宿主机的 `127.0.0.1:9443` 握手）；域名解析到宿主机；7080、443 没被占；`/opt/claudam` 不存在、没装过 PostgreSQL；根分区剩余至少 10 GiB；宿主机的时钟在同步。任何一项不过就停。域名在宿主机上解析（经 SSH 用宿主机的解析器，A 和 AAAA 一起查），不在你电脑上：本机的解析器可能是代理，给的是假地址。全部 A 记录都要等于 `HOST`，有 AAAA 记录也算不过（第 13.4 节）。
+2. 你电脑上的控制面备一份（`POST /api/v1/system/backup`）。
+3. 停掉你电脑上的 Compose（`docker compose -f deploy/compose.yaml stop`），停了就不再起来。
+4. `claudam-deploy restore --version <版本> --backup <备份文件> --recovery-key <恢复密钥文件>`。部署器在你电脑上用恢复密钥解开备份，核过 `db.sql` 的摘要和密钥目录齐全（恢复密钥的内容不打印），然后在宿主机上依次（每一步先看现状，做过的跳过，断了再跑一次接着做）：
+   1. 装数据库的包：`apt-get install --no-install-recommends postgresql-17`（只用 Debian 的源）。上次装到一半断了的，先 `dpkg --configure -a` 再由 `apt-get` 补齐；
+   2. 建系统用户 `claudam-control`、`claudam-web` 和组 `claudam-db`（都不能登录），把 `postgres` 和 `claudam-control` 加进组，建第 13.1 节的目录。要在写数据库的配置之前：套接字的属组设成 `claudam-db` 时这个组必须已经在、`postgres` 必须在组里；
+   3. 宿主机自己从 GitHub 下载这个版本的发布包和 `SHA256SUMS`，核过摘要再解开（对不上就不解开）。先解到旁边的临时目录，核过包里的版本号和文件齐全再改名成版本目录，所以版本目录要么完整、要么没有。包按宿主机的架构取（`dpkg --print-architecture`；宿主机是 amd64，`test/hostlab` 在 arm64 的电脑上用 arm64 的包）；
+   4. 数据库的配置（三个文件和 `MemoryMax` 都取自发布包），重启数据库，核对正在跑的库确实用上了（套接字的属组和权限、`listen_addresses` 为空）；建角色和库 `claudam`；核对 `claudam-control` 能经套接字以 `claudam` 登进去；
+   5. 写 `control.env`；
+   6. 密钥目录经标准输入送过去：先解到旁边，逐个核对文件的权限和 sha256 再改名就位。宿主机上已经有一个不同的密钥目录时不覆盖、停下（只比 claudam-control 自己不改的那些文件：`instance.json`、`admin.token`、客户端证书在接管、换令牌、换证书后会变）；
+   7. 导入 `db.sql`：经标准输入送到只有 `claudam-control` 能读的文件，和备份清单里的 sha256 核对，再以 `claudam-control` 的身份经套接字 `psql -v ON_ERROR_STOP=1 --single-transaction` 导入，导完删掉文件。一个事务：失败时库还是空的，再跑一次重新导。库里已经是这份备份的控制器时不再导；库里是别的数据时不导、停下；
+   8. 装两个单元，`current` 指过去，`systemctl enable` 并启动 claudam-control 和 claudam-web。恢复出来的库带只读标记，claudam-control 以只读方式起来；部署器经 SSH 转发等它报出这个版本、界面的单元在跑；
+   9. 经 SSH 转发调 `POST /api/v1/system/takeover`，换一个更大的代际号、接管。
+5. Caddy 第一次起来时经 443 申请证书。
+6. 核对：`status` 里控制器的版本和代际号是新的；宿主机 `Online`、防火墙 `Confirmed`；各组、接入点、模板的状态和搬之前一样；在你电脑的浏览器打开 `https://<域名>`，用密码和一次性码登录；不带会话、只带管理令牌经公网访问接口被拒（401）；经 SSH 转发用管理令牌能访问。
+7. 你电脑上留着恢复密钥、密钥目录的副本和这份备份。
+
+从备份恢复时 claudam-control 不会「第一次初始化」，所以不打印恢复密钥。没有备份要从头装一台的（只在测试里用）：`claudam-deploy install --version <版本> --keys <密钥目录>`，做上面第 4 步的 1 到 6、8，不导入、不接管。
+
+### 13.7 升级和退回
+
+```bash
+make host-deploy VERSION=<版本>
+```
+
+即 `claudam-deploy upgrade --version <版本>`：经 SSH 转发先备一份（备不成就不升级；备份留在宿主机上，用 `fetch-backup` 拷出来）；宿主机下载、核对新的发布包，解到新的版本目录；`current` 改指新版本，重启 claudam-control 和界面；核对 `controller.version`。版本目录留 3 个：`current` 指的那个，加最近下载或切换过的两个。已经是这个版本且在答话时什么也不做。新版本起不来时部署器停下并提示退回，不自己退。
+
+退回：`claudam-deploy rollback --version <旧版本>`（旧版本目录已经删了的重新下载）。新版本没迁移数据库时 `current` 改指回去就行；迁移过的，旧版本会因库比自己新而拒绝启动，部署器看到后把 `current` 改回新版本、等它答话，然后停下报错，只能用第 1 步的备份恢复（第 3.1 节）。agent 照旧另走 03 第 3.4 节。
+
+## 变更记录
+
+2026-12-09：首版，随 v0.4 设计包。
+
+2026-12-09：第 8 节写明备份的加密格式（10 第 7 节）。
+
+2026-12-08：实现 M7 时补：第 8 节写明备份文件的名字与内容、恢复后只读的做法、从备份恢复数据库的命令。
+2026-12-08：实现 M7 时补：第 3.1 节第 4 步写明接管结果在哪看、暂不下发的资源怎么决定。
+2026-12-08：实现 M7 时改：第 3.3 节第 5 步写明数据库也丢了时用接管导回资源；第 4 节第 3、5 步改成沿用备份里的 `master.key` 和 `instance.json`、先接管再重新接入（新密钥目录的实例标识和恢复出来的数据库对不上时接管会拒绝），主密钥轮换未实现。
+
+2026-12-08：负责人定：主密钥轮换暂不做，后期再考虑（第 4 节第 5 步）。
+
+2026-12-10：第 6 节补：用完 PVE 控制台就关掉，开着时 agent 对这台 VM 的改动会一直等（R7 第 7 步，07 第 2.12 节）。
+
+2026-12-13：第 8 节补：恢复密钥丢了时换一把新的（R12 前发现恢复密钥找不到，负责人定）。
+
+2026-12-13：第 3.4 节补：重装默认装 agent 现在的版本，`bundledVersion` 装控制面带的版本（R12 第 8 步；负责人定）。
+
+2026-12-13：第 3.1、8 节按新的代际号写法改（03 第 3.7 节）。
+
+2026-12-13：第 6 节补：控制台开着时在 `status.waiting` 和 `attention` 里看得到（04 第 4.1 节）。
+
+2026-12-14：第 3.2 节写明交付过的工作 VM 按标记认领、要等多久、补不回来的几项和演练方法。
+
+2026-12-14：第 2 节矩阵加「应用 SDN 后 `vmbr0` 变了」一行；第 4 节第 7 步写明重设工作 VM 密码就是 `reset-work`，会清掉数据（负责人定）。
+
+2026-12-14：加第 9 节「平台接入点和租户接入」（第一次设置、给一组开接入、发给租户的内容、撤销、出问题时）。都在你的电脑或你自己的服务器上做，不在宿主机上。
+
+2026-12-14：负责人把外面怎么连到接入点改选甲（08 第 5.12 条）：第 9 节改写，不再需要你的服务器；第一次设置只剩建模板和设置对外端口；加「一下子关掉所有接入」和端口转发相关的排查。
+
+2026-12-14：每组一个对外端口、每组一把主机密钥（08 第 5.14 条）：第 9.1 节不再设端口、不在这一步从外面核；第 9.2 节开接入后按组核外面的连通和主机公钥；第 9.4、9.5 节跟着改。
+
+2026-12-15：第 8 节「不备份的」加管理界面的登录会话（M9，《11-web-admin.md》）。第 6 节「日常看什么」、第 9 节各步在界面上怎么做，等界面的只读页面和第一档操作做完再改（06 的 M9）。
+
+2026-12-16：第 8 节「存放」改写，加「上传到兼容 S3 的存储」的配置、核对、恢复和关掉（08 第 2.16 条）。
+
+2026-12-16：第 5 节加「重启顺带清掉 PVE 重复加的规则」，以及改公网地址、出口网卡、SNAT 网段后必须重启。
+
+2026-12-16：第 6 节写明 `attention` 现在不含 `Unschedulable`、`backup.lastAt` 含失败的，M9 起各怎么看；加第 10 节「升级控制面」、第 11 节「换管理令牌」（换了全部会话失效，08 第 8.9 条；11 第 2.1、4.4 节引用）。
+
+2026-12-16：M9-01 实现时核对第 11 节换管理令牌的命令，写明核对的结论；第 6 节的 `attention`、`lastOkAt` 写明从 M9-02 起、控制面重建之后才有。
+
+2026-12-16：第 10 节写明加了 `web` 之后第一次升级时数据库和 cc-control 会重建、`web` 镜像构建要连 npm、核对时打开登录页（M9-03）。
+
+2026-12-17：第 6 节改为日常看管理界面的总览页（M9-05），`GET /api/v1/status` 留作界面打不开时的备用。
+
+2026-12-17：第 9 节写明管理界面上怎么做（M9-06 的第一档）：建接入点模板、登记公钥、看接入状态、复制或导出发给租户的内容；设置接入点和撤销公钥是第二档，仍用接口。
+
+2026-12-17：加第 12 节「安装项」（M10，08 第 5.16 条）：开通时怎么选、仓库里带的两项和沙箱里的实测、怎么写和改、装失败了怎么办。还没实现；经代理的用时等真机上量过再补。
+
+2026-12-17：第 9 节写明第二档在管理界面上怎么做（M9-07）：设置接入点、撤销公钥、删除和重建接入点、改端口段、接入点的 `retry`（`Flapping`）；第 4 节第 7 步写明界面上的「重装工作 VM」。
+
+2026-12-17：第 5 节写明在管理界面上怎么做（M9-08）：第三档的确认框先列出检查结果，重启前提醒通知租户，升级软件包和重启之后显示要看的结果。
+
+2026-12-17：M9-09 改第 6 节：严重事件看总览的「没标已看的严重事件」，不再只看最近 24 小时；第 11 节写明单个会话在系统页撤销。
+
+2026-12-17：M10 审查后改第 12 节：去掉「还没实现」，各步写明管理界面上的做法（M10-07）。「装失败了」里改好脚本、去掉一项、重装之后不用再 `retry`：新的一版声明本身就是走出 `Failed` 的出口（01 第 6.4 节；原来写多了一步，对着 agent 的代码和模拟 PVE 的测试核过）。补：只改说明不出新的一版；去掉全部安装项时不再做装完后的核对；`AgentTooOld` 还要等升级确认；`SoftwareInvalid`；沿用的列表里有已删掉的项时返回 400。
+
+2026-12-17：负责人定：还没调度的组选的安装项被删了，调度时跳过它照常开通，记 `CP_TENANT_SOFTWARE_SKIPPED`（第 12.3 节）；`SoftwareInvalid` 只剩超出上限（第 12.4 节）。
+
+2026-12-17：第 12.2 节加真机上经代理的用时和流量（M10-08，07 第 2.26 节）。
+
+2026-12-18：第 5 节第 1 步加一句：agent 按已发布的阶段判断，一组的第一步做完之前看不出来（08 第 7.22 条）。
+
+2026-12-18：开组时由平台生成租户的登录密钥（08 第 5.18 条）：第 4 节加第 8 步；第 8 节备份「内容」写明密钥列是密文；第 9.2 节改为默认已生成、看私钥和怎么发，向租户要公钥成了可选；第 9.3 节加带 `-i` 的版本；第 9.4 节撤销会删掉存着的私钥、怀疑泄露时的顺序。还没实现（10 的 M10-10）。
+
+2026-12-18：第 10 节加 10.1：项目改名后 Compose 项目名从 `cc-platform` 变成 `claudam`，第一次升级先按旧名 `down` 再 `up`，不能两套同时起。
+
+2026-12-18：全部改名为 claudam（08 第 3.5 条）：正文里的名字换新（`claudam-control`、角色和库名 `claudam`、`CLAUDAM_` 开头的环境变量、登录密钥的文件名 `claudam-<编号>`；变更记录不改）。第 10.1 节重写：改名前起的控制面用 `deploy/rename-claudam.sh` 切换一次（停旧项目、只起数据库、改角色和库名、核对密码、改写 `db_url`），之后按第 2 步构建、重新登录。
+
+2026-12-18：第 3.3 节写明改名之前的布局上不能重新接入、不能经重装重签证书，要等布局迁移（04 第 15.1 节）。
+
+2026-12-18：控制面搬到宿主机并对公网（08 第 1.16 到 1.18、8.11 条）：加第 13 节（部署器、宿主机上的样子、设密码和验证器、应急入口、主域名的规矩、开 443、搬家、升级和退回）；第 2 节加搬家以后的四种故障；第 3.1 节加宿主机上的恢复和搬回你的电脑；第 4 节、第 8 节、第 10 节、第 11 节加搬家以后的写法；换管理令牌只作废只读会话。
+
+2026-12-18：加第 10.2 节，迁移宿主机上的布局（方案 `proposals/rename-claudam.md` 第 5.3 步，04 第 15.5 节）：先做什么、怎么发起、怎么核对、失败了按停的步骤怎么办。第 3.3 节、第 10.1 节指过去。
+
+2026-12-18：M11-07，加第 10.3 节：把宿主机上 PVE 的对象迁到新名字（`migrate-objects`，04 第 15.4 节）的前提、步骤、核对和停住时怎么办；第 10.1 节最后一段改为指向它。
+
+2026-12-18：实现 M12-07 时补第 13 节：`deploy.env` 加 `KEYS`，`HOST` 只写地址；加命令一览和「每步先看现状、断了重跑」的说法、部署锁；第 13.1 节加数据库 `MemoryMax` 的附加配置和 `/var/lib/claudam-web` 两行，写明 claudam-web 也读 `control.env`、claudam-control 对数据库用 `Wants=` 不用 `Requires=`；第 13.2 节命令补 `--save`；第 13.6 节第 1 步写明域名在宿主机上解析（本机的解析器可能是代理）、不许有 AAAA、agent 的证书对 `ca-agents.crt` 核，第 4 步改成实际的先后（先建组和用户、再下载发布包、再写数据库的配置，因为套接字的属组要先有、配置文件来自发布包）、导入在一个事务里、包按宿主机的架构取；第 13.7 节写明备份不成不升级、版本目录按最近用过的留、升级失败不自动退。
+
+2026-12-18：M11-07 按嵌套 PVE 的演练改：第 10.3 节接入点断网的时长改成从换网卡到再应用一次 SDN（04 第 15.4.1 节），「停住了」加 `BridgeNotRemoved` 和迁的途中重启过两行。

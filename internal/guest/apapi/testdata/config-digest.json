@@ -1,0 +1,19 @@
+{
+  "input": {
+    "schema": 1,
+    "configDigest": "",
+    "net": {
+      "mac": "BC:24:11:AA:BB:03",
+      "address": "10.221.1.2/24",
+      "gateway": "10.221.1.1"
+    },
+    "listen": {
+      "ports": "20001:20240"
+    },
+    "relay": {
+      "subnet": "10.200.1.0/24",
+      "port": 2222
+    }
+  },
+  "digest": "sha256:4f436970d55321f63e75da10e7357856a478a95817e9268141436a985975764a"
+}

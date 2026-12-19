@@ -1,0 +1,174 @@
+// Install items in the browser (M10-07, 11 §5 and §6) against the
+// fixtures: 06 M10 row 界面. The items page, the opening form, the tenant
+// detail installing, installed and failed, with the log's tail (script tags
+// in it) shown as text, and the list changed on a tenant and at reset.
+import type { Locator, Page } from "@playwright/test";
+import { logTail } from "../src/fixtures/scenarios";
+import { expect, noInlineStyles, test } from "./support";
+
+const main = (page: Page) => page.getByRole("main");
+const section = (page: Page, title: string) =>
+  main(page)
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { level: 2, name: new RegExp(`^${title}( \\(|$)`) }) });
+// The confirm box is a dialog over the page, outside main (M9-10).
+const box = (page: Page, label: string) => page.getByRole("form", { name: label });
+const pwned = (page: Page) => page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned);
+
+async function safe(page: Page) {
+  expect(await pwned(page)).toBeUndefined();
+  expect(await page.locator("main img, main script").count()).toBe(0);
+  await noInlineStyles(page);
+}
+
+async function typeName(b: Locator, name: string) {
+  await b.getByRole("textbox", { name: /确认/ }).fill(name);
+}
+
+/** The JSON body of the next request to path with method. */
+const bodyOf = (page: Page, method: string, path: string) =>
+  page.waitForRequest((r) => r.method() === method && new URL(r.url()).pathname + new URL(r.url()).search === path).then((r) => r.postDataJSON() as unknown);
+
+test.beforeEach(async ({ api }) => {
+  await api.loggedIn();
+});
+
+test("安装项页: the list from the nav, untrusted text as text, a script on request", async ({ page, api }) => {
+  const seen = await api.use("overview");
+  await page.goto("/");
+  await page.getByRole("navigation").getByRole("link", { name: "安装项" }).click();
+  await expect(page).toHaveURL(/\/software$/);
+  const node = main(page).getByRole("listitem", { name: "node" });
+  await expect(node).toContainText("第 3 版");
+  await expect(node).toContainText("3 组选着");
+  await expect(node).toContainText("node --version && npm --version");
+  await expect(main(page).getByRole("listitem", { name: "meridian" })).toContainText("<script>window.__pwned=1</script>");
+  expect(seen).not.toContain("GET /api/v1/software/node");
+  await node.getByText("看脚本").click();
+  await expect(node.getByTestId("software-script")).toContainText("https://nodejs.org/dist/latest");
+  expect(seen).toContain("GET /api/v1/software/node");
+  // A read session: every change greyed.
+  await expect(main(page).getByRole("button", { name: "新建安装项…" })).toBeDisabled();
+  await expect(node.getByRole("button", { name: "删除安装项…" })).toBeDisabled();
+  await safe(page);
+});
+
+test("安装项页: create with non-ASCII marked as typed, change, delete, each behind the typed name", async ({ page, api }) => {
+  const seen = await api.use("followUp");
+  await page.goto("/software");
+  await main(page).getByRole("button", { name: "新建安装项…" }).click();
+  const b = box(page, "新建安装项");
+  await expect(b.getByTestId("consequences")).toContainText("不要放密钥");
+  await b.getByRole("textbox", { name: "名字", exact: true }).fill("uv");
+  await b.getByRole("textbox", { name: "脚本" }).fill("#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho “done”\n");
+  await b.getByRole("textbox", { name: "核对命令" }).fill("uv --version");
+  await expect(b.getByTestId("script-bad-chars")).toContainText("第 3 行第 6 列");
+  await typeName(b, "uv");
+  await expect(b.getByRole("button", { name: "新建安装项", exact: true })).toBeDisabled();
+  await b.getByRole("textbox", { name: "脚本" }).fill('#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho "done"\n');
+  await expect(b.getByTestId("script-bad-chars")).toHaveCount(0);
+  const put = bodyOf(page, "PUT", "/api/v1/software/uv");
+  await b.getByRole("button", { name: "新建安装项", exact: true }).click();
+  expect(await put).toEqual({ script: '#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho "done"\n', verify: "uv --version" });
+  await expect(section(page, "新建").getByTestId("op-outcome")).toContainText("已存 uv，第 1 版");
+
+  const node = main(page).getByRole("listitem", { name: "node" });
+  await node.getByRole("button", { name: "修改安装项…" }).click();
+  const edit = box(page, "修改安装项");
+  await expect(edit.getByRole("textbox", { name: "脚本" })).toHaveValue(/nodejs\.org\/dist\/latest/);
+  await expect(edit.getByTestId("consequences")).toContainText("改了不影响已经有声明的组");
+  await edit.getByRole("textbox", { name: "核对命令" }).fill("node -v");
+  await typeName(edit, "node");
+  const change = bodyOf(page, "PUT", "/api/v1/software/node");
+  await edit.getByRole("button", { name: "修改安装项", exact: true }).click();
+  expect(await change).toMatchObject({ verify: "node -v", timeoutSeconds: 600 });
+  await expect(section(page, "安装项").getByTestId("op-outcome")).toContainText("已改 node，现在第 4 版");
+
+  const meridian = main(page).getByRole("listitem", { name: "meridian" });
+  await meridian.getByRole("button", { name: "删除安装项…" }).click();
+  const del = box(page, "删除安装项");
+  await expect(del.getByTestId("consequences")).toContainText("还有 3 组选着它");
+  await typeName(del, "meridian");
+  await del.getByRole("button", { name: "删除安装项", exact: true }).click();
+  await expect(section(page, "安装项").getByTestId("op-outcome")).toContainText("已删除 meridian");
+  expect(seen).toContain("DELETE /api/v1/software/meridian?confirm=meridian");
+  await safe(page);
+});
+
+test("安装项页: a refusal for a secret pattern shows as it came", async ({ page, api }) => {
+  await api.use("refused");
+  await page.goto("/software");
+  const node = main(page).getByRole("listitem", { name: "node" });
+  await node.getByRole("button", { name: "修改安装项…" }).click();
+  const edit = box(page, "修改安装项");
+  await expect(edit.getByRole("textbox", { name: "脚本" })).toHaveValue(/nodejs/);
+  await typeName(edit, "node");
+  await edit.getByRole("button", { name: "修改安装项", exact: true }).click();
+  const alert = section(page, "安装项").getByRole("alert");
+  await expect(alert).toContainText("SchemaInvalidValue");
+  await expect(alert).toContainText("AnthropicKey");
+});
+
+test("开通表单: items picked and ordered go with the request", async ({ page, api }) => {
+  await api.use("followUp");
+  await page.goto("/tenants");
+  const form = page.getByRole("form", { name: "开通" });
+  const field = form.getByRole("group", { name: "安装项" });
+  await expect(field).toContainText("Node.js 和 npm，官方压缩包的最新版");
+  await field.getByRole("checkbox", { name: "meridian" }).check();
+  await field.getByRole("checkbox", { name: "node" }).check();
+  await field.getByRole("button", { name: "node 往前" }).click();
+  await expect(field.getByTestId("software-sums")).toContainText("选了 2 项");
+  const body = bodyOf(page, "POST", "/api/v1/tenants");
+  await form.getByRole("button", { name: "开通", exact: true }).click();
+  expect(await body).toEqual({ count: 1, software: ["node", "meridian"] });
+});
+
+test("组详情: installing, installed, failed; the log's tail is text", async ({ page, api }) => {
+  await api.use("overview");
+  await page.goto("/tenants/sWiNst");
+  // The tenth step comes from meta by itself.
+  await expect(section(page, "开通进度和健康")).toContainText("WorkSoftwareInstalled");
+  const s = section(page, "安装项");
+  await expect(s.getByTestId("software-progress").nth(1)).toHaveText("正在装 Running（已 140 秒）");
+  await expect(s.getByTestId("software-step")).toContainText("installing meridian (2 of 2), 140 s");
+
+  await page.goto("/tenants/aB3xQ9");
+  await expect(s.getByTestId("software-progress")).toHaveText(["装好了 Done（用时 95 秒）", "装好了 Done（用时 210 秒）"]);
+  await expect(s).toContainText("声明里第 2 版");
+  await expect(s).toContainText("（安装项现在第 3 版）");
+
+  await page.goto("/tenants/sWfAil");
+  await expect(s.getByTestId("software-progress").nth(1)).toHaveText("失败 Failed（用时 37 秒）");
+  await expect(s.getByTestId("software-step")).toContainText("安装项 meridian 第 1 版 · 停在 script · 退出码 1");
+  const tail = s.getByTestId("software-log-tail");
+  expect(await tail.textContent()).toBe(logTail);
+  await safe(page);
+
+  await page.goto("/tenants/sWunsc");
+  await expect(main(page)).toContainText("NoSchedulableHost");
+  await expect(s).toContainText("安装项已删除：调度时跳过它");
+});
+
+test("组详情: the list changed in the first tier, and at reset in the confirm box", async ({ page, api }) => {
+  await api.use("followUp");
+  await page.goto("/tenants/aB3xQ9");
+  const s = section(page, "安装项");
+  await s.getByRole("button", { name: "改安装项" }).click();
+  await expect(s).toContainText("要到下次重装工作 VM 才用到");
+  await s.getByRole("button", { name: "node 往后" }).click();
+  const patch = bodyOf(page, "PATCH", "/api/v1/tenants/aB3xQ9");
+  await s.getByRole("button", { name: "存安装项" }).click();
+  expect(await patch).toEqual({ software: ["meridian", "node"] });
+  await expect(s.getByTestId("follow-generation")).toBeVisible();
+
+  const tier2 = section(page, "危险操作");
+  await tier2.getByRole("button", { name: "重装工作 VM（清空数据）…" }).click();
+  const b = box(page, "重装工作 VM（清空数据）");
+  await b.getByRole("group", { name: "安装项" }).getByRole("checkbox", { name: "meridian" }).uncheck();
+  await expect(b.getByTestId("consequences")).toContainText("这一组以后就用新列表");
+  await typeName(b, "aB3xQ9");
+  const reset = bodyOf(page, "POST", "/api/v1/tenants/aB3xQ9/actions/reset-work");
+  await b.getByRole("button", { name: "重装工作 VM（清空数据）", exact: true }).click();
+  expect(await reset).toEqual({ confirm: "aB3xQ9", software: ["node"] });
+});

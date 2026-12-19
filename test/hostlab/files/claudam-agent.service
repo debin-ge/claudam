@@ -1,0 +1,12 @@
+# Stand-in for the agent's TLS listener on 9443 (07 §2.29 items 1 and 2):
+# a certificate from the lab key directory's agent CA, client certificate
+# required, as the agent does. hostlab_test.go puts the files in place.
+[Unit]
+Description=hostlab stand-in for claudam-agent on 9443
+ConditionPathExists=/etc/hostlab/agent.crt
+[Service]
+ExecStart=/usr/bin/openssl s_server -quiet -accept 9443 -cert /etc/hostlab/agent.crt -key /etc/hostlab/agent.key -CAfile /etc/hostlab/ca-control.crt -Verify 1
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target

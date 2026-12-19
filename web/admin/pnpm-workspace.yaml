@@ -1,0 +1,11 @@
+# pnpm settings for the web admin (11 §4.2). Every pnpm command runs in a
+# container with only web/admin/ mounted (make web-check, web-image).
+
+# Dependencies never run install scripts unless listed here with true; an
+# unlisted package that has one fails the install instead of being skipped.
+strictDepBuilds: true
+allowBuilds: {}
+
+# Skip releases younger than seven days (minutes): a hijacked release is
+# usually pulled within days.
+minimumReleaseAge: 10080

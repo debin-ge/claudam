@@ -1,0 +1,13 @@
+-P PREROUTING ACCEPT
+-P INPUT ACCEPT
+-P OUTPUT ACCEPT
+-P POSTROUTING ACCEPT
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121

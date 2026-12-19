@@ -1,0 +1,23 @@
+== nodejs item through the wrapper (2026-12-17T10:13:47Z), guest arm64, direct network (no proxy)
+before:
+rx_bytes 12338
+disk_used_mb 1975
+{"schema":1,"state":"started"}
+{"exit": 127, "schema": 1, "seconds": 7, "stage": "script", "state": "failed", "tail": "node-v26.15.0-linux-arm64.tar.gz: OK
+node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+bundled: node  npm 
+node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+"}
+after:
+rx_bytes 65728814
+disk_used_mb 2207
+--- stdout
+node-v26.15.0-linux-arm64.tar.gz: OK
+node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+bundled: node  npm 
+node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory
+---
+/usr/local/bin/node
+CHANGELOG.md LICENSE README.md bin etc games include lib man sbin share src 

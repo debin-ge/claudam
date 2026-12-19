@@ -1,0 +1,51 @@
+gw QGA up 70.13213157653809
+work QGA up 6.7207252979278564 total 79
+--- gw idle @ 256 MiB rc=0
+MemTotal:         221096 kB
+67.12 3.66
+ * status: started
+mem total=216 used=45 free=52 cache=119 avail=159
+sing-box pid=1833 VmHWM:    56268 kB VmRSS:    56132 kB 
+conntrack=0 TCP: inuse 3 orphan 0 tw 0 alloc 3 mem 0
+AnonPages:          9136 Mapped:            50740 Slab:              21424 SUnreclaim:        14244 KernelStack:        1280 PageTables:         1256 
+oom=0
+--- gw socks address fixup rc=0
+reconfigured
+/etc/nftables.nft:1
+/etc/sing-box/config.json:1
+ * status: started
+--- work net rc=0
+ok
+--- work rechecks rc=0
+R1 tcp by ip http code : 301 1.1.1.1
+R2 https by domain     : ip=1.2.7.220
+R3 AAAA answers        : 0
+R3b A answers          : 0
+R4 udp ntp:
+2026-12-08T12:39:42Z chronyd version 4.8 starting (+CMDMON +REFCLOCK +RTC +PRIVDROP +SCFILTER +SIGND -NTS -SEC
+2026-12-08T12:39:42Z Disabled control of system clock
+2026-12-08T12:39:46Z System clock wrong by 0.778869 seconds (ignored)
+2026-12-08T12:39:46Z chronyd exiting
+--- work: start 7x300 held connections rc=0
+started
+hold server: open 261
+--- gw @ 256 MiB with ~2100 conns rc=0
+mem total=216 used=74 free=27 cache=115 avail=130
+sing-box pid=1960 VmHWM:    81864 kB VmRSS:    77552 kB 
+conntrack=1217 TCP: inuse 524 orphan 0 tw 13 alloc 525 mem 0
+AnonPages:         28348 Mapped:            52932 Slab:              30968 SUnreclaim:        25432 KernelStack:        1328 PageTables:         1316 
+oom=0
+--- work side rc=0
+Mem:            719          77         609           3          33         569
+1
+--- gw @ 256 MiB after bulk rc=0
+mem total=216 used=65 free=37 cache=114 avail=140
+sing-box pid=1960 VmHWM:    81864 kB VmRSS:    77552 kB 
+conntrack=39 TCP: inuse 4 orphan 0 tw 5 alloc 5 mem 0
+AnonPages:         28348 Mapped:            52912 Slab:              20052 SUnreclaim:        15012 KernelStack:        1328 PageTables:         1296 
+oom=0
+ * status: started
++0000 2026-12-08 12:43:18 [36mINFO[0m [[38;5;231m3293412823[0m 18ms] inbound/redirect[tcp-in]: inbound connection to 203.0.113.10:80
++0000 2026-12-08 12:43:18 [36mINFO[0m [[38;5;231m3293412823[0m 18ms] outbound/socks[exit]: outbound connection to 203.0.113.10:80
+--- work rc=0
+final check http code: 301

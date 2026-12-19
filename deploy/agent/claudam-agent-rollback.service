@@ -1,0 +1,9 @@
+# managed by claudam-agent
+[Unit]
+Description=claudam agent version rollback
+# Started by OnFailure= of claudam-agent.service, by the trial timer, or by the
+# agent itself when its self-check fails (04 §2, §11).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/claudam-agent/agent-rollback.sh

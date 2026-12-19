@@ -1,0 +1,10 @@
+== VM reboot while an item runs (2026-12-17T10:13:00Z)
+{"schema":1,"state":"started"}
+{"schema": 1, "seconds": 4, "state": "running"}
+up
+{"schema": 1, "state": "absent"}
+   start again:
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 0, "stage": "verify", "state": "done"}
+   an earlier finished item after the reboot:
+{"exit": 0, "schema": 1, "seconds": 6, "stage": "verify", "state": "done"}

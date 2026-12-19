@@ -1,0 +1,9 @@
+# managed by cc-agent
+[Unit]
+Description=cc-platform agent version rollback
+# Started by OnFailure= of cc-agent.service, by the trial timer, or by the
+# agent itself when its self-check fails (04 §2, §11).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/cc-agent/agent-rollback.sh

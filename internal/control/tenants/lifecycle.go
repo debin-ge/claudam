@@ -1,0 +1,536 @@
+package tenants
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"claudam/internal/agent/vault"
+	"claudam/internal/control/proxies"
+	"claudam/internal/control/software"
+	"claudam/internal/core"
+	"claudam/internal/resources"
+	"claudam/internal/store/pg"
+)
+
+// Service runs tenant changes requested by the operator or the jobs.
+type Service struct {
+	DB    *pg.DB
+	Vault *vault.Vault
+	Log   *slog.Logger
+	// Kick wakes the host's delivery loop.
+	Kick func(host string)
+	// Now is the wall clock (delete grace is shown to the operator as a
+	// time; tests override it).
+	Now func() time.Time
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) kick(host string) {
+	if s.Kick != nil && host != "" {
+		s.Kick(host)
+	}
+}
+
+// ProxyChoice picks the next proxy: a given Free proxy, or the pool's next.
+type ProxyChoice struct {
+	Auto bool
+	ID   int64
+}
+
+// SwapProxy assigns a new proxy in spec (in memory) and the tenants row,
+// writes a new proxy-<id> secret version and releases the old proxy as
+// releaseAs. The caller stores the spec.
+func SwapProxy(ctx context.Context, tx pgx.Tx, v *vault.Vault, t *Tenant, spec *resources.TenantSpec, choice ProxyChoice,
+	releaseAs, reason string, details any) (proxies.Proxy, error) {
+	var np proxies.Proxy
+	var err error
+	if choice.Auto {
+		np, err = proxies.Take(ctx, tx, t.ID)
+	} else {
+		np, err = proxies.Assign(ctx, tx, choice.ID, t.ID)
+	}
+	if err != nil {
+		return np, err
+	}
+	if t.ProxyID != nil {
+		if err := proxies.Release(ctx, tx, *t.ProxyID, releaseAs, reason, details); err != nil {
+			return np, err
+		}
+	}
+	ver, err := StoreProxySecret(ctx, tx, v, t.HostName(), t.ID, np)
+	if err != nil {
+		return np, err
+	}
+	spec.Gateway.Proxy = resources.ProxySpec{Address: np.Address, Port: np.Port, UDP: true,
+		Credentials: resources.SecretRef{Name: core.ProxySecretName(t.ID), Version: ver}}
+	if _, err := tx.Exec(ctx, `UPDATE tenants SET proxy_id = $2, updated_at = now() WHERE id = $1`, t.ID, np.ID); err != nil {
+		return np, err
+	}
+	id := np.ID
+	t.ProxyID = &id
+	return np, nil
+}
+
+// changeable refuses changes to tenants without a live spec.
+func changeable(t Tenant) error {
+	switch t.Phase {
+	case Unschedulable:
+		return resources.Errf(resources.CodeConflict, "tenant %s is not scheduled yet", t.ID)
+	case PendingDeletion, Deleting, Deleted, Purged:
+		return resources.Errf(resources.CodeConflict, "tenant %s is %s", t.ID, t.Phase)
+	}
+	return nil
+}
+
+// afterChange moves a settled tenant to Updating when its spec changed
+// (01 §5.6).
+func afterChange(ctx context.Context, tx pgx.Tx, t *Tenant, oldGen, newGen int64) error {
+	if newGen == oldGen {
+		return nil
+	}
+	switch t.Phase {
+	case Ready, Degraded, Blocked, Failed:
+		return SetPhase(ctx, tx, t, Updating, "", newGen)
+	}
+	return nil
+}
+
+// update runs fn on a locked tenant with its spec and stores the result.
+// With accounts set it also recomputes the host's access point accounts
+// (03 §3.2a) in the same transaction.
+func (s *Service) update(ctx context.Context, id string, accounts bool, fn func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error) (int64, error) {
+	var gen int64
+	var host string
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		t, err := Lock(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := changeable(t); err != nil {
+			return err
+		}
+		host = t.HostName()
+		r, spec, err := LoadSpec(ctx, tx, host, id)
+		if err != nil {
+			return err
+		}
+		if err := fn(tx, &t, &spec); err != nil {
+			return err
+		}
+		if gen, err = PutSpec(ctx, tx, host, id, spec); err != nil {
+			return err
+		}
+		if accounts {
+			if _, err := RecomputeAccounts(ctx, tx, s.Vault, host); err != nil {
+				return err
+			}
+		}
+		return afterChange(ctx, tx, &t, r.Generation, gen)
+	})
+	if err == nil {
+		s.kick(host)
+	}
+	return gen, err
+}
+
+// Patch is PATCH /api/v1/tenants/{id} (03 §4.6). Nil fields are unchanged.
+type Patch struct {
+	Proxy      *ProxyChoice
+	WorkPower  *string
+	DiskLimits *resources.DiskLimitsSpec
+	Limits     *resources.LimitsSpec
+	// Software replaces the chosen install items (an empty list: none).
+	Software *[]string
+	// Note replaces the note (03 §4.9). It lives in the control plane only
+	// and is set in the same transaction as the rest; alone it goes by
+	// SetNote, not Apply.
+	Note *string
+}
+
+// onlySoftware reports whether the patch changes nothing but the list.
+func (p Patch) onlySoftware() bool {
+	return p.Software != nil && p.Proxy == nil && p.WorkPower == nil && p.DiskLimits == nil && p.Limits == nil
+}
+
+// Apply applies a patch; a proxy change releases the old proxy as Used
+// (01 §10.5). A list of install items is copied in with the items'
+// current content, the same list again included. A tenant not scheduled
+// yet only has its list replaced; it returns generation 0 then.
+func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) {
+	if p.onlySoftware() {
+		done, err := s.softwareUnscheduled(ctx, id, *p.Software, p.Note)
+		if done || err != nil {
+			return 0, err
+		}
+	}
+	return s.update(ctx, id, false, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
+		if p.Software != nil {
+			if err := copySoftware(ctx, tx, t, spec, *p.Software); err != nil {
+				return err
+			}
+		}
+		if p.Proxy != nil {
+			if _, err := SwapProxy(ctx, tx, s.Vault, t, spec, *p.Proxy, proxies.Used, "Operator", nil); err != nil {
+				if errors.Is(err, proxies.ErrNoFreeProxy) {
+					return resources.Errf(resources.CodeConflict, "the proxy pool has no Free proxy")
+				}
+				return err
+			}
+		}
+		if p.WorkPower != nil {
+			spec.Work.Power = *p.WorkPower
+		}
+		if p.DiskLimits != nil {
+			spec.Work.DiskLimits = *p.DiskLimits
+		}
+		if p.Limits != nil {
+			spec.Gateway.Limits = *p.Limits
+		}
+		if p.Note != nil {
+			return SetNote(ctx, tx, id, *p.Note)
+		}
+		return nil
+	})
+}
+
+// softwareUnscheduled replaces the list of a tenant that has no
+// declaration yet (03 §4.6); done is false when the tenant is scheduled
+// and the change goes through its spec instead.
+func (s *Service) softwareUnscheduled(ctx context.Context, id string, names []string, note *string) (bool, error) {
+	done := false
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		t, err := Lock(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if t.Phase != Unschedulable {
+			return nil
+		}
+		if _, err := software.Resolve(ctx, tx, "software", names); err != nil {
+			return err
+		}
+		done = true
+		if note != nil {
+			if err := SetNote(ctx, tx, id, *note); err != nil {
+				return err
+			}
+		}
+		return SetSoftware(ctx, tx, &t, names)
+	})
+	return done, err
+}
+
+// copySoftware replaces t's list with names and copies the items' current
+// content into spec (05 §2.6). A non-empty list needs the host's agent at
+// revision 3: 409 Conflict with details.reason AgentTooOld otherwise.
+func copySoftware(ctx context.Context, tx pgx.Tx, t *Tenant, spec *resources.TenantSpec, names []string) error {
+	items, err := software.Resolve(ctx, tx, "software", names)
+	if err != nil {
+		return err
+	}
+	if len(items) > 0 {
+		var rev int
+		err := tx.QueryRow(ctx, `SELECT schema_revision FROM agents WHERE host = $1`, t.HostName()).Scan(&rev)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if rev < resources.RevisionWorkSoftware {
+			return resources.Errf(resources.CodeConflict, "the agent on %s is at schema revision %d; install items need %d",
+				t.HostName(), rev, resources.RevisionWorkSoftware).WithDetail("reason", ReasonAgentTooOld)
+		}
+	}
+	spec.Work.Software = declaredSoftware(items)
+	return SetSoftware(ctx, tx, t, names)
+}
+
+// templateOK checks that name is a Present template of host with role.
+func templateOK(ctx context.Context, tx pgx.Tx, host, name, role string) error {
+	var b []byte
+	err := tx.QueryRow(ctx, `SELECT spec_bytes FROM resources WHERE host = $1 AND kind = 'Template' AND name = $2 AND deleted_at IS NULL`, host, name).Scan(&b)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return resources.Errf(resources.CodeNotFound, "no template %s on %s", name, host)
+	}
+	if err != nil {
+		return err
+	}
+	var ts resources.TemplateSpec
+	if err := json.Unmarshal(b, &ts); err != nil {
+		return err
+	}
+	if ts.Role != role || ts.State != resources.StatePresent {
+		return resources.Errf(resources.CodeSchemaInvalidValue, "template %s is not a present %s template", name, role).WithDetail("field", "template")
+	}
+	return nil
+}
+
+// RebuildGateway raises the gateway incarnation (03 §4.6), optionally with
+// another template.
+func (s *Service) RebuildGateway(ctx context.Context, id, template string) (int64, error) {
+	return s.update(ctx, id, false, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
+		if template != "" {
+			if err := templateOK(ctx, tx, t.HostName(), template, resources.RoleGateway); err != nil {
+				return err
+			}
+			spec.Templates.Gateway = template
+		}
+		spec.Gateway.Incarnation++
+		return nil
+	})
+}
+
+// ResetWork raises the work incarnation with a new root password (03
+// §4.6); the agent counts it against the delete quota. The tenant's
+// account leaves the access point until the new work VM's host key is
+// stored. The install items are copied in again with their current
+// content: names replaces the list, nil keeps the tenant's own.
+func (s *Service) ResetWork(ctx context.Context, id, template string, names *[]string) (int64, error) {
+	return s.update(ctx, id, true, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
+		list := t.Software
+		if names != nil {
+			list = *names
+		}
+		if err := copySoftware(ctx, tx, t, spec, list); err != nil {
+			return err
+		}
+		if template != "" {
+			if err := templateOK(ctx, tx, t.HostName(), template, resources.RoleWork); err != nil {
+				return err
+			}
+			spec.Templates.Work = template
+		}
+		pw, err := NewWorkPassword()
+		if err != nil {
+			return err
+		}
+		ver, err := StorePasswordSecret(ctx, tx, s.Vault, t.HostName(), t.ID, pw.Hash)
+		if err != nil {
+			return err
+		}
+		if err := StoreWorkPassword(ctx, tx, s.Vault, t.ID, pw.Plain); err != nil {
+			return err
+		}
+		spec.Work.RootPasswordHash.Version = ver
+		spec.Work.Incarnation++
+		return nil
+	})
+}
+
+// ---------- destroy (01 §4.5, §10.7) ----------
+
+// Destroy starts the deletion. With grace > 0 the tenant waits in
+// PendingDeletion with its work VM stopped; grace 0 deletes at once. An
+// Unschedulable tenant has nothing on any host and is purged directly.
+func (s *Service) Destroy(ctx context.Context, id string, grace time.Duration) (Tenant, error) {
+	var out Tenant
+	var host string
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		t, err := Lock(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		host = t.HostName()
+		switch t.Phase {
+		case Purged, Deleted, Deleting:
+			out = t
+			return nil
+		case Unschedulable:
+			if _, err := tx.Exec(ctx, `UPDATE tenants SET purged_at = now() WHERE id = $1`, id); err != nil {
+				return err
+			}
+			if err := SetPhase(ctx, tx, &t, Purged, "", 0); err != nil {
+				return err
+			}
+			out = t
+			return nil
+		}
+		r, spec, err := LoadSpec(ctx, tx, host, id)
+		if err != nil {
+			return err
+		}
+		if t.Phase != PendingDeletion {
+			power, phase := spec.Work.Power, t.Phase
+			if _, err := tx.Exec(ctx, `UPDATE tenants SET power_before_delete = $2, phase_before_delete = $3 WHERE id = $1`, id, power, phase); err != nil {
+				return err
+			}
+			t.PowerBeforeDelete, t.PhaseBeforeDelete = &power, &phase
+		}
+		if grace <= 0 {
+			spec.State = resources.StateAbsent
+			gen, err := PutSpec(ctx, tx, host, id, spec)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE tenants SET delete_after = $2 WHERE id = $1`, id, s.now().UTC()); err != nil {
+				return err
+			}
+			if err := SetPhase(ctx, tx, &t, Deleting, "", gen); err != nil {
+				return err
+			}
+			if _, err := RecomputeAccounts(ctx, tx, s.Vault, host); err != nil {
+				return err
+			}
+			out = t
+			return nil
+		}
+		spec.Work.Power = resources.PowerStopped
+		gen, err := PutSpec(ctx, tx, host, id, spec)
+		if err != nil {
+			return err
+		}
+		after := s.now().UTC().Add(grace)
+		if _, err := tx.Exec(ctx, `UPDATE tenants SET delete_after = $2 WHERE id = $1`, id, after); err != nil {
+			return err
+		}
+		t.DeleteAfter = &after
+		if gen == r.Generation {
+			gen = 0
+		}
+		if err := SetPhase(ctx, tx, &t, PendingDeletion, ReasonWaitingForDelete, gen); err != nil {
+			return err
+		}
+		if _, err := RecomputeAccounts(ctx, tx, s.Vault, host); err != nil {
+			return err
+		}
+		out = t
+		return nil
+	})
+	if err == nil {
+		s.kick(host)
+	}
+	return out, err
+}
+
+// Undelete cancels a pending deletion: the work VM's power setting and
+// the phase before it come back (03 §4.6).
+func (s *Service) Undelete(ctx context.Context, id string) (Tenant, error) {
+	var out Tenant
+	var host string
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		t, err := Lock(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if t.Phase != PendingDeletion {
+			return resources.Errf(resources.CodeConflict, "tenant %s is %s, not PendingDeletion", id, t.Phase)
+		}
+		host = t.HostName()
+		r, spec, err := LoadSpec(ctx, tx, host, id)
+		if err != nil {
+			return err
+		}
+		if t.PowerBeforeDelete != nil {
+			spec.Work.Power = *t.PowerBeforeDelete
+		}
+		gen, err := PutSpec(ctx, tx, host, id, spec)
+		if err != nil {
+			return err
+		}
+		back := Converging
+		if t.PhaseBeforeDelete != nil {
+			back = *t.PhaseBeforeDelete
+		}
+		if _, err := tx.Exec(ctx, `UPDATE tenants SET delete_after = NULL, power_before_delete = NULL, phase_before_delete = NULL WHERE id = $1`, id); err != nil {
+			return err
+		}
+		t.DeleteAfter, t.PowerBeforeDelete, t.PhaseBeforeDelete = nil, nil, nil
+		// The power change is a new generation: a settled tenant converges
+		// to it like any other change.
+		if err := SetPhase(ctx, tx, &t, back, "", gen); err != nil {
+			return err
+		}
+		if err := afterChange(ctx, tx, &t, r.Generation, gen); err != nil {
+			return err
+		}
+		if _, err := RecomputeAccounts(ctx, tx, s.Vault, host); err != nil {
+			return err
+		}
+		out = t
+		return nil
+	})
+	if err == nil {
+		s.kick(host)
+	}
+	return out, err
+}
+
+// ExpireDeletions declares Absent for tenants whose grace has run out.
+func (s *Service) ExpireDeletions(ctx context.Context) error {
+	rows, err := s.DB.Pool.Query(ctx, `SELECT id FROM tenants WHERE phase = 'PendingDeletion' AND delete_after <= $1 AND purged_at IS NULL`, s.now().UTC())
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		var host string
+		err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+			t, err := Lock(ctx, tx, id)
+			if err != nil || t.Phase != PendingDeletion || t.DeleteAfter == nil || t.DeleteAfter.After(s.now()) {
+				return err
+			}
+			host = t.HostName()
+			_, spec, err := LoadSpec(ctx, tx, host, id)
+			if err != nil {
+				return err
+			}
+			spec.State = resources.StateAbsent
+			gen, err := PutSpec(ctx, tx, host, id, spec)
+			if err != nil {
+				return err
+			}
+			if err := SetPhase(ctx, tx, &t, Deleting, "", gen); err != nil {
+				return err
+			}
+			_, err = RecomputeAccounts(ctx, tx, s.Vault, host)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		s.kick(host)
+	}
+	return nil
+}
+
+// Purged finishes a tenant the agent removed (Deleted → Purged): the slot
+// is released, the proxy is marked Used and the key material is dropped.
+// It runs after the sync's DELETE succeeded; it is idempotent.
+func Purge(ctx context.Context, tx pgx.Tx, host, id string) error {
+	t, err := Lock(ctx, tx, id)
+	if errors.Is(err, pg.ErrNotFound) {
+		return nil
+	}
+	if err != nil || t.PurgedAt != nil {
+		return err
+	}
+	if t.Slot != nil {
+		if _, err := tx.Exec(ctx, `UPDATE slots SET tenant_id = NULL, released_at = now() WHERE host = $1 AND slot = $2 AND tenant_id = $3`,
+			host, *t.Slot, id); err != nil {
+			return err
+		}
+	}
+	if t.ProxyID != nil {
+		if err := proxies.Release(ctx, tx, *t.ProxyID, proxies.Used, "TenantPurged", nil); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tenants SET purged_at = now(), work_password_ct = NULL, work_password_nonce = NULL,
+		platform_key_ct = NULL, platform_key_nonce = NULL, ap_host_key_ct = NULL, ap_host_key_nonce = NULL, ap_host_pub = NULL,
+		access_key_priv_ct = NULL, access_key_priv_nonce = NULL, updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return SetPhase(ctx, tx, &t, Purged, "", 0)
+}

@@ -1,0 +1,31 @@
+# lab.sh old-family (2026-12-18, on snapshot base)
+CCAgent privs: Datastore.Allocate,Datastore.AllocateSpace,Datastore.AllocateTemplate,Datastore.Audit,Pool.Allocate,Pool.Audit,SDN.Allocate,SDN.Audit,SDN.Use,Sys.AccessNetwork,Sys.Audit,Sys.Modify,Sys.PowerMgmt,VM.Allocate,VM.Audit,VM.Clone,VM.Config.CDROM,VM.Config.CPU,VM.Config.Cloudinit,VM.Config.Disk,VM.Config.HWType,VM.Config.Memory,VM.Config.Network,VM.Config.Options,VM.GuestAgent.Audit,VM.GuestAgent.Unrestricted,VM.PowerMgmt
++ POST /cluster/sdn/lock 
+  ok (1.6 s)
++ POST /cluster/sdn/zones {"lock-token": "<token>", "type": "simple", "zone": "cczone"}
+  ok (0.2 s)
++ POST /cluster/sdn/vnets {"lock-token": "<token>", "vnet": "ccplat", "zone": "cczone"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"isolate-ports": 1, "lock-token": "<token>", "vnet": "gwout", "zone": "cczone"}
+  ok (0.2 s)
++ POST /cluster/sdn/vnets/ccplat/subnets {"gateway": "10.221.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.221.1.0/24", "type": "subnet"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets/gwout/subnets {"gateway": "10.200.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.200.1.0/24", "type": "subnet"}
+  ok (0.2 s)
++ POST /cluster/sdn/vnets {"alias": "cc:tenant=HqxNsP", "lock-token": "<token>", "vnet": "tnHqxNsP", "zone": "cczone"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"alias": "cc:tenant=Upt65v", "lock-token": "<token>", "vnet": "tnUpt65v", "zone": "cczone"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"alias": "cc:tenant=dJjB9n", "lock-token": "<token>", "vnet": "tndJjB9n", "zone": "cczone"}
+  ok (0.2 s)
++ PUT /cluster/sdn {"lock-token": "<token>", "release-lock": 1}
+  ok (0.2 s)
+  apply task UPID:pve01:000007A0:000081A7:6B2586BA:reloadnetworkall::cc-agent@pve!agent: (returned after 0.2 s)
+  reloadnetworkall: OK
+    pve01: reloading network config
+    info: executing /usr/bin/dpkg -l ifupdown2
+    TASK OK
+  srvreload UPID:pve01:00000800:0000877B:6B2586C9:srvreload:networking:root@pam:: OK
+    TASK OK
+  apply and reload took 23.0 s
+sh lab.sh old-family  0.14s user 0.10s system 0% cpu 1:55.57 total

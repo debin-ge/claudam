@@ -1,0 +1,13 @@
+# Placeholder for PVE's pve-firewall: records the rule files as they are
+# when it starts, which is what it would load.
+[Unit]
+Description=placeholder pve-firewall
+After=pve-cluster.service
+Wants=pve-cluster.service
+
+[Service]
+ExecStartPre=/usr/local/sbin/claudam-test-snapshot firewall-start
+ExecStart=/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+# The web container (11 §2.1, §4.3): static files of the web admin, and
+# /api/ passed to claudam-control with the Host header as the browser sent it.
+# Runs as a non-root user on a read-only file system: no admin endpoint, no
+# automatic HTTPS, no saved config. The site itself is site.caddy, shared
+# with the host's deploy/host/Caddyfile.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+import site.caddy
+
+# Plain HTTP on this computer: no transport headers.
+(transport) {
+}
+
+:8080 {
+	import site claudam-control:7080 /srv
+}

@@ -1,0 +1,20 @@
+# managed by cc-agent
+[Unit]
+Description=cc-platform agent
+After=network-online.target pve-cluster.service pveproxy.service cc-fw-guard.service
+Wants=network-online.target
+OnFailure=cc-agent-rollback.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=notify
+ExecStartPre=/usr/local/lib/cc-agent/agent-rollback.sh --if-trial-interrupted
+ExecStart=/opt/cc-agent/current/cc-agent run --config /etc/cc-agent/agent.yaml
+WatchdogSec=60
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

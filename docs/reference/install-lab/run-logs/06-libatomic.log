@@ -1,0 +1,10 @@
+== does the official node binary need libatomic? (2026-12-17T10:14:25Z)
+{"_polls": 16, "_seconds": 8.13, "exitcode": 0, "exited": true}
+--- stdout
+node-v26.15.0-linux-x64.tar.gz: OK
+x64   NEEDED: ['libatomic.so.1', 'libdl.so.2', 'libm.so.6', 'libstdc++.so.6', 'libgcc_s.so.1', 'libpthread.so.0', 'libc.so.6', 'ld-linux-x86-64.so.2']
+arm64 NEEDED: ['libatomic.so.1', 'libdl.so.2', 'libm.so.6', 'libstdc++.so.6', 'libgcc_s.so.1', 'libpthread.so.0', 'libc.so.6', 'ld-linux-aarch64.so.1']
+libatomic1: not installed in this image
+libatomic1:
+  Installed: (none)
+  Candidate: 14.2.0-4ubuntu2~24.04.2

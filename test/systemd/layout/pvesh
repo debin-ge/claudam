@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fake pvesh over /var/lib/fakepve/pve.json (test/fakessh.FakePVESH).
+CLAUDAM_FAKE_DIR=/var/lib/fakepve
+export CLAUDAM_FAKE_DIR
+exec /usr/local/lib/fake/pvesh.pl "$@"

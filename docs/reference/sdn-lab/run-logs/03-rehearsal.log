@@ -1,0 +1,214 @@
+== 19:49:33 push scripts, stand-ins up
+      VMID NAME                 STATUS     MEM(MiB)   BOOTDISK(GiB) PID       
+       900 cc-ap                running    64                 0.00 1655      
+       901 cc-gw-HqxNsP         running    64                 0.00 1976      
+== 19:51:19 namespaces
+namespaces set up (access point on ccplat)
+== 19:51:20 two reloads (ifreload -a) to accumulate post-up copies as on the real host
+-P POSTROUTING ACCEPT
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-P PREROUTING ACCEPT
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+== 19:51:28 capture before
+captured /root/sdnlab/before
+== 19:51:36 probe before
+fwpr900p0 master ccplat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+veth9001i0 master ccplat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat ifindex 4 addr 10.221.1.1/24 
+plat absent
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+== 19:51:40 migrate
+/etc/network/interfaces.new: absent
+old zone: {"digest": "1a25e4c2954a9e739e7858db51d75d04a626dcab", "type": "simple", "zone": "cczone"}
+old VNets: ccplat, gwout, tnHqxNsP, tnUpt65v, tndJjB9n
++ POST /cluster/sdn/lock 
+  ok (0.6 s)
++ POST /cluster/sdn/zones {"lock-token": "<token>", "type": "simple", "zone": "claudam"}
+  ok (0.2 s)
++ DELETE /cluster/sdn/vnets/ccplat/subnets/cczone-10.221.1.0-24 {"lock-token": "<token>"}
+  ok (0.1 s)
++ DELETE /cluster/sdn/vnets/ccplat {"lock-token": "<token>"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"lock-token": "<token>", "vnet": "plat", "zone": "claudam"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets/plat/subnets {"gateway": "10.221.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.221.1.0/24", "type": "subnet"}
+  ok (0.1 s)
++ DELETE /cluster/sdn/vnets/gwout/subnets/cczone-10.200.1.0-24 {"lock-token": "<token>"}
+  ok (0.1 s)
++ PUT /cluster/sdn/vnets/gwout {"lock-token": "<token>", "zone": "claudam"}
+  ok (0.2 s)
++ POST /cluster/sdn/vnets/gwout/subnets {"gateway": "10.200.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.200.1.0/24", "type": "subnet"}
+  ok (0.1 s)
++ PUT /cluster/sdn/vnets/tnHqxNsP {"alias": "claudam:tenant=HqxNsP", "lock-token": "<token>", "zone": "claudam"}
+  ok (0.1 s)
++ PUT /cluster/sdn/vnets/tnUpt65v {"alias": "claudam:tenant=Upt65v", "lock-token": "<token>", "zone": "claudam"}
+  ok (0.1 s)
++ PUT /cluster/sdn/vnets/tndJjB9n {"alias": "claudam:tenant=dJjB9n", "lock-token": "<token>", "zone": "claudam"}
+  ok (0.1 s)
++ DELETE /cluster/sdn/zones/cczone {"lock-token": "<token>"}
+  ok (0.1 s)
++ GET /cluster/sdn/dry-run {"node": "pve01"}
+  ok (0.8 s)
+---- dry-run interfaces-diff
+--- /etc/network/interfaces.d/sdn	2026-12-18 19:17:30.254398801 +0000
++++ /proc/1121/fd/13	2026-12-18 19:51:43.953616444 +0000
+@@ -1,17 +1,5 @@
+ #version:1
+ 
+-auto ccplat
+-iface ccplat
+-	address 10.221.1.1/24
+-	post-up iptables -t nat -A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-	post-down iptables -t nat -D POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-	post-up iptables -t raw -I PREROUTING -i fwbr+ -j CT --zone 1
+-	post-down iptables -t raw -D PREROUTING -i fwbr+ -j CT --zone 1
+-	bridge_ports none
+-	bridge_stp off
+-	bridge_fd 0
+-	ip-forward on
+-
+ auto gwout
+ iface gwout
+ 	address 10.200.1.1/24
+@@ -24,23 +12,29 @@
+ 	bridge_fd 0
+ 	ip-forward on
+ 
++auto plat
++iface plat
++	bridge_ports none
++	bridge_stp off
++	bridge_fd 0
++
+ auto tnHqxNsP
+ iface tnHqxNsP
+ 	bridge_ports none
+ 	bridge_stp off
+ 	bridge_fd 0
+-	alias cc:tenant=HqxNsP
++	alias claudam:tenant=HqxNsP
+ 
+ auto tnUpt65v
+ iface tnUpt65v
+ 	bridge_ports none
+ 	bridge_stp off
+ 	bridge_fd 0
+-	alias cc:tenant=Upt65v
++	alias claudam:tenant=Upt65v
+ 
+ auto tndJjB9n
+ iface tndJjB9n
+ 	bridge_ports none
+ 	bridge_stp off
+ 	bridge_fd 0
+-	alias cc:tenant=dJjB9n
++	alias claudam:tenant=dJjB9n
+
+---- dry-run frr-diff
+--- /etc/frr/frr.conf	2023-06-06 06:39:32.000000000 +0000
++++ /proc/1121/fd/11	2026-12-18 19:51:43.953142425 +0000
+@@ -1,10 +1,8 @@
+-# default to using syslog. /etc/rsyslog.d/45-frr.conf places the log in
+-# /var/log/frr/frr.log
+-#
+-# Note:
+-# FRR's configuration shell, vtysh, dynamically edits the live, in-memory
+-# configuration while FRR is running. When instructed, vtysh will persist the
+-# live configuration to this file, overwriting its contents. If you want to
+-# avoid this, you can edit this file manually before starting FRR, or instruct
+-# vtysh to write configuration to a different file.
++frr version 10.6.1
++frr defaults datacenter
++hostname pve01
+ log syslog informational
++service integrated-vtysh-config
++!
++line vty
++!
+
+---- changed lines naming vmbr0 (docs/04 4.2 step 5 rejects these unless shell-equivalent pairs): 2
+  -	post-up iptables -t nat -A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+  -	post-down iptables -t nat -D POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
++ PUT /cluster/sdn {"lock-token": "<token>", "release-lock": 1}
+  ok (0.2 s)
+  apply task UPID:pve01:00000B61:00006235:6B258ED0:reloadnetworkall::cc-agent@pve!agent: (returned after 0.2 s)
+  reloadnetworkall: OK
+    pve01: reloading network config
+    info: executing /usr/bin/dpkg -l ifupdown2
+    TASK OK
+  srvreload UPID:pve01:00000BAE:0000666D:6B258EDB:srvreload:networking:root@pam:: OK
+    TASK OK
+  apply and reload took 15.5 s
+interfaces.new after apply: absent
+== 19:52:02 capture after
+captured /root/sdnlab/after
+== 19:52:06 probe after (access point still configured on ccplat)
+fwpr900p0 master ccplat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+veth9001i0 master ccplat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat ifindex 4 addr 10.221.1.1/24 
+plat ifindex 25 addr 10.221.1.1/24 
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+== 19:52:11 move the access point to plat
+{"data":null}
+net0: virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1
+fwpr900p0 master plat
+fwpr901p0 master gwout
+fwpr901p1 master tnHqxNsP
+veth9001i0 moved to plat
+veth9001i0 master plat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat ifindex 4 addr 10.221.1.1/24 
+plat ifindex 25 addr 10.221.1.1/24 
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: FAIL (0 received)
+ping apns -> 203.0.113.126: FAIL (0 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+== 19:52:28 capture moved
+captured /root/sdnlab/moved
+== 19:52:33 done

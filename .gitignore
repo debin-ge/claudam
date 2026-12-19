@@ -1,0 +1,36 @@
+# build output
+/bin/
+/claudam-agent
+/claudam-gw
+/claudam-control
+# the same, built before the rename to claudam
+/cc-agent
+/ccgw
+/cc-control
+/dist/
+*.test
+*.out
+coverage.*
+
+# local control-plane state (never commit)
+/deploy/data/
+/deploy/keys/
+/deploy/backups/
+/deploy/recordings/
+/.local/
+*.age
+*.key
+!testdata/**/*.key
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
+/internal/guest/assets/claudam-gw
+/internal/guest/assets/claudam-ap
+/test/gwlab/.work/
+/test/gwlab/.work-ap/
+
+# operator notes with real-host records: local only, never published
+/TODO-owner.md
+/claudam-deploy

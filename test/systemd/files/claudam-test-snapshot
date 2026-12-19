@@ -1,0 +1,9 @@
+#!/bin/sh
+# Copy the firewall files as they are now to /run/claudam-test/<tag>.*.
+mkdir -p /run/claudam-test
+for f in cluster.fw:/etc/pve/firewall/cluster.fw host.fw:/etc/pve/nodes/pve01/host.fw; do
+	n=${f%%:*} p=${f#*:}
+	if [ -f "$p" ]; then cat "$p" >"/run/claudam-test/$1.$n"; else echo ABSENT >"/run/claudam-test/$1.$n"; fi
+done
+if [ -L /var/lib/claudam-agent/fw-tx/pending ]; then echo yes; else echo no; fi >"/run/claudam-test/$1.pending"
+cut -d' ' -f1 /proc/uptime >>"/run/claudam-test/$1"

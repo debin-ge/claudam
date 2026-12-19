@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>claudam 管理界面 · 样式稿</title>
+<!--
+  Static mockup for docs/proposals/web-admin-style.md. Hand-written CSS that
+  mirrors the proposed tokens (shadcn/ui zinc + status tones); nothing is
+  fetched from elsewhere. Open it with file://. All values are made up
+  (documentation address ranges, fake ids and hashes).
+-->
+<style>
+:root {
+  /* shadcn/ui v4, zinc */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: oklch(0.967 0.001 286.375);
+  --primary: oklch(0.21 0.006 285.885);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.92 0.004 286.32);
+  --ring: oklch(0.705 0.015 286.067);
+  --radius: 0.625rem;
+  /* ours: the canvas behind cards, the sidebar */
+  --canvas: oklch(0.985 0.001 286.375);
+  --sidebar: oklch(0.985 0.001 286.375);
+  /* status tones: solid (dot, icon), soft (background), text, line */
+  --good: oklch(0.627 0.194 149.214);
+  --good-soft: oklch(0.982 0.018 155.826);
+  --good-text: oklch(0.448 0.119 151.328);
+  --good-line: oklch(0.925 0.084 155.995);
+  --progress: oklch(0.546 0.245 262.881);
+  --progress-soft: oklch(0.97 0.014 254.604);
+  --progress-text: oklch(0.488 0.243 264.376);
+  --progress-line: oklch(0.882 0.059 254.128);
+  --warn: oklch(0.769 0.188 70.08);
+  --warn-soft: oklch(0.987 0.022 95.277);
+  --warn-text: oklch(0.473 0.137 46.201);
+  --warn-line: oklch(0.924 0.12 95.746);
+  --bad: oklch(0.577 0.245 27.325);
+  --bad-soft: oklch(0.971 0.013 17.38);
+  --bad-text: oklch(0.505 0.213 27.518);
+  --bad-line: oklch(0.885 0.062 18.334);
+  --mute: oklch(0.705 0.015 286.067);
+  --mute-soft: oklch(0.967 0.001 286.375);
+  --mute-text: oklch(0.442 0.017 285.786);
+  --mute-line: oklch(0.92 0.004 286.32);
+  --font-sans: system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--font-sans); color: var(--foreground); background: oklch(0.94 0.003 286); font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+.mono { font-family: var(--font-mono); font-size: 12.5px; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted-foreground); }
+.xs { font-size: 12px; }
+.sm { font-size: 13px; }
+.b { font-weight: 600; }
+.row { display: flex; align-items: center; gap: 8px; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; }
+.right { margin-left: auto; }
+.stack > * + * { margin-top: 16px; }
+.stack-sm > * + * { margin-top: 8px; }
+a { color: inherit; text-decoration: none; }
+a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.i-sm { width: 14px; height: 14px; }
+
+/* ---------- the page around the screens ---------- */
+.doc { max-width: 1480px; margin: 0 auto; padding: 40px 20px 80px; }
+.doc > header h1 { font-size: 22px; }
+.doc > header p { color: var(--muted-foreground); margin-top: 6px; }
+.toc { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.toc a { background: var(--background); border: 1px solid var(--border); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+.screen { margin-top: 48px; }
+.screen > h2 { font-size: 16px; margin-bottom: 4px; }
+.screen > p { color: var(--muted-foreground); font-size: 13px; margin-bottom: 12px; max-width: 980px; }
+.frame { width: 1440px; display: flex; background: var(--canvas); border: 1px solid oklch(0.85 0.005 286); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px -12px oklch(0 0 0 / 0.25); position: relative; }
+
+/* ---------- shell ---------- */
+.sidebar { width: 232px; flex-shrink: 0; background: var(--sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; }
+.logo { width: 30px; height: 30px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; font-size: 13px; letter-spacing: -0.5px; }
+.brand .t { font-weight: 600; font-size: 14px; line-height: 1.2; }
+.brand .s { font-size: 12px; color: var(--muted-foreground); }
+.nav-group { margin-top: 10px; }
+.nav-label { font-size: 12px; color: var(--muted-foreground); padding: 6px 8px; }
+.nav a { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 6px; color: oklch(0.37 0.013 285.805); font-size: 14px; }
+.nav a:hover { background: var(--accent); }
+.nav a.on { background: oklch(0.92 0.004 286.32 / 0.7); color: var(--foreground); font-weight: 500; }
+.nav a .count { margin-left: auto; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.nav a .count.alert { color: white; background: var(--bad); border-radius: 999px; min-width: 18px; height: 18px; display: grid; place-items: center; padding: 0 5px; font-weight: 600; }
+.nav a .count.warn { color: var(--warn-text); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 999px; padding: 0 6px; font-weight: 600; }
+.sidebar-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 10px 8px 2px; font-size: 12px; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.topbar { height: 52px; border-bottom: 1px solid var(--border); background: var(--background); display: flex; align-items: center; gap: 14px; padding: 0 24px; font-size: 13px; }
+.crumbs { display: flex; align-items: center; gap: 6px; color: var(--muted-foreground); }
+.crumbs .cur { color: var(--foreground); font-weight: 500; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--background); font-size: 12px; white-space: nowrap; }
+.chip.good { color: var(--good-text); border-color: var(--good-line); background: var(--good-soft); }
+.chip.warn { color: var(--warn-text); border-color: var(--warn-line); background: var(--warn-soft); }
+.content { padding: 24px 32px 40px; }
+.page-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+.page-head h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.2px; }
+.page-head h1.mono { font-size: 22px; font-weight: 600; }
+.page-head .sub { color: var(--muted-foreground); font-size: 13px; margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.page-head .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+/* banners above the top bar */
+.banner { display: flex; align-items: center; gap: 10px; padding: 8px 24px; font-size: 13px; font-weight: 500; }
+.banner.dev-read { background: var(--warn-soft); color: var(--warn-text); border-bottom: 1px solid var(--warn-line); }
+.banner.dev-write { background: var(--bad); color: white; }
+.banner.readonly { background: var(--bad-soft); color: var(--bad-text); border-bottom: 1px solid var(--bad-line); font-weight: 400; }
+
+/* ---------- ui: card ---------- */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px 0 oklch(0 0 0 / 0.04); }
+.card-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px 0; }
+.card-head h3 { font-size: 15px; font-weight: 600; }
+.card-head .desc { color: var(--muted-foreground); font-size: 12.5px; }
+.card-head .act { margin-left: auto; display: flex; gap: 8px; }
+.card-body { padding: 14px 20px 18px; }
+.card-body.flush { padding: 12px 0 0; }
+.card.danger { border-color: var(--bad-line); }
+.card.danger .card-head h3 { color: var(--bad-text); }
+
+/* ---------- ui: button ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 8px; font-size: 13.5px; font-weight: 500; border: 1px solid transparent; white-space: nowrap; cursor: pointer; font-family: inherit; }
+.btn.sm { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 7px; }
+.btn.default { background: var(--primary); color: var(--primary-foreground); box-shadow: 0 1px 2px oklch(0 0 0 / .08); }
+.btn.outline { background: var(--background); border-color: var(--border); box-shadow: 0 1px 2px oklch(0 0 0 / .04); color: var(--foreground); }
+.btn.secondary { background: var(--secondary); color: var(--foreground); }
+.btn.ghost { background: transparent; color: var(--foreground); }
+.btn.destructive { background: var(--bad); color: white; }
+.btn.outline-destructive { background: var(--background); border-color: var(--bad-line); color: var(--bad-text); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; }
+.why { font-size: 12px; color: var(--muted-foreground); display: flex; align-items: center; gap: 6px; }
+
+/* ---------- ui: badge (phase, state) ---------- */
+.badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; border: 1px solid; white-space: nowrap; }
+.badge::before { content: ""; width: 6px; height: 6px; border-radius: 99px; background: currentColor; opacity: .9; }
+.badge.plain::before { display: none; }
+.t-good { color: var(--good-text); background: var(--good-soft); border-color: var(--good-line); }
+.t-good::before { background: var(--good); }
+.t-progress { color: var(--progress-text); background: var(--progress-soft); border-color: var(--progress-line); }
+.t-progress::before { background: var(--progress); }
+.t-warn { color: var(--warn-text); background: var(--warn-soft); border-color: var(--warn-line); }
+.t-warn::before { background: var(--warn); }
+.t-bad { color: var(--bad-text); background: var(--bad-soft); border-color: var(--bad-line); }
+.t-bad::before { background: var(--bad); }
+.t-muted { color: var(--mute-text); background: var(--mute-soft); border-color: var(--mute-line); }
+.t-muted::before { background: var(--mute); }
+.zh { font-size: 12px; color: var(--muted-foreground); margin-left: 6px; white-space: nowrap; }
+.code { font-family: var(--font-mono); font-size: 12.5px; }
+.code-pair { display: inline-flex; align-items: baseline; flex-wrap: wrap; }
+
+/* ---------- ui: alert ---------- */
+.alert { display: flex; gap: 12px; padding: 12px 16px; border-radius: 10px; border: 1px solid; font-size: 13.5px; }
+.alert .i { margin-top: 2px; }
+.alert .title { font-weight: 600; }
+.alert.warn { background: var(--warn-soft); border-color: var(--warn-line); color: var(--warn-text); }
+.alert.warn .i { color: var(--warn); }
+.alert.info { background: var(--progress-soft); border-color: var(--progress-line); color: var(--progress-text); }
+.alert.bad { background: var(--bad-soft); border-color: var(--bad-line); color: var(--bad-text); }
+.alert.good { background: var(--good-soft); border-color: var(--good-line); color: var(--good-text); }
+.alert .body { color: var(--foreground); }
+
+/* ---------- ui: table ---------- */
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+thead th { text-align: left; font-weight: 500; color: var(--muted-foreground); font-size: 12.5px; height: 38px; padding: 0 12px; background: var(--canvas); border-bottom: 1px solid var(--border); border-top: 1px solid var(--border); white-space: nowrap; }
+thead th:first-child, tbody td:first-child { padding-left: 20px; }
+thead th:last-child, tbody td:last-child { padding-right: 20px; }
+tbody td { height: 44px; padding: 6px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover td { background: oklch(0.985 0.001 286.375); }
+tr.attn td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+td .sub { font-size: 12px; margin-top: 2px; }
+.tbl-foot { padding: 10px 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted-foreground); display: flex; }
+
+/* ---------- ui: form ---------- */
+.input, .select { height: 34px; border: 1px solid var(--input); border-radius: 8px; background: var(--background); padding: 0 10px; font-size: 13.5px; display: inline-flex; align-items: center; box-shadow: 0 1px 2px oklch(0 0 0 / .04); font-family: inherit; color: var(--foreground); }
+.select { gap: 8px; padding-right: 8px; }
+.select .i { color: var(--muted-foreground); margin-left: auto; }
+.input.focus { border-color: var(--ring); box-shadow: 0 0 0 3px oklch(0.705 0.015 286.067 / .35); }
+.input.mismatch { border-color: var(--bad-line); }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 13px; font-weight: 500; }
+.field .hint { font-size: 12px; color: var(--muted-foreground); }
+.check { width: 16px; height: 16px; border: 1px solid oklch(0.705 0.015 286.067); border-radius: 4px; background: var(--background); display: inline-block; }
+.filters { display: flex; align-items: center; gap: 10px; padding: 0 20px 12px; }
+.filters .lbl { font-size: 12.5px; color: var(--muted-foreground); }
+
+/* ---------- ui: tabs ---------- */
+.tabs { display: inline-flex; background: var(--muted); border-radius: 9px; padding: 3px; gap: 2px; }
+.tabs span { height: 28px; padding: 0 12px; border-radius: 7px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted-foreground); font-weight: 500; }
+.tabs span.on { background: var(--background); color: var(--foreground); box-shadow: 0 1px 2px oklch(0 0 0 / .08); }
+.tabs .n { font-size: 11px; background: var(--border); border-radius: 99px; padding: 0 6px; }
+
+/* ---------- overview ---------- */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.stat { padding: 16px 20px; }
+.stat .k { font-size: 13px; color: var(--muted-foreground); display: flex; align-items: center; gap: 8px; }
+.stat .v { font-size: 28px; font-weight: 600; margin-top: 6px; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; line-height: 36px; }
+.stat .v small { font-size: 14px; font-weight: 500; color: var(--muted-foreground); margin-left: 4px; letter-spacing: 0; }
+.stat .f { font-size: 12.5px; color: var(--muted-foreground); margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.stat.warn .v { color: var(--warn-text); }
+.grid-3 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.slots { display: flex; gap: 4px; }
+.slots i { width: 14px; height: 14px; border-radius: 3px; background: var(--primary); display: block; }
+.slots i.free { background: var(--background); border: 1px dashed var(--ring); }
+.kv { display: grid; grid-template-columns: max-content 1fr; column-gap: 20px; row-gap: 10px; font-size: 13.5px; align-items: center; }
+.kv dt { color: var(--muted-foreground); }
+.kv dd { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.host { border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.host + .host { margin-top: 12px; }
+.counts { display: flex; flex-wrap: wrap; gap: 8px; }
+.cnt { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px 6px 8px; }
+.cnt b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.ev { display: flex; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--border); font-size: 13px; }
+.ev:first-child { border-top: 0; }
+.lvl { width: 6px; border-radius: 4px; flex-shrink: 0; }
+
+/* ---------- conditions ---------- */
+.conds { display: grid; grid-template-columns: 1fr 1fr; }
+.conds > div { padding: 4px 20px 16px; }
+.conds > div + div { border-left: 1px solid var(--border); }
+.conds h4 { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; padding: 12px 0 8px; }
+.cond { display: flex; align-items: center; gap: 10px; height: 34px; border-radius: 6px; padding: 0 8px; margin: 0 -8px; }
+.cond:hover { background: var(--canvas); }
+.cond .ic { width: 20px; height: 20px; border-radius: 99px; display: grid; place-items: center; flex-shrink: 0; }
+.cond .ic .i { width: 12px; height: 12px; stroke-width: 3; }
+.ic.ok { background: var(--good-soft); color: var(--good); border: 1px solid var(--good-line); }
+.ic.no { background: var(--warn-soft); color: oklch(0.666 0.179 58.318); border: 1px solid var(--warn-line); }
+.ic.fail { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad-line); }
+.ic.wip { background: var(--progress-soft); color: var(--progress); border: 1px solid var(--progress-line); }
+.ic.none { background: var(--background); color: var(--mute); border: 1px dashed var(--ring); }
+.cond .when { margin-left: auto; font-size: 12px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.cond.open { background: var(--warn-soft); }
+.cond-detail { margin: 4px 0 8px 30px; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; font-size: 13px; background: var(--background); }
+pre.json { background: var(--canvas); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; overflow: auto; margin-top: 8px; color: oklch(0.37 0.013 285.805); }
+
+/* danger zone */
+.dz-row { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--border); }
+.dz-row .t { font-weight: 500; font-size: 13.5px; }
+.dz-row .d { font-size: 12.5px; color: var(--muted-foreground); margin-top: 2px; }
+.dz-row .btn { margin-left: auto; }
+
+/* dialog */
+.scrim { position: absolute; inset: 0; background: oklch(0 0 0 / 0.45); display: flex; align-items: center; justify-content: center; gap: 28px; }
+.dialog { width: 520px; background: var(--background); border-radius: 14px; box-shadow: 0 25px 50px -12px oklch(0 0 0 / 0.35); border: 1px solid var(--border); }
+.dialog .dh { padding: 20px 22px 0; display: flex; gap: 12px; align-items: flex-start; }
+.dialog .dh .badge-ic { width: 36px; height: 36px; border-radius: 99px; background: var(--bad-soft); color: var(--bad); display: grid; place-items: center; flex-shrink: 0; }
+.dialog .dh h3 { font-size: 16px; font-weight: 600; line-height: 22px; }
+.dialog .dh p { font-size: 13px; color: var(--muted-foreground); margin-top: 2px; }
+.dialog .dh .x { margin-left: auto; color: var(--muted-foreground); }
+.dialog .db { padding: 16px 22px; }
+.dialog .df { padding: 14px 22px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 8px; background: var(--canvas); border-radius: 0 0 14px 14px; }
+.conseq { background: var(--bad-soft); border: 1px solid var(--bad-line); border-radius: 10px; padding: 10px 14px 10px 30px; font-size: 13px; }
+.conseq li + li { margin-top: 4px; }
+.conseq li.hard { color: var(--bad-text); font-weight: 500; }
+.checks { border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+.checks > div { display: flex; gap: 10px; align-items: center; padding: 8px 12px; }
+.checks > div + div { border-top: 1px solid var(--border); }
+.checks .ic { width: 18px; height: 18px; border-radius: 99px; display: grid; place-items: center; flex-shrink: 0; }
+.checks .ic .i { width: 11px; height: 11px; stroke-width: 3; }
+
+/* palette sheet */
+.sheet { padding: 28px 32px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px 40px; background: var(--background); }
+.sheet h4 { font-size: 13px; color: var(--muted-foreground); font-weight: 500; margin-bottom: 10px; }
+.swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+.sw { width: 116px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 12px; }
+.sw .c { height: 44px; }
+.sw .l { padding: 6px 8px; }
+</style>
+</head>
+<body>
+
+<!-- lucide icons (ISC), drawn inline so nothing is fetched -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-dash" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+  <symbol id="i-package" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol>
+  <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+</svg>
+
+<div class="doc">
+<header>
+  <h1>claudam 管理界面 · 样式稿</h1>
+  <p>配合 <code>docs/proposals/web-admin-style.md</code>。静态页面，手写的 CSS 照方案里的颜色和尺寸画，不连任何控制面，不从别处取任何东西。数据都是编的。宽度按 1440 像素画。</p>
+  <nav class="toc">
+    <a href="#s0">0 · 颜色和组件</a>
+    <a href="#s1">1 · 总览</a>
+    <a href="#s2">2 · 组列表</a>
+    <a href="#s3">3 · 组详情</a>
+    <a href="#s4">4 · 第二、三档的确认框</a>
+    <a href="#s5">5 · 顶上的横幅</a>
+  </nav>
+</header>
+
+<!-- ======================================================= 0 -->
+<section class="screen" id="s0">
+  <h2>0 · 颜色和组件</h2>
+  <p>底色是 shadcn/ui 的 zinc 中性灰；页面里唯一的彩色是五种状态色。主按钮近黑。阶段和状态一律是带圆点的浅底标签，英文代码在标签里，中文说明紧跟在后面。</p>
+  <div class="frame sheet">
+    <div>
+      <h4>五种状态色（tone）</h4>
+      <div class="swatches">
+        <div class="sw"><div class="c" style="background:var(--good)"></div><div class="l"><b>good</b><br><span class="muted">正常、通过、已确认</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--progress)"></div><div class="l"><b>progress</b><br><span class="muted">进行中、在等</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--warn)"></div><div class="l"><b>warn</b><br><span class="muted">需要关注</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--bad)"></div><div class="l"><b>bad</b><br><span class="muted">失败、被挡住、危险</span></div></div>
+        <div class="sw"><div class="c" style="background:var(--mute)"></div><div class="l"><b>muted</b><br><span class="muted">没报、不是现状</span></div></div>
+      </div>
+    </div>
+    <div>
+      <h4>阶段和状态标签</h4>
+      <div class="stack-sm">
+        <div class="row wrap"><span class="badge t-good">Ready</span><span class="zh">正常</span>　<span class="badge t-good">Online</span><span class="zh">在线</span>　<span class="badge t-good">Confirmed</span><span class="zh">已确认</span></div>
+        <div class="row wrap"><span class="badge t-progress">Converging</span><span class="zh">正在收敛</span>　<span class="badge t-progress">Updating</span><span class="zh">正在按新版本改</span></div>
+        <div class="row wrap"><span class="badge t-warn">Degraded</span><span class="zh">有健康检查不过</span>　<span class="badge t-warn">Suspect</span><span class="zh">可疑</span></div>
+        <div class="row wrap"><span class="badge t-bad">Failed</span><span class="zh">用完重试次数</span>　<span class="badge t-bad">Blocked</span><span class="zh">被挡住，要处理</span>　<span class="badge t-bad">Bad</span><span class="zh">坏的</span></div>
+        <div class="row wrap"><span class="badge t-muted">Deleted</span><span class="zh">已删除</span>　<span class="badge t-muted">NewPhaseX</span><span class="muted xs">（表里没有的代码照原样显示）</span></div>
+      </div>
+    </div>
+    <div>
+      <h4>按钮（第一档一次点击；第二、三档带「…」，点开是确认框）</h4>
+      <div class="stack-sm">
+        <div class="row wrap">
+          <span class="btn default"><svg class="i"><use href="#i-plus"/></svg>开通</span>
+          <span class="btn outline">verify</span>
+          <span class="btn secondary">重试步骤</span>
+          <span class="btn ghost">取消</span>
+          <span class="btn outline-destructive">重建网关…</span>
+          <span class="btn destructive">删除这一组</span>
+        </div>
+        <div class="row wrap">
+          <span class="btn outline" disabled>verify</span>
+          <span class="btn outline" disabled>重启网关服务</span>
+          <span class="why"><svg class="i i-sm"><use href="#i-info"/></svg>控制面只读：epoch 6 is behind 7。按钮灰掉，原因写在这一排下面，悬停也能看到</span>
+        </div>
+      </div>
+    </div>
+    <div>
+      <h4>提示条（取数失败、在等、操作的结果）</h4>
+      <div class="stack-sm">
+        <div class="alert info"><svg class="i"><use href="#i-loader"/></svg><div><span class="title">等 agent 采纳第 5 版</span> <span class="body">· 下面是第 4 版的结果，不是现状</span></div></div>
+        <div class="alert warn"><svg class="i"><use href="#i-alert"/></svg><div><span class="title">这次没取到（Network）</span> <span class="body">· 显示的是 12:40:51 取到的</span></div></div>
+        <div class="alert bad"><svg class="i"><use href="#i-x"/></svg><div><span class="title">被拒：Conflict 和现在的状态冲突</span> <span class="body">· 这一组正在删除</span></div></div>
+        <div class="alert good"><svg class="i"><use href="#i-check"/></svg><div><span class="title">verify 成功</span> <span class="body">· 动作 act-0001 在 12:41:05 结束</span></div></div>
+      </div>
+    </div>
+    <div>
+      <h4>表单（选择框、复选框都是浏览器原生的，套 shadcn 的样子）</h4>
+      <div class="row wrap">
+        <span class="select" style="width:160px">阶段：全部<svg class="i"><use href="#i-down"/></svg></span>
+        <span class="input" style="width:200px"><span class="muted">保留期（小时）</span></span>
+        <span class="input focus" style="width:160px">ueNjDv</span>
+        <span class="row sm"><span class="check"></span>只看需要关注的</span>
+      </div>
+    </div>
+    <div>
+      <h4>文字</h4>
+      <div class="stack-sm sm">
+        <div>编号、地址、端口、摘要、版本用等宽：<span class="mono">ueNjDv</span> · <span class="mono">198.51.100.190:1080</span> · <span class="mono">SHA256:Xb3…q9</span></div>
+        <div>原因码、条件、事件代码：<span class="code-pair"><span class="code">ProxyUnreachable</span><span class="zh">代理连不上</span></span></div>
+        <div>时间按本地显示，悬停看 UTC：<span class="num" title="2026-12-17T04:31:07Z">12-17 12:31</span><span class="muted">（10 分钟前）</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= 1 -->
+<section class="screen" id="s1">
+  <h2>1 · 总览</h2>
+  <p>左边固定的侧边栏换掉顶上的横排导航；原来的状态栏变成每页顶上的一条：左边是在哪一页，右边是可写还是只读、上次成功的备份、两个版本和代际号。总览第一排是四个数字，下面左宽右窄。侧边栏上「组」「事件」的角标要每页多取数据，见方案 S7（推荐不做）。号位用格子画，不用行内样式算宽度。</p>
+  <div class="frame">
+    <aside class="sidebar">
+      <div class="brand"><div class="logo">cc</div><div><div class="t">claudam</div><div class="s">管理界面</div></div></div>
+      <nav class="nav">
+        <a class="on"><svg class="i"><use href="#i-dash"/></svg>总览</a>
+        <div class="nav-group"><div class="nav-label">资源</div>
+          <a><svg class="i"><use href="#i-users"/></svg>组<span class="count warn">1</span></a>
+          <a><svg class="i"><use href="#i-server"/></svg>宿主机</a>
+          <a><svg class="i"><use href="#i-globe"/></svg>代理池</a>
+          <a><svg class="i"><use href="#i-layers"/></svg>模板</a>
+          <a><svg class="i"><use href="#i-package"/></svg>安装项</a>
+        </div>
+        <div class="nav-group"><div class="nav-label">记录</div>
+          <a><svg class="i"><use href="#i-bell"/></svg>事件<span class="count alert">2</span></a>
+          <a><svg class="i"><use href="#i-cog"/></svg>系统</a>
+        </div>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="row"><span class="muted">会话</span><span class="badge plain t-muted">operate</span><span class="btn ghost sm right"><svg class="i"><use href="#i-logout"/></svg>退出</span></div>
+      </div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="crumbs"><span class="cur">总览</span></div>
+        <div class="right row">
+          <span class="chip good"><span class="badge plain t-good" style="border:0;background:none;padding:0;height:auto">●</span>可写</span>
+          <span class="chip"><svg class="i i-sm"><use href="#i-db"/></svg>上次备份成功 3 小时前</span>
+          <span class="chip muted mono">界面 a1b2c3d · 控制面 a1b2c3d · 代际 6-1a2b3c4d</span>
+        </div>
+      </header>
+      <div class="content">
+        <div class="page-head">
+          <div><h1>总览</h1><div class="sub"><span>09 第 6 节的七项</span><span>·</span><span class="num">12:41:07 取到，每 10 秒刷新</span></div></div>
+          <div class="acts"><span class="btn outline"><svg class="i"><use href="#i-db"/></svg>立即备份</span></div>
+        </div>
+
+        <div class="stats">
+          <div class="card stat warn"><div class="k"><svg class="i"><use href="#i-alert"/></svg>需要关注</div><div class="v">1<small>组</small></div><div class="f"><span class="mono">ueNjDv</span><span class="badge t-warn">Degraded</span></div></div>
+          <div class="card stat"><div class="k"><svg class="i"><use href="#i-users"/></svg>组</div><div class="v">8<small>组</small></div><div class="f">Ready 7 · Degraded 1</div></div>
+          <div class="card stat"><div class="k"><svg class="i"><use href="#i-globe"/></svg>空闲代理</div><div class="v">3<small>个</small></div><div class="f">Assigned 8 · Used 6 · Bad 1</div></div>
+          <div class="card stat"><div class="k"><svg class="i"><use href="#i-db"/></svg>最近一次成功的备份</div><div class="v">3<small>小时前</small></div><div class="f">12-17 09:40 · 上传成功</div></div>
+        </div>
+
+        <div class="grid-3" style="margin-top:16px">
+          <div class="stack">
+            <div class="card">
+              <div class="card-head"><h3>需要关注</h3><span class="badge plain t-warn">1</span><div class="act"><a class="btn ghost sm">去组列表筛选<svg class="i"><use href="#i-right"/></svg></a></div></div>
+              <div class="card-body flush">
+                <table>
+                  <thead><tr><th>编号</th><th>阶段</th><th>原因</th><th>宿主机</th><th>从</th><th></th></tr></thead>
+                  <tbody>
+                    <tr class="attn"><td class="mono b">ueNjDv</td><td><span class="badge t-warn">Degraded</span></td><td><span class="code-pair"><span class="code">ProxyHealthy/ProxyUnreachable</span><span class="zh">代理连不上</span></span></td><td>pve01</td><td class="num muted">12:31</td><td style="text-align:right"><a class="btn ghost sm">查看<svg class="i"><use href="#i-right"/></svg></a></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>宿主机</h3><span class="desc">1 台</span></div>
+              <div class="card-body">
+                <div class="host">
+                  <div class="row wrap" style="gap:10px">
+                    <svg class="i"><use href="#i-server"/></svg><a class="b link">pve01</a>
+                    <span class="badge t-good">Ready</span><span class="badge t-good">Online</span>
+                    <span class="right muted xs">agent <span class="mono">db6e308</span> · 修订号 3</span>
+                  </div>
+                  <dl class="kv" style="margin-top:14px">
+                    <dt>号位</dt><dd><span class="slots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="free"></i><i class="free"></i></span><span class="sm">已放 <b>8</b> 组 · 还能放 <b>0</b> 组</span><span class="muted xs">（空号位 2，内存不够）</span></dd>
+                    <dt>防火墙</dt><dd><span class="badge t-good">Confirmed</span><span class="zh" style="margin:0">已确认</span></dd>
+                    <dt>接入点</dt><dd><span class="badge t-good">Ready</span><span class="sm">从外面测</span><span class="badge t-good">Pass</span><span class="sm muted">账号 8 个生效</span></dd>
+                    <dt>换代理</dt><dd class="sm">没有熔断</dd>
+                  </dl>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card-head"><h3>没标已看的严重事件</h3><span class="badge plain t-bad">2</span></div>
+              <div class="card-body flush" style="padding-top:10px">
+                <div class="ev"><span class="lvl" style="background:var(--bad)"></span><div class="grow"><div class="row"><span class="code b">CP_BACKUP_UPLOAD_FAILED</span><span class="right muted xs num">今天 03:00</span></div><div class="sm">上传失败：RequestTimeout</div></div></div>
+                <div class="ev"><span class="lvl" style="background:var(--bad)"></span><div class="grow"><div class="row"><span class="code b">CP_BACKUP_UPLOAD_FAILED</span><span class="right muted xs num">昨天 03:00</span></div><div class="sm">上传失败：RequestTimeout</div></div></div>
+                <div class="tbl-foot"><a class="link">去事件页看全部、标为已看 →</a></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>组</h3><span class="desc">按阶段</span></div>
+              <div class="card-body"><div class="counts"><span class="cnt"><span class="badge t-good">Ready</span><b>7</b></span><span class="cnt"><span class="badge t-warn">Degraded</span><b>1</b></span></div></div>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>代理池</h3><span class="desc">按状态</span></div>
+              <div class="card-body"><div class="counts"><span class="cnt"><span class="badge t-good">Free</span><b>3</b></span><span class="cnt"><span class="badge t-muted">Assigned</span><b>8</b></span><span class="cnt"><span class="badge t-muted">Used</span><b>6</b></span><span class="cnt"><span class="badge t-bad">Bad</span><b>1</b></span></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= 2 -->
+<section class="screen" id="s2">
+  <h2>2 · 组列表</h2>
+  <p>列表页都是这个样子：页头（标题、数量、主操作），一张卡片里放筛选和表格。需要关注的行左边一道琥珀色的竖线；版本没被采纳的在阶段下面写「等 agent 采纳第 n 版」。「开通」点开是对话框，不再占列表页上方的一大块。</p>
+  <div class="frame">
+    <aside class="sidebar">
+      <div class="brand"><div class="logo">cc</div><div><div class="t">claudam</div><div class="s">管理界面</div></div></div>
+      <nav class="nav">
+        <a><svg class="i"><use href="#i-dash"/></svg>总览</a>
+        <div class="nav-group"><div class="nav-label">资源</div>
+          <a class="on"><svg class="i"><use href="#i-users"/></svg>组<span class="count warn">1</span></a>
+          <a><svg class="i"><use href="#i-server"/></svg>宿主机</a>
+          <a><svg class="i"><use href="#i-globe"/></svg>代理池</a>
+          <a><svg class="i"><use href="#i-layers"/></svg>模板</a>
+          <a><svg class="i"><use href="#i-package"/></svg>安装项</a>
+        </div>
+        <div class="nav-group"><div class="nav-label">记录</div>
+          <a><svg class="i"><use href="#i-bell"/></svg>事件<span class="count alert">2</span></a>
+          <a><svg class="i"><use href="#i-cog"/></svg>系统</a>
+        </div>
+      </nav>
+      <div class="sidebar-foot"><div class="row"><span class="muted">会话</span><span class="badge plain t-muted">operate</span><span class="btn ghost sm right"><svg class="i"><use href="#i-logout"/></svg>退出</span></div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="crumbs"><span class="cur">组</span></div>
+        <div class="right row">
+          <span class="chip good">● 可写</span>
+          <span class="chip"><svg class="i i-sm"><use href="#i-db"/></svg>上次备份成功 3 小时前</span>
+          <span class="chip muted mono">界面 a1b2c3d · 控制面 a1b2c3d · 代际 6-1a2b3c4d</span>
+        </div>
+      </header>
+      <div class="content">
+        <div class="page-head">
+          <div><h1>组</h1><div class="sub">共 8 组 · 1 组需要关注</div></div>
+          <div class="acts"><span class="btn default"><svg class="i"><use href="#i-plus"/></svg>开通</span></div>
+        </div>
+        <div class="card">
+          <div class="card-body flush" style="padding-top:14px">
+            <div class="filters">
+              <span class="select" style="width:170px"><span class="lbl">阶段</span>全部<svg class="i"><use href="#i-down"/></svg></span>
+              <span class="select" style="width:200px"><span class="lbl">宿主机</span>全部<svg class="i"><use href="#i-down"/></svg></span>
+              <span class="row sm" style="margin-left:6px"><span class="check"></span>只看需要关注的</span>
+              <span class="right muted xs num row"><svg class="i i-sm"><use href="#i-refresh"/></svg>3 秒前刷新</span>
+            </div>
+            <table>
+              <thead><tr><th>编号</th><th>宿主机</th><th>号位</th><th>阶段</th><th>原因</th><th>出口 IP</th><th>接入</th><th>交付</th><th>备注</th></tr></thead>
+              <tbody>
+                <tr><td class="mono b">aB3xQ9</td><td>pve01</td><td class="num">1</td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="mono">198.51.100.190</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-14 16:07</td><td class="muted">alice</td></tr>
+                <tr><td class="mono b">c7HnW2</td><td>pve01</td><td class="num">2</td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="mono">198.51.100.31</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-14 16:21</td><td class="muted">bob</td></tr>
+                <tr class="attn"><td class="mono b">ueNjDv<div class="sub" style="color:var(--warn-text);font-family:var(--font-sans)">需要关注</div></td><td>pve01</td><td class="num">3</td><td><span class="badge t-warn">Degraded</span></td><td><span class="code-pair"><span class="code">ProxyHealthy/ProxyUnreachable</span><span class="zh">代理连不上</span></span></td><td class="mono">198.51.100.27</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-14 16:35</td><td class="muted">carol</td></tr>
+                <tr><td class="mono b">k2PqR7</td><td>pve01</td><td class="num">4</td><td><span class="badge t-progress">Updating</span><div class="sub" style="color:var(--progress-text)">等 agent 采纳第 3 版</div></td><td class="muted">—</td><td class="mono">198.51.100.44</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-15 10:02</td><td class="muted">dave</td></tr>
+                <tr><td class="mono b">m9TzW4</td><td>pve01</td><td class="num">5</td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="mono">198.51.100.52</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-15 10:20</td><td class="muted"></td></tr>
+                <tr><td class="mono b">Pq4sK8</td><td>pve01</td><td class="num">6</td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="mono">198.51.100.61</td><td><span class="code-pair"><span class="code">Pending</span><span class="zh">待生效</span></span></td><td class="num">12-16 09:14</td><td class="muted">测试</td></tr>
+                <tr><td class="mono b">Rx81Lm</td><td>pve01</td><td class="num">7</td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="mono">198.51.100.77</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-16 09:40</td><td class="muted"></td></tr>
+                <tr><td class="mono b">zT5vB3</td><td>pve01</td><td class="num">8</td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="mono">198.51.100.83</td><td><span class="code-pair"><span class="code">Active</span><span class="zh">生效</span></span></td><td class="num">12-17 08:55</td><td class="muted"></td></tr>
+              </tbody>
+            </table>
+            <div class="tbl-foot">共 8 组</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= 3 -->
+<section class="screen" id="s3">
+  <h2>3 · 组详情</h2>
+  <p>页头是编号、阶段和第一档的按钮。需要关注、在等、被挡住、失败各是一条提示条。步骤条件和健康条件分成左右两栏，各自竖排，点一条在它下面展开 <code>details</code>。历史、事件、动作记录、spec、status 收进标签页；安装项和设置（电源、限流、备注）各是一张卡片，这里没画。第二档的操作都放在页面最下面的「危险操作」里，每一项写一句后果。</p>
+  <div class="frame">
+    <aside class="sidebar">
+      <div class="brand"><div class="logo">cc</div><div><div class="t">claudam</div><div class="s">管理界面</div></div></div>
+      <nav class="nav">
+        <a><svg class="i"><use href="#i-dash"/></svg>总览</a>
+        <div class="nav-group"><div class="nav-label">资源</div>
+          <a class="on"><svg class="i"><use href="#i-users"/></svg>组<span class="count warn">1</span></a>
+          <a><svg class="i"><use href="#i-server"/></svg>宿主机</a>
+          <a><svg class="i"><use href="#i-globe"/></svg>代理池</a>
+          <a><svg class="i"><use href="#i-layers"/></svg>模板</a>
+          <a><svg class="i"><use href="#i-package"/></svg>安装项</a>
+        </div>
+        <div class="nav-group"><div class="nav-label">记录</div>
+          <a><svg class="i"><use href="#i-bell"/></svg>事件<span class="count alert">2</span></a>
+          <a><svg class="i"><use href="#i-cog"/></svg>系统</a>
+        </div>
+      </nav>
+      <div class="sidebar-foot"><div class="row"><span class="muted">会话</span><span class="badge plain t-muted">operate</span><span class="btn ghost sm right"><svg class="i"><use href="#i-logout"/></svg>退出</span></div></div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="crumbs"><a class="link">组</a><svg class="i i-sm"><use href="#i-right"/></svg><span class="cur mono">ueNjDv</span></div>
+        <div class="right row">
+          <span class="chip good">● 可写</span>
+          <span class="chip"><svg class="i i-sm"><use href="#i-db"/></svg>上次备份成功 3 小时前</span>
+          <span class="chip muted mono">界面 a1b2c3d · 控制面 a1b2c3d · 代际 6-1a2b3c4d</span>
+        </div>
+      </header>
+      <div class="content stack">
+        <div class="page-head" style="margin-bottom:0">
+          <div>
+            <div class="row" style="gap:12px"><h1 class="mono">ueNjDv</h1><span class="badge t-warn">Degraded</span><span class="zh" style="margin:0">有健康检查不过</span></div>
+            <div class="sub"><a class="link" style="color:var(--foreground)">pve01</a><span>·</span><span>号位 3</span><span>·</span><span class="num">交付于 12-14 16:35</span><span>·</span><span>第 4 版，agent 已采纳</span></div>
+          </div>
+          <div class="acts">
+            <span class="btn outline sm">verify</span>
+            <span class="btn outline sm">verify（连工作 VM）</span>
+            <span class="btn outline sm">重启网关服务</span>
+            <span class="btn outline sm">重试步骤</span>
+
+          </div>
+        </div>
+
+        <div class="alert warn"><svg class="i"><use href="#i-alert"/></svg><div><div class="title">需要关注 · <span class="code">ProxyHealthy/ProxyUnreachable</span> 代理连不上</div><div class="body sm">从 12-17 12:31 起（10 分钟前）。展开下面的 ProxyHealthy 看 details；要手动换代理，在页面最下面。</div></div></div>
+
+        <div class="card">
+          <div class="card-head"><h3>状态</h3><span class="desc">agent 报的阶段 <span class="badge t-warn">Degraded</span> · 针对第 4 版 · 在等 —</span></div>
+          <div class="conds">
+            <div>
+              <h4>开通步骤 <span class="badge plain t-good">10 / 10</span></h4>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">Admitted</span><span class="zh">准入</span></span><span class="when">12-14 16:02</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">NetworkReady</span><span class="zh">网络</span></span><span class="when">12-14 16:03</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">GatewayCreated</span><span class="zh">建网关 VM</span></span><span class="when">12-14 16:05</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">GatewayFirewalled</span><span class="zh">网关防火墙</span></span><span class="when">12-14 16:05</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">GatewayConfigured</span><span class="zh">配置网关</span></span><span class="when">12-14 16:08</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">ProxyVerified</span><span class="zh">验代理</span></span><span class="when">12-14 16:09</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">WorkCreated</span><span class="zh">建工作 VM</span></span><span class="when">12-14 16:12</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">WorkBooted</span><span class="zh">工作 VM 开机</span></span><span class="when">12-14 16:13</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">WorkVerified</span><span class="zh">验工作 VM 出口</span></span><span class="when">12-14 16:14</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">WorkSoftwareInstalled</span><span class="zh">装环境</span></span><span class="when">12-14 16:35</span></div>
+            </div>
+            <div>
+              <h4>健康 <span class="badge plain t-warn">4 / 5</span></h4>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">GatewayRunning</span><span class="zh">网关在运行</span></span><span class="when">12-14 16:05</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">GatewayHealthy</span><span class="zh">网关正常</span></span><span class="when">12-14 16:08</span></div>
+              <div class="cond open"><span class="ic no"><svg class="i"><use href="#i-x"/></svg></span><span class="code-pair"><span class="code">ProxyHealthy</span><span class="zh">代理正常</span></span><span class="code" style="color:var(--warn-text);margin-left:8px">ProxyUnreachable</span><span class="when">12-17 12:31</span><svg class="i i-sm muted"><use href="#i-down"/></svg></div>
+              <div class="cond-detail">
+                <dl class="kv" style="row-gap:6px;font-size:13px">
+                  <dt>说明</dt><dd>连续 3 次连不上代理 198.51.100.27:1080（socks5 握手超时）</dd>
+                  <dt>针对</dt><dd>第 4 版</dd>
+                  <dt>变化于</dt><dd class="num">12-17 12:31<span class="muted">（10 分钟前）</span></dd>
+                </dl>
+<pre class="json">{
+  "failStreak": 3,
+  "lastError": "socks5: handshake timeout",
+  "lastProbeAt": "2026-12-17T04:40:52Z"
+}</pre>
+              </div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">WorkPower</span><span class="zh">工作 VM 电源</span></span><span class="when">12-14 16:13</span></div>
+              <div class="cond"><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span><span class="code-pair"><span class="code">ConfigInSync</span><span class="zh">配置没被改</span></span><span class="when">12-14 16:35</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>代理和出口</h3></div>
+            <div class="card-body">
+              <dl class="kv">
+                <dt>代理</dt><dd><span class="mono">#16</span><span class="mono">198.51.100.27:1080</span><span class="badge t-muted">Assigned</span></dd>
+                <dt>出口 IP</dt><dd class="mono">198.51.100.27</dd>
+                <dt>换过</dt><dd>0 次</dd>
+                <dt>电源</dt><dd><span class="code">Running</span></dd>
+                <dt>限流</dt><dd class="sm">磁盘 200 MB/s · 网络不限</dd>
+              </dl>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>接入</h3><div class="act"><span class="btn outline sm">复制发给租户的内容</span></div></div>
+            <div class="card-body">
+              <dl class="kv">
+                <dt>状态</dt><dd><span class="badge t-good">Active</span><span class="zh" style="margin:0">生效</span></dd>
+                <dt>端口</dt><dd class="mono">20003</dd>
+                <dt>从外面测</dt><dd><span class="badge t-good">Pass</span><span class="muted sm">2 分钟前</span></dd>
+                <dt>公钥</dt><dd><span class="mono">ssh-ed25519 SHA256:Xb3m…q9Zk</span><span class="muted sm">carol@laptop</span></dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>记录</h3><div class="act"><span class="tabs"><span class="on">阶段历史</span><span>事件 <span class="n">3</span></span><span>动作记录</span><span>spec</span><span>status</span></span></div></div>
+          <div class="card-body flush">
+            <table>
+              <thead><tr><th>时间</th><th>从</th><th>到</th><th>原因</th><th>版本</th></tr></thead>
+              <tbody>
+                <tr><td class="num">12-17 12:31</td><td><span class="badge t-good">Ready</span></td><td><span class="badge t-warn">Degraded</span></td><td><span class="code-pair"><span class="code">ProxyHealthy/ProxyUnreachable</span><span class="zh">代理连不上</span></span></td><td class="num">4</td></tr>
+                <tr><td class="num">12-14 16:35</td><td><span class="badge t-progress">Converging</span></td><td><span class="badge t-good">Ready</span></td><td class="muted">—</td><td class="num">4</td></tr>
+                <tr><td class="num">12-14 16:02</td><td><span class="badge t-progress">Declared</span></td><td><span class="badge t-progress">Converging</span></td><td class="muted">—</td><td class="num">4</td></tr>
+              </tbody>
+            </table>
+            <div class="tbl-foot"><a class="link">往前翻</a></div>
+          </div>
+        </div>
+
+        <div class="card danger">
+          <div class="card-head"><svg class="i" style="color:var(--bad)"><use href="#i-alert"/></svg><h3>危险操作</h3><span class="desc">第二档：每一项都要在框里输入组编号才发</span></div>
+          <div class="card-body flush" style="padding-top:12px">
+            <div class="dz-row"><div><div class="t">换代理</div><div class="d">网络中断几十秒，出口 IP 会变；旧代理 #16 标为 Used，以后不能再分给任何组</div></div><span class="btn outline-destructive sm">换代理…</span></div>
+            <div class="dz-row"><div><div class="t">重建网关</div><div class="d">网关 VM 删掉重建，这一组的网络中断几分钟；工作 VM 和上面的数据不动</div></div><span class="btn outline-destructive sm">重建网关…</span></div>
+            <div class="dz-row"><div><div class="t">重装工作 VM</div><div class="d">工作 VM 上的数据全部清掉，不能恢复；生成新的 root 密码</div></div><span class="btn outline-destructive sm">重装工作 VM…</span></div>
+            <div class="dz-row"><div><div class="t">看 root 密码</div><div class="d">明文显示 30 秒，这次查看记进审计日志</div></div><span class="btn outline-destructive sm">看 root 密码…</span></div>
+            <div class="dz-row"><div><div class="t">撤销公钥</div><div class="d">租户正在进行的会话立即断开</div></div><span class="btn outline-destructive sm">撤销公钥…</span></div>
+            <div class="dz-row"><div><div class="t">删除这一组</div><div class="d">有保留期时先关机，到期才删，期间可以撤销；保留期填 0 马上删</div></div><span class="btn destructive sm"><svg class="i"><use href="#i-trash"/></svg>删除这一组…</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= 4 -->
+<section class="screen" id="s4">
+  <h2>4 · 第二、三档的确认框</h2>
+  <p>改成浏览器原生的模态对话框（<code>&lt;dialog&gt;</code>）：盖住页面，Esc 关掉。规则照 11 第 6 节和 M9-07 的记录不变：名字手动输入、不预填、区分大小写，对不上按钮灰着；发出后框关上、输入清空。左边第二档（删除一组），右边第三档（重启宿主机），第三档先列出动手前的检查，只列不挡。</p>
+  <div class="frame" style="height:720px">
+    <aside class="sidebar"><div class="brand"><div class="logo">cc</div><div><div class="t">claudam</div><div class="s">管理界面</div></div></div></aside>
+    <div class="main"><header class="topbar"><div class="crumbs"><span>组</span></div></header><div class="content"><div class="page-head"><h1 class="mono">ueNjDv</h1></div></div></div>
+    <div class="scrim">
+      <div class="dialog">
+        <div class="dh"><div class="badge-ic"><svg class="i"><use href="#i-trash"/></svg></div><div><h3>删除这一组 <span class="mono">ueNjDv</span></h3><p>第二档 · 发 <span class="mono">DELETE /api/v1/tenants/ueNjDv</span></p></div><svg class="i x"><use href="#i-x"/></svg></div>
+        <div class="db stack">
+          <ul class="conseq">
+            <li>有保留期：工作 VM 关机，组进 <span class="code">PendingDeletion</span>，到期才删，期间可以「撤销删除」</li>
+            <li class="hard">保留期填 0：马上删，网关、工作 VM 和上面的数据都删掉，不能撤销</li>
+            <li>接入点上这一组的账号撤掉；代理标为 Used，不再分给别的组；计入删除额度</li>
+          </ul>
+          <div class="field"><label>保留期（小时）</label><span class="input" style="width:100%"><span class="muted">空着用控制面的默认（72）</span></span></div>
+          <div class="field"><label>输入组编号 <span class="mono" style="background:var(--muted);padding:1px 6px;border-radius:4px">ueNjDv</span> 确认（区分大小写）</label><span class="input focus mismatch mono" style="width:100%">uenjdv</span><span class="hint" style="color:var(--bad-text)">和组编号对不上，不会发</span></div>
+        </div>
+        <div class="df"><span class="btn ghost">取消</span><span class="btn destructive" disabled>删除这一组</span></div>
+      </div>
+
+      <div class="dialog">
+        <div class="dh"><div class="badge-ic"><svg class="i"><use href="#i-power"/></svg></div><div><h3>重启宿主机 <span class="mono">pve01</span></h3><p>第三档 · 这台机器没有带外管理</p></div><svg class="i x"><use href="#i-x"/></svg></div>
+        <div class="db stack">
+          <div>
+            <div class="sm b" style="margin-bottom:8px">动手前的检查（09 第 5 节，只列不挡）</div>
+            <div class="checks">
+              <div><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span>没收敛的组：没有</div>
+              <div><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span>在建的模板：没有</div>
+              <div><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span>防火墙：没有未决的事务，确认流程不在跑</div>
+              <div><span class="ic ok"><svg class="i"><use href="#i-check"/></svg></span>升级、重装 agent：不在跑</div>
+              <div><span class="ic no"><svg class="i"><use href="#i-alert"/></svg></span>最近一次成功的备份：3 小时前（超过一小时）</div>
+              <div><span class="ic no"><svg class="i"><use href="#i-alert"/></svg></span>先通知租户：8 组的会话都会断开</div>
+            </div>
+          </div>
+          <div class="field"><label>输入宿主机名 <span class="mono" style="background:var(--muted);padding:1px 6px;border-radius:4px">pve01</span> 确认（区分大小写）</label><span class="input mono" style="width:100%">pve01</span></div>
+        </div>
+        <div class="df"><span class="btn ghost">取消</span><span class="btn destructive">重启宿主机</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= 5 -->
+<section class="screen" id="s5">
+  <h2>5 · 顶上的横幅</h2>
+  <p>开发环境的横幅在最上面（只读是琥珀色，可写是整条红色）；控制面只读时，顶栏下面多一条红色的横幅，写明原因和处理办法，顶栏右边的「可写」换成「只读」。</p>
+  <div class="frame" style="flex-direction:column">
+    <div class="banner dev-read"><svg class="i"><use href="#i-alert"/></svg>开发环境 · 连的是真的控制面 · 只读</div>
+    <div class="banner dev-write"><svg class="i"><use href="#i-alert"/></svg>开发环境 · 连的是真的控制面 · 可写：按钮会真的改动在用的组</div>
+    <header class="topbar">
+      <div class="crumbs"><span class="cur">总览</span></div>
+      <div class="right row">
+        <span class="chip" style="color:var(--bad-text);border-color:var(--bad-line);background:var(--bad-soft)">● 只读</span>
+        <span class="chip warn"><svg class="i i-sm"><use href="#i-db"/></svg>上次备份成功 2 天前</span>
+        <span class="chip muted mono">界面 工作区 · 控制面 a1b2c3d · 代际 6-1a2b3c4d</span>
+      </div>
+    </header>
+    <div class="banner readonly"><svg class="i" style="color:var(--bad)"><use href="#i-shield"/></svg><div><b>控制面只读：epoch 6 is behind 7。</b>对资源的改动都会被拒绝，登录、退出和备份照常。处理办法见 09 第 3.1 节（接管）。</div></div>
+    <div style="height:40px"></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

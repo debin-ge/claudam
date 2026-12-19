@@ -1,0 +1,77 @@
+{
+  "path": "/cluster/sdn/vnets",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "ccplat",
+        "zone": "cczone"
+      },
+      {
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "isolate-ports": 1,
+        "type": "vnet",
+        "vnet": "gwout",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=HqxNsP",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tnHqxNsP",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=Upt65v",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tnUpt65v",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=dJjB9n",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tndJjB9n",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=gc6EvD",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tngc6EvD",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=igamNE",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tnigamNE",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=t2FJmK",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tnt2FJmK",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=ueNjDv",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tnueNjDv",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=yCC8cC",
+        "digest": "dd3ab6db012560882e814f0ad1ed3c2e76a9d4a7",
+        "type": "vnet",
+        "vnet": "tnyCC8cC",
+        "zone": "cczone"
+      }
+    ]
+  }
+}

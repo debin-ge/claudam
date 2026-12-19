@@ -1,0 +1,23 @@
+{
+  "path": "/nodes",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "cpu": 0.0246171127028298,
+        "disk": 19391225856,
+        "id": "node/pve01",
+        "level": "",
+        "maxcpu": 20,
+        "maxdisk": 465597493248,
+        "maxmem": 67396132864,
+        "mem": 17354473472,
+        "node": "pve01",
+        "ssl_fingerprint": "3A:91:5C:E2:07:B4:18:D6:6F:20:C9:85:4E:73:A1:0B:D2:58:E6:39:14:7C:AF:02:9B:C5:61:3E:D8:47:A0:9F",
+        "status": "online",
+        "type": "node",
+        "uptime": 203766
+      }
+    ]
+  }
+}

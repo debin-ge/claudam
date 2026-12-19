@@ -1,0 +1,77 @@
+{
+  "path": "/cluster/sdn/vnets?pending=1",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "digest": null,
+        "type": "vnet",
+        "vnet": "ccplat",
+        "zone": "cczone"
+      },
+      {
+        "digest": null,
+        "isolate-ports": 1,
+        "type": "vnet",
+        "vnet": "gwout",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=HqxNsP",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tnHqxNsP",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=Upt65v",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tnUpt65v",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=dJjB9n",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tndJjB9n",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=gc6EvD",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tngc6EvD",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=igamNE",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tnigamNE",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=t2FJmK",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tnt2FJmK",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=ueNjDv",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tnueNjDv",
+        "zone": "cczone"
+      },
+      {
+        "alias": "cc:tenant=yCC8cC",
+        "digest": null,
+        "type": "vnet",
+        "vnet": "tnyCC8cC",
+        "zone": "cczone"
+      }
+    ]
+  }
+}

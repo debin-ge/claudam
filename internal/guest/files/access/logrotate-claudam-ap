@@ -1,0 +1,17 @@
+# sshd and `claudam-ap connect` log through busybox syslogd into /var/log/messages
+# (04 section 14.9). syslogd's own size rotation is off (/etc/conf.d/syslog,
+# -s 0); syslogd reopens the file on its next write in a new second, so the
+# rename loses nothing, and delaycompress leaves the last file open to it.
+# Rotated daily and whenever the file passes 20 MiB (the 15-minute job,
+# /etc/periodic/15min/logrotate); nodateext as for the gateway's sing-box.
+/var/log/messages {
+	daily
+	maxsize 20M
+	rotate 30
+	nodateext
+	compress
+	delaycompress
+	missingok
+	notifempty
+	create 0600 root root
+}

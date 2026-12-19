@@ -1,0 +1,42 @@
+{
+  "spec": {
+    "accounts": [
+      {
+        "authorizedKeys": [
+          "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGNjLWZpeHR1cmUtdGVuYW50LWxvZ2luLWtleS1hQjN4"
+        ],
+        "hostKey": {
+          "name": "aphost-aB3xQ9",
+          "version": 1
+        },
+        "platformKey": {
+          "name": "platkey-aB3xQ9",
+          "version": 1
+        },
+        "tenant": "aB3xQ9",
+        "workHostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGNjLWZpeHR1cmUtd29yay1ob3N0LWtleS1hQjN4UTku",
+        "workIncarnation": 1
+      }
+    ],
+    "address": "10.221.1.2/24",
+    "exposure": {
+      "basePort": 20000
+    },
+    "incarnation": 1,
+    "sizes": {
+      "cores": 2,
+      "diskGiB": 4,
+      "memoryMiB": 2048
+    },
+    "state": "Present",
+    "storage": "local",
+    "template": "ap-2026.12.1",
+    "vmid": 10100
+  },
+  "digests": {
+    "AccessPointConfigured": "sha256:780afc4300c12ded941df8cc2678b535b43cfded7e393fd6868011bd3e1aa322",
+    "AccessPointCreated": "sha256:050b2be40be53b54581ea165a985415061df936ec55ddd5d677b4a81919d4c17",
+    "AccessPointFirewalled": "sha256:780afc4300c12ded941df8cc2678b535b43cfded7e393fd6868011bd3e1aa322",
+    "AccessPointForwarded": "sha256:780afc4300c12ded941df8cc2678b535b43cfded7e393fd6868011bd3e1aa322"
+  }
+}

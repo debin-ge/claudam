@@ -1,0 +1,40 @@
+# claudam-control on the host (09 §13.1). Installed by claudam-deploy from
+# the release package; the binary and the agent artifacts are those of
+# /opt/claudam/current. The sandbox stands in for the container it ran in
+# under Compose.
+[Unit]
+Description=claudam control plane
+# Wants, not Requires: a restart of the database (a package upgrade) does
+# not restart claudam-control; it reconnects (07 §2.29 item 4).
+Wants=network-online.target postgresql@17-main.service
+After=network-online.target postgresql@17-main.service
+
+[Service]
+Type=simple
+User=claudam-control
+Group=claudam-control
+EnvironmentFile=/etc/claudam/control.env
+ExecStart=/opt/claudam/current/bin/claudam-control
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/claudam
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

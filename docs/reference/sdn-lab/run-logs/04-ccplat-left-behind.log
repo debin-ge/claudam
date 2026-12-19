@@ -1,0 +1,64 @@
+# After run-logs/03: why ccplat stayed, and what removes it (2026-12-18)
+
+$ grep -rn 'cant remove' /var/log/ifupdown2/*/ifupdown2.debug.log   # the srvreload of the migration's apply
+# (read right after run-logs/03; ifupdown2 keeps only its newest debug logs, and
+# something runs ifquery every few seconds, so the directory has rotated since)
+network_config_ifupdown2_143_Dec-18-2026_19:51:56.188677/ifupdown2.debug.log:55:2026-12-18 19:51:57,678: MainThread: ifupdown: ifupdownmain.py:2307:_reload_default(): warning: cant remove bridge ccplat, port veth9001i0 is present 
+network_config_ifupdown2_143_Dec-18-2026_19:51:56.188677/ifupdown2.debug.log:56:2026-12-18 19:51:57,678: MainThread: ifupdown: ifupdownmain.py:2307:_reload_default(): warning: cant remove bridge ccplat, port fwpr900p0 is present 
+
+$ sed -n 2296,2310p /usr/share/ifupdown2/ifupdown/ifupdownmain.py   # ifupdown2 3.3.0-1+pmx14
+                        continue
+                objidx = 0
+                # If interface is not present in the new file
+                # append it to the down list
+                newifaceobjlist = new_ifaceobjdict.get(ifname)
+                if not newifaceobjlist:
+                    removebridge = 0
+                    if (ifaceLinkKind.to_str(lastifaceobjlist[0].link_kind) == 'bridge'):
+                         runningbridgeports = os.listdir('/sys/class/net/%s/brif/' % ifname)
+                         for bport in runningbridgeports:
+                             if re.match('^(tap|veth|fwpr)',bport):
+                                 self.logger.warn("cant remove bridge %s, port %s is present " %(ifname,bport))
+                                 removebridge = 1
+                    if removebridge != 1:
+                        ifacedownlist.append(ifname)
+
+# After the access point's NIC and the namespace moved to plat (end of run-logs/03), ccplat had no ports left.
+# The saved ifupdown2 state (/run/network/ifstatenew) still listed ccplat:
+saved state: ['ccplat', 'enp0s2', 'gwout', 'lo', 'plat', 'tnHqxNsP', 'tnUpt65v', 'tndJjB9n', 'vmbr0']
+$ ifreload -a   # what any later SDN apply runs on the node
+exit 0
+$ ip -br link show ccplat; ip route | grep 10.221
+Device "ccplat" does not exist.
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1
+
+$ sh lab.sh probe check
+veth9001i0 master plat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat absent
+plat ifindex 25 addr 10.221.1.1/24 
+gwout ifindex 5 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+
+$ iptables -t nat -S POSTROUTING; iptables -t raw -S PREROUTING | grep -c zone
+-P POSTROUTING ACCEPT
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+9

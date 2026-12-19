@@ -1,0 +1,22 @@
+== nodejs item rerun with --no-same-owner; leftovers (2026-12-17T10:17:27Z)
+--- stdout
+0:0 /usr/local
+1001:1001 /usr/local/bin
+1001:1001 /usr/local/lib
+1001:1001 /usr/local/bin/node
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 10, "stage": "verify", "state": "done"}
+--- stdout
+0:0 /usr/local
+1001:1001 /usr/local/bin
+1001:1001 /usr/local/lib
+0:0 /usr/local/bin/node
+0:0 /usr/local/CHANGELOG.md
+1.98.0
+/usr/local/bin/meridian
+315	/root/.npm
+631	/usr/local/lib/node_modules
+147	/usr/local/bin/node
+disk_used_mb 3137
+mem_used_mb 407
+/etc/ssh/ssh_host_ed25519_key.pub

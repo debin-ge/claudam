@@ -1,0 +1,356 @@
+{
+  "path": "/nodes/pve01/apt/repositories",
+  "status": 200,
+  "body": {
+    "data": {
+      "digest": "6ac1645470128b6cee3c8155f19e56eabaf1a24671c81fddf1aafb725fa328ba",
+      "errors": [],
+      "files": [
+        {
+          "digest": [
+            146,
+            71,
+            174,
+            176,
+            34,
+            195,
+            52,
+            249,
+            86,
+            170,
+            195,
+            177,
+            146,
+            55,
+            129,
+            53,
+            150,
+            72,
+            186,
+            39,
+            123,
+            58,
+            179,
+            21,
+            163,
+            215,
+            196,
+            38,
+            230,
+            28,
+            103,
+            2
+          ],
+          "file-type": "list",
+          "path": "/etc/apt/sources.list",
+          "repositories": [
+            {
+              "Components": [
+                "contrib",
+                "main",
+                "non-free-firmware"
+              ],
+              "Enabled": 0,
+              "FileType": "list",
+              "Suites": [
+                "trixie"
+              ],
+              "Types": [
+                "deb"
+              ],
+              "URIs": [
+                "cdrom:[Debian GNU/Linux 13.7.0 _Trixie_ - Official amd64 NETINST with firmware 20260912-09:35]/"
+              ]
+            },
+            {
+              "Components": [
+                "main",
+                "contrib",
+                "non-free",
+                "non-free-firmware"
+              ],
+              "Enabled": 1,
+              "FileType": "list",
+              "Suites": [
+                "trixie"
+              ],
+              "Types": [
+                "deb"
+              ],
+              "URIs": [
+                "http://mirror.example.net/debian"
+              ]
+            },
+            {
+              "Components": [
+                "main",
+                "contrib",
+                "non-free",
+                "non-free-firmware"
+              ],
+              "Enabled": 1,
+              "FileType": "list",
+              "Suites": [
+                "trixie"
+              ],
+              "Types": [
+                "deb-src"
+              ],
+              "URIs": [
+                "http://mirror.example.net/debian"
+              ]
+            },
+            {
+              "Components": [
+                "main",
+                "contrib",
+                "non-free",
+                "non-free-firmware"
+              ],
+              "Enabled": 1,
+              "FileType": "list",
+              "Suites": [
+                "trixie-security"
+              ],
+              "Types": [
+                "deb"
+              ],
+              "URIs": [
+                "http://security.debian.org/debian-security"
+              ]
+            },
+            {
+              "Components": [
+                "main",
+                "contrib",
+                "non-free",
+                "non-free-firmware"
+              ],
+              "Enabled": 1,
+              "FileType": "list",
+              "Suites": [
+                "trixie-security"
+              ],
+              "Types": [
+                "deb-src"
+              ],
+              "URIs": [
+                "http://security.debian.org/debian-security"
+              ]
+            },
+            {
+              "Comment": " trixie-updates, to get updates before a point release is made;\n_updates_and_backports\n see https://www.debian.org/doc/manuals/debian-reference/ch02.en.html#_updates_and_backports\n",
+              "Components": [
+                "main",
+                "contrib",
+                "non-free",
+                "non-free-firmware"
+              ],
+              "Enabled": 1,
+              "FileType": "list",
+              "Suites": [
+                "trixie-updates"
+              ],
+              "Types": [
+                "deb"
+              ],
+              "URIs": [
+                "http://mirror.example.net/debian"
+              ]
+            },
+            {
+              "Components": [
+                "main",
+                "contrib",
+                "non-free",
+                "non-free-firmware"
+              ],
+              "Enabled": 1,
+              "FileType": "list",
+              "Suites": [
+                "trixie-updates"
+              ],
+              "Types": [
+                "deb-src"
+              ],
+              "URIs": [
+                "http://mirror.example.net/debian"
+              ]
+            }
+          ]
+        },
+        {
+          "digest": [
+            50,
+            34,
+            176,
+            172,
+            103,
+            92,
+            96,
+            58,
+            147,
+            185,
+            163,
+            163,
+            161,
+            234,
+            224,
+            25,
+            159,
+            143,
+            32,
+            139,
+            5,
+            8,
+            229,
+            10,
+            24,
+            77,
+            32,
+            90,
+            118,
+            32,
+            8,
+            99
+          ],
+          "file-type": "sources",
+          "path": "/etc/apt/sources.list.d/pve-install-repo.sources",
+          "repositories": [
+            {
+              "Components": [
+                "pve-no-subscription"
+              ],
+              "Enabled": 1,
+              "FileType": "sources",
+              "Options": [
+                {
+                  "Key": "\u003credacted\u003e",
+                  "Values": [
+                    "/usr/share/keyrings/proxmox-archive-keyring.gpg"
+                  ]
+                }
+              ],
+              "Suites": [
+                "trixie"
+              ],
+              "Types": [
+                "deb"
+              ],
+              "URIs": [
+                "http://download.proxmox.com/debian/pve"
+              ]
+            }
+          ]
+        }
+      ],
+      "infos": [
+        {
+          "index": 1,
+          "kind": "origin",
+          "message": "Debian",
+          "path": "/etc/apt/sources.list"
+        },
+        {
+          "index": 2,
+          "kind": "origin",
+          "message": "Debian",
+          "path": "/etc/apt/sources.list"
+        },
+        {
+          "index": 3,
+          "kind": "origin",
+          "message": "Debian",
+          "path": "/etc/apt/sources.list"
+        },
+        {
+          "index": 4,
+          "kind": "origin",
+          "message": "Debian",
+          "path": "/etc/apt/sources.list"
+        },
+        {
+          "index": 5,
+          "kind": "origin",
+          "message": "Debian",
+          "path": "/etc/apt/sources.list"
+        },
+        {
+          "index": 6,
+          "kind": "origin",
+          "message": "Debian",
+          "path": "/etc/apt/sources.list"
+        },
+        {
+          "index": 0,
+          "kind": "origin",
+          "message": "Proxmox",
+          "path": "/etc/apt/sources.list.d/pve-install-repo.sources"
+        }
+      ],
+      "standard-repos": [
+        {
+          "description": "This is the default, stable, and recommended repository, available for all Proxmox subscription users.",
+          "handle": "enterprise",
+          "name": "Enterprise"
+        },
+        {
+          "description": "This is the recommended repository for testing and non-production use. Its packages are not as heavily tested and validated as the production ready enterprise repository. You don't need a subscription key to access this repository.",
+          "handle": "no-subscription",
+          "name": "No-Subscription",
+          "status": 1
+        },
+        {
+          "description": "This repository contains the latest packages and is primarily used for test labs and by developers to test new features.",
+          "handle": "test",
+          "name": "Test"
+        },
+        {
+          "description": "This repository holds the production-ready Proxmox Ceph Squid packages.",
+          "handle": "ceph-squid-enterprise",
+          "name": "Ceph Squid Enterprise"
+        },
+        {
+          "description": "This repository holds the Proxmox Ceph Squid packages intended for non-production use.",
+          "handle": "ceph-squid-no-subscription",
+          "name": "Ceph Squid No-Subscription"
+        },
+        {
+          "description": "This repository contains the Ceph Squid packages before they are moved to the main repository.",
+          "handle": "ceph-squid-test",
+          "name": "Ceph Squid Test"
+        },
+        {
+          "description": "This repository holds the production-ready Proxmox Ceph Tentacle packages.",
+          "handle": "ceph-tentacle-enterprise",
+          "name": "Ceph Tentacle Enterprise"
+        },
+        {
+          "description": "This repository holds the Proxmox Ceph Tentacle packages intended for non-production use.",
+          "handle": "ceph-tentacle-no-subscription",
+          "name": "Ceph Tentacle No-Subscription"
+        },
+        {
+          "description": "This repository contains the Ceph Tentacle packages before they are moved to the main repository.",
+          "handle": "ceph-tentacle-test",
+          "name": "Ceph Tentacle Test"
+        },
+        {
+          "description": "This repository holds the production-ready Proxmox Ceph Umbrella packages.",
+          "handle": "ceph-umbrella-enterprise",
+          "name": "Ceph Umbrella Enterprise"
+        },
+        {
+          "description": "This repository holds the Proxmox Ceph Umbrella packages intended for non-production use.",
+          "handle": "ceph-umbrella-no-subscription",
+          "name": "Ceph Umbrella No-Subscription"
+        },
+        {
+          "description": "This repository contains the Ceph Umbrella packages before they are moved to the main repository.",
+          "handle": "ceph-umbrella-test",
+          "name": "Ceph Umbrella Test"
+        }
+      ]
+    }
+  }
+}

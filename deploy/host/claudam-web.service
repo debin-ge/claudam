@@ -1,0 +1,44 @@
+# The web admin on the host (09 §13.1, 11 §2.1): Caddy from the release
+# package on the domain's 443. It cannot see the key directory or
+# /etc/claudam, and cannot open a Unix socket, so it cannot reach the
+# database. The domain comes from control.env (CLAUDAM_PUBLIC_HOSTS), read
+# by systemd before the sandbox applies.
+[Unit]
+Description=claudam web admin (Caddy)
+Wants=network-online.target
+After=network-online.target claudam-control.service
+
+[Service]
+# Not Type=notify: Caddy's readiness message needs a Unix socket.
+Type=simple
+User=claudam-web
+Group=claudam-web
+EnvironmentFile=/etc/claudam/control.env
+Environment=HOME=/var/lib/claudam-web XDG_DATA_HOME=/var/lib/claudam-web XDG_CONFIG_HOME=/var/lib/claudam-web
+ExecStart=/opt/claudam/current/bin/caddy run --config /opt/claudam/current/host/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+UMask=0077
+StateDirectory=claudam-web
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+InaccessiblePaths=/var/lib/claudam /etc/claudam
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

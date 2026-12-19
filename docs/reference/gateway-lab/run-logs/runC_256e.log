@@ -1,0 +1,47 @@
+gw QGA up 67.47716164588928
+work QGA up 5.4663777351379395 total 75
+--- gw idle @ 256 MiB rc=0
+MemTotal:         221096 kB
+63.34 2.45
+ * status: started
+mem total=216 used=45 free=52 cache=119 avail=159
+sing-box pid=1837 VmHWM:    56964 kB VmRSS:    56684 kB 
+conntrack=0 TCP: inuse 3 orphan 0 tw 0 alloc 3 mem 0
+AnonPages:          8684 Mapped:            51696 Slab:              21500 SUnreclaim:        14308 KernelStack:        1280 PageTables:         1208 
+oom=0
+--- gw socks address fixup rc=0
+/etc/nftables.nft:1
+/etc/sing-box/config.json:1
+ * status: started
+--- gw add counters rc=0
+3
+--- gw limits fixup rc=0
+16384
+65536 65536
+ * status: started
+--- work net rc=0
+ok
+--- work: start 7x300 held connections rc=0
+started
+hold server: open 1741
+--- gw @ 256 MiB with ~2100 conns rc=0
+mem total=216 used=154 free=5 cache=57 avail=51
+sing-box pid=1837 VmHWM:    87728 kB VmRSS:    48556 kB 
+conntrack=3789 TCP: inuse 3792 orphan 0 tw 0 alloc 3792 mem 1792
+AnonPages:         48252 Mapped:             3316 Slab:              93876 SUnreclaim:        85424 KernelStack:        1312 PageTables:         1312 
+oom=0
+--- work side rc=0
+Mem:            719          96         588           3          35         548
+7
+--- gw nft counters rc=0
+udp dport != 53 ct state new limit rate over 100/second burst 200 packets counter packets 0 bytes 0 drop
+iifname "eth1" meta l4proto tcp ct state new ct count over 2048 counter packets 52 bytes 3120 reject with tcp reset
+iifname "eth1" meta l4proto tcp ct state new limit rate over 200/second burst 400 packets counter packets 0 bytes 0 drop
+--- gw @ 256 MiB after bulk rc=0
+mem total=216 used=86 free=39 cache=91 avail=120
+sing-box pid=1837 VmHWM:    87728 kB VmRSS:    66152 kB 
+conntrack=3759 TCP: inuse 3 orphan 0 tw 1 alloc 3 mem 0
+AnonPages:         48308 Mapped:            21024 Slab:              18788 SUnreclaim:        16268 KernelStack:        1312 PageTables:         1308 
+oom=0
+ * status: started
+errors=9 lines=15199 size=2074936

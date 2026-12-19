@@ -1,0 +1,14 @@
+# written by cc-control at enrollment; the agent never changes it
+schema: 1
+node: pve01
+hostNumber: 1
+publicAddress: 203.0.113.121
+wanBridge: vmbr0
+listen: ["203.0.113.121:9443", "127.0.0.1:9443"]
+canaryPort: 9444
+pve:
+  endpoint: https://127.0.0.1:8006
+  tokenFile: /etc/cc-agent/pve-token
+  certFingerprint: "AA:BB"
+dataDir: /var/lib/cc-agent
+releaseDir: /opt/cc-agent

@@ -1,0 +1,115 @@
+# claudam-control on the operator's computer (01 §5, 03 §5).
+#
+#   export CLAUDAM_VERSION=$(git describe --tags --always --dirty)
+#   make agent VERSION=$CLAUDAM_VERSION
+#   docker compose -f deploy/compose.yaml up -d --build
+#
+# The API is published on 127.0.0.1:7080 only; the web admin on
+# 127.0.0.1:7088, opened as http://claudam.localhost:7088 (11 §2.1). The
+# database port is not published, and the database sits on an internal
+# network that only claudam-control joins (11 §9 item 3). keys/ and backups/ are directories on this computer: on the
+# first start claudam-control fills an empty keys/ and prints the backup recovery
+# key once (docker compose logs claudam-control) — store it somewhere else.
+#
+# Until 2026-12-18 this ran as the Compose project cc-platform with the
+# service cc-control and the database role and name cc. Switch an existing
+# control plane once with deploy/rename-claudam.sh (09 §10.1); never start
+# this file next to the old project, since two databases would open the
+# same deploy/data/postgres.
+name: claudam
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: claudam
+      POSTGRES_DB: claudam
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    networks: [backend]
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claudam -d claudam"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  claudam-control:
+    image: claudam-control:${CLAUDAM_VERSION:-dev}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      # Must equal the version `make agent` stamped into bin/linux-amd64/
+      # claudam-agent: claudam-control installs the agent registered under its own
+      # version, and a version name is registered once (03 §5).
+      args:
+        VERSION: ${CLAUDAM_VERSION:-dev}
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:7080:7080"
+    # default: published port and outbound (hosts, proxies, storage);
+    # backend: the database.
+    networks: [default, backend]
+    environment:
+      CLAUDAM_LISTEN: 0.0.0.0:7080
+      # Local names take the admin token and sessions; the public name is
+      # the web admin's (the web container passes the browser's Host
+      # header through) and takes sessions only (03 §4.1).
+      CLAUDAM_LOCAL_HOSTS: 127.0.0.1:7080,localhost:7080
+      CLAUDAM_PUBLIC_HOSTS: claudam.localhost:7088
+      CLAUDAM_DATABASE_URL_FILE: /run/secrets/db_url
+      CLAUDAM_KEYS_DIR: /keys
+      CLAUDAM_BACKUP_DIR: /backups
+      CLAUDAM_ARTIFACTS_DIR: /opt/claudam/agents
+      CLAUDAM_RECORDINGS_DIR: /recordings
+      # Optional: reach agents through a proxy on this computer.
+      # CLAUDAM_AGENT_PROXY: socks5://host.docker.internal:7890
+      CLAUDAM_DELETE_GRACE_SECONDS: "86400"
+      CLAUDAM_PROXY_MAX_SWAPS: "3"
+      CLAUDAM_PROXY_BREAKER: "4"
+      CLAUDAM_RECONCILE_INTERVAL: "600"
+    secrets: [db_url]
+    volumes:
+      - ./keys:/keys
+      - ./backups:/backups
+      - ./recordings:/recordings
+
+  # The web admin (11 §2): Caddy with the built page; /api/ goes to
+  # claudam-control. Built from web/admin/ only, with the same version as
+  # claudam-control (09 §10).
+  web:
+    image: claudam-web:${CLAUDAM_VERSION:-dev}
+    build:
+      context: ../web/admin
+      args:
+        VERSION: ${CLAUDAM_VERSION:-dev}
+    restart: unless-stopped
+    depends_on: [claudam-control]
+    ports:
+      - "127.0.0.1:7088:8080"
+    # Docker Desktop gives every container that publishes a port a way out;
+    # the web container still cannot reach the database (11 §9 item 3).
+    networks: [default]
+    read_only: true
+    tmpfs:
+      - /config:uid=10002,gid=10002,mode=0700
+      - /data:uid=10002,gid=10002,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  backend:
+    internal: true
+
+secrets:
+  # Create once: a random password, and the matching URL, e.g.
+  #   openssl rand -hex 24 > deploy/data/db_password
+  #   echo "postgres://claudam:$(cat deploy/data/db_password)@db:5432/claudam?sslmode=disable" > deploy/data/db_url
+  db_password:
+    file: ./data/db_password
+  db_url:
+    file: ./data/db_url

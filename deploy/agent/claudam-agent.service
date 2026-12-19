@@ -1,0 +1,20 @@
+# managed by claudam-agent
+[Unit]
+Description=claudam agent
+After=network-online.target pve-cluster.service pveproxy.service claudam-fw-guard.service
+Wants=network-online.target
+OnFailure=claudam-agent-rollback.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=notify
+ExecStartPre=/usr/local/lib/claudam-agent/agent-rollback.sh --if-trial-interrupted
+ExecStart=/opt/claudam-agent/current/claudam-agent run --config /etc/claudam-agent/agent.yaml
+WatchdogSec=60
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,164 @@
+
+== environment
+3.24.4
+busybox-1.37.0-r31
+nftables-1.1.6-r1
+openrc-0.63.2-r0
+openssh-client-default-10.3_p1-r2
+openssh-server-10.3_p1-r2
+7.0.14-linuxkit
+
+== network: net0 = 10.221.1.2 (access point), ns cli = 10.221.1.50/.51/.52 (tenants)
+
+== template state: image host keys removed, sshd not enabled
+
+== A1 adduser with upper-case letters
+
+PASS A1 adduser aB3xQ9
+aB3xQ9:x:1000:1000::/home/aB3xQ9:/bin/sh
+Zk7mP2:x:1001:1000::/home/Zk7mP2:/bin/sh
+shadow field after adduser -D: !
+
+== B1 OpenRC: sshd.<id> as a multiplexed sshd, conf.d per group
+  Service 'hwdrivers' needs non existent service 'dev'
+  Service 'machine-id' needs non existent service 'dev'
+   * Caching service dependencies ... [ ok ]
+   * Starting sshd.aB3xQ9 ... [ ok ]
+   * Starting sshd.Zk7mP2 ... [ ok ]
+sshd.aB3xQ9:  * status: started pid=207
+sshd.Zk7mP2:  * status: started pid=237
+   41 sshd: /usr/sbin/sshd -f /lab/work.conf [listener] 0 of 10-100 startups
+  207 sshd: /usr/sbin/sshd -o PidFile=/run/sshd.aB3xQ9.pid -f /etc/ccap/sshd/aB3xQ9.conf [listener] 0 of 4-10 startups
+  237 sshd: /usr/sbin/sshd -o PidFile=/run/sshd.Zk7mP2.pid -f /etc/ccap/sshd/Zk7mP2.conf [listener] 0 of 4-10 startups
+no host keys under /etc/ssh (keygen disabled)
+PASS B1 two sshd instances started by OpenRC
+PASS B1 rc-update add sshd.<id> default
+PASS B1 rc-update del
+
+== A2 password field: '!' (busybox adduser -D default) vs '*'
+with '!': rc=255 aB3xQ9@10.221.1.2: Permission denied (publickey).
+Dec 14 09:27:29 04ca107af223 auth.info sshd-session[333]: User aB3xQ9 not allowed because account is locked
+shadow now: aB3xQ9:*
+M42
+PASS A2 '*' allows public-key login, through ccap connect to the work sshd
+PASS A2 '!' refused
+
+== A1 case: the lower-case name does not log in
+PASS A1 user names are matched case-sensitively
+
+== A3 only an interactive terminal
+command: rc=1 this access point provides an interactive terminal only
+PASS A3 command refused
+scp (sftp protocol): rc=255 subsystem request failed on channel 0
+scp: Connection closed
+PASS A3 scp default protocol refused
+scp -O: rc=1 this access point provides an interactive terminal only
+lost connection
+PASS A3 scp -O refused
+sftp: rc=255 subsystem request failed on channel 0
+Connection closed.  
+Connection closed
+PASS A3 sftp refused
+Dec 14 09:27:29 04ca107af223 auth.info sshd-session[386]: subsystem request for sftp by user aB3xQ9 failed, subsystem not found
+Dec 14 09:27:29 04ca107af223 auth.info sshd-session[400]: subsystem request for sftp by user aB3xQ9 failed, subsystem not found
+-R: rc=255 Error: remote port forwarding failed for listen port 7000
+PASS A3 -R refused
+-L: got ''
+PASS A3 -L gives nothing
+-D: got 'nc: read failed (0/4): Broken pipe'
+PASS A3 -D gives nothing
+-W: 'stdio forwarding failed'
+PASS A3 -W gives nothing
+
+== A4 escape characters reach the work VM as data (-e none on the hop)
+~C
+~C
+04ca107af223:~# ~C
+-sh: ~C: not found
+PASS A4 ~C reached the work VM's shell as text; no ssh> prompt on the access point
+
+== A9/B6 Go x/crypto/ssh, key exchange only, per-port host keys
+aB3xQ9 expected SHA256:jf4PfqJVG5pfX+IbJZD1QAkIoh8alZPwOmoZxHljH7U
+Zk7mP2 expected SHA256:idthwLqrbtyjGrgyI7Flqhuf2SxV+L6HgPgup9qBpNo
+10.221.1.2:20007 SHA256:jf4PfqJVG5pfX+IbJZD1QAkIoh8alZPwOmoZxHljH7U ssh: handshake failed: got host key
+10.221.1.2:20008 SHA256:idthwLqrbtyjGrgyI7Flqhuf2SxV+L6HgPgup9qBpNo ssh: handshake failed: got host key
+PASS A9/B6 each port presents its own group's key, read without authenticating
+
+== A7 restart keeps sessions; killing the account's processes drops them
+relay client of aB3xQ9 before restart: pid 506
+after restart: pid 506; listener now 563
+M42
+PASS A7 session kept working after rc-service sshd.aB3xQ9 restart
+PASS A7 second session up
+PASS A7 tenant's client ended 1 s after pkill -KILL -u aB3xQ9
+
+== A8 memory per session on the access point (sshd-session [priv] + user + ssh client)
+sessions up: 10
+sshd-session for Zk7mP2: 20 processes, Pss 17787 KiB; relay ssh clients: 10, Pss 15473 KiB; (work side, not on the AP: 20, 17862 KiB)
+per session on the access point: 3326 KiB Pss
+  601 root     4952 sshd-session: Zk7mP2 [priv]
+  603 Zk7mP2   4244 sshd-session: Zk7mP2@pts/0
+  604 Zk7mP2   5120 ssh -F /dev/null -e none -i /home/Zk7mP2/platform -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/ccap/known/Zk7mP2 -o GlobalKnownHostsFile=/dev/null -o HostKeyAlias=cc-work -o HostKeyAlgorithms=ssh-ed25519 -o ClearAllForwardings=yes -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o ConnectTimeout=10 -o ServerAliveInterval=30 -p 2222 -tt root@127.0.0.1
+  615 root     5080 sshd-session: Zk7mP2 [priv]
+PASS A8 10 sessions measured
+
+== B3 MaxStartups is per sshd: hold unauthenticated connections on 20007 (30 tries: early drops are random between 4 and 10)
+unauthenticated on 20007 now: 1
+new login on 20007 while flooded: 'kex_exchange_identification: read: Connection reset by peer'
+PASS B3 20007 itself refuses new logins at MaxStartups
+PASS B3 20008 logs in while 20007 is at MaxStartups
+Dec 14 09:28:59 04ca107af223 auth.info sshd[563]: drop connection #5 from [10.221.1.50]:57154 on [10.221.1.2]:20007 Maxstartups
+Dec 14 09:28:59 04ca107af223 auth.info sshd[563]: drop connection #6 from [10.221.1.50]:57186 on [10.221.1.2]:20007 Maxstartups
+Dec 14 09:28:59 04ca107af223 auth.info sshd[563]: drop connection #6 from [10.221.1.50]:57200 on [10.221.1.2]:20007 Maxstartups
+
+== B3 PerSourcePenalties is per sshd: fail auth from 10.221.1.51 on 20007
+right key on 20007 from .51 now: 'kex_exchange_identification: read: Connection reset by peer'
+Dec 14 09:29:25 04ca107af223 auth.info sshd[563]: drop connection #0 from [10.221.1.51]:33571 on [10.221.1.2]:20007 penalty: failed authentication
+Dec 14 09:29:25 04ca107af223 auth.info sshd[563]: drop connection #0 from [10.221.1.51]:34579 on [10.221.1.2]:20007 penalty: failed authentication
+Dec 14 09:29:25 04ca107af223 auth.info sshd[563]: drop connection #0 from [10.221.1.51]:56849 on [10.221.1.2]:20007 penalty: failed authentication
+PASS B3 same source logs in on 20008 while penalised on 20007
+PASS B3 penalty logged by the 20007 sshd
+
+== B4 nftables: per-port new-connection limit
+PASS B4 nft -c accepts the meter rule
+PASS B4 ruleset loaded
+		iifname "net0" tcp dport 20001-20240 ct state new add @ap_new { tcp dport limit rate over 10/second burst 20 packets } drop
+table inet ccap {
+	set ap_new {
+		type inet_service
+		size 65535
+		flags dynamic
+	}
+}
+60 connects to 20007 within 2 s: 31 accepted; 5 to 20008: 5 accepted
+PASS B4 20007 limited, 20008 untouched
+table inet ccap {
+	set ap_new {
+		type inet_service
+		size 65535	# count 2
+		flags dynamic
+		elements = { 20007 limit rate over 10/second burst 20 packets, 20008 limit rate over 10/second burst 20 packets }
+	}
+}
+M42
+Connection to 127.0.0.1 closed.
+PASS B4 session established before the flood survived
+
+== B2 240 idle sshd instances (ports 20001-20240)
+started 240 sshd in 31 s, 240 listening
+Pss total 2865 -> 239469 KiB: 985 KiB per idle sshd; MemAvailable drop 313 MiB (noisy: host-wide)
+pid 1370 Rss: 1732 kB
+pid 1370 Pss: 987 kB
+pid 1370 Pss_Dirty: 984 kB
+pid 1370 Pss_Anon: 984 kB
+pid 1370 Pss_File: 3 kB
+pid 1370 Pss_Shmem: 0 kB
+pid 8768 Rss: 1744 kB
+pid 8768 Pss: 987 kB
+pid 8768 Pss_Dirty: 984 kB
+pid 8768 Pss_Anon: 984 kB
+pid 8768 Pss_File: 3 kB
+pid 8768 Pss_Shmem: 0 kB
+PASS B2 240 sshd running and listening
+
+done

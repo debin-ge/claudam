@@ -1,0 +1,17 @@
+#!/usr/sbin/nft -f
+# Initial access point ruleset from the template (04 section 14.9): until
+# `claudam-ap apply` writes the real rules, nothing passes but loopback and
+# established connections.
+flush ruleset
+table inet claudam-ap {
+	chain input {
+		type filter hook input priority 0; policy drop;
+		iif "lo" accept
+		ct state established,related accept
+	}
+	chain output {
+		type filter hook output priority 0; policy drop;
+		oif "lo" accept
+		ct state established,related accept
+	}
+}

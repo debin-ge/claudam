@@ -1,0 +1,13 @@
+# /run/hostlab: the fault flags, writable by the users that run the
+# wrapped commands (psql runs as claudam-control and removes a flag root
+# made: no sticky bit).
+[Unit]
+Description=hostlab fault flag directory
+DefaultDependencies=no
+After=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/install -d -m 0777 /run/hostlab
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target

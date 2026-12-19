@@ -1,0 +1,36 @@
+== meridian, install only (2026-12-17T10:15:31Z), node 26.15.0 npm 12.2.3, guest arm64, direct network
+before:
+rx_bytes 208340145
+disk_used_mb 2241
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 39, "stage": "verify", "state": "done"}
+after:
+rx_bytes 475705471
+disk_used_mb 3137
+--- stdout
+
+added 110 packages in 39s
+/usr/local/bin/meridian
+/usr/local/bin/claude
+/usr/local/bin/meridian
+/usr/local/bin/claude
+---
+/usr/local/lib
+├── @anthropic-ai/claude-code@2.1.351
+├── @rynfar/meridian@1.98.0
+└── npm@12.2.3
+
+2.1.351 (Claude Code)
+19	/usr/local/lib/node_modules/npm
+289	/usr/local/lib/node_modules/@rynfar
+325	/usr/local/lib/node_modules/@anthropic-ai
+total 149612
+drwxr-xr-x  2 1001 1001      4096 Dec 17 10:16 .
+drwxr-xr-x 10 root root      4096 Dec 17 10:15 ..
+lrwxrwxrwx  1 root root        60 Dec 17 10:16 claude -> ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe
+lrwxrwxrwx  1 root root        48 Dec 17 10:16 claude-max-proxy -> ../lib/node_modules/@rynfar/meridian/dist/cli.js
+lrwxrwxrwx  1 root root        48 Dec 17 10:16 meridian -> ../lib/node_modules/@rynfar/meridian/dist/cli.js
+lrwxrwxrwx  1 root root        64 Dec 17 10:16 meridian-bookkeeping -> ../lib/node_modules/@rynfar/meridian/dist/session-bookkeeping.js
+-rwxr-xr-x  1 1001 1001 153185128 Dec  9 00:21 node
+lrwxrwxrwx  1 root root        38 Dec 17 10:15 npm -> ../lib/node_modules/npm/bin/npm-cli.js
+lrwxrwxrwx  1 root root        38 Dec 17 10:15 npx -> ../lib/node_modules/npm/bin/npx-cli.js

@@ -1,0 +1,7 @@
+#!/bin/sh
+# hostlab: with /run/hostlab/fault-useradd, creating claudam-web fails once.
+case " $* " in
+*" claudam-web"*)
+	if [ -e /run/hostlab/fault-useradd ]; then rm -f /run/hostlab/fault-useradd; echo "hostlab: useradd claudam-web refused" >&2; exit 1; fi ;;
+esac
+exec /usr/sbin/useradd "$@"

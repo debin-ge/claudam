@@ -1,0 +1,54 @@
+{
+  "path": "/nodes/pve01/firewall/rules",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "action": "ACCEPT",
+        "comment": "cc:base agent",
+        "digest": "b629a3bc1f79c263b2a0814f81129be5f5aaeadc",
+        "dport": "9443",
+        "enable": 1,
+        "iface": "vmbr0",
+        "pos": 0,
+        "proto": "tcp",
+        "type": "in"
+      },
+      {
+        "action": "ACCEPT",
+        "comment": "cc:base web",
+        "digest": "b629a3bc1f79c263b2a0814f81129be5f5aaeadc",
+        "dport": "8006",
+        "enable": 1,
+        "iface": "vmbr0",
+        "pos": 1,
+        "proto": "tcp",
+        "type": "in"
+      },
+      {
+        "action": "ACCEPT",
+        "comment": "cc:base ssh",
+        "digest": "b629a3bc1f79c263b2a0814f81129be5f5aaeadc",
+        "dport": "22",
+        "enable": 1,
+        "iface": "vmbr0",
+        "pos": 2,
+        "proto": "tcp",
+        "type": "in"
+      },
+      {
+        "action": "ACCEPT",
+        "comment": "cc:extra ping",
+        "digest": "b629a3bc1f79c263b2a0814f81129be5f5aaeadc",
+        "enable": 1,
+        "icmp-type": "echo-request",
+        "iface": "vmbr0",
+        "ipversion": 4,
+        "log": "nolog",
+        "pos": 3,
+        "proto": "icmp",
+        "type": "in"
+      }
+    ]
+  }
+}

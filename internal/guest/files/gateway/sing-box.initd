@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+name="sing-box"
+description="claudam gateway proxy"
+supervisor="supervise-daemon"
+command="/usr/local/bin/sing-box"
+command_args="run -c /etc/sing-box/config.json -D /var/lib/sing-box"
+respawn_delay=2
+respawn_max=0
+output_log="/var/log/sing-box.log"
+error_log="/var/log/sing-box.log"
+
+depend() {
+	need net
+	after nftables
+}
+
+start_pre() {
+	checkpath -d -m 0700 /var/lib/sing-box
+	ip rule show | grep -q "fwmark 0x1 lookup 100" || ip rule add fwmark 1 lookup 100
+	sysctl -qw net.netfilter.nf_conntrack_max=16384 net.ipv4.tcp_max_syn_backlog=1024
+	ip route replace local 0.0.0.0/0 dev lo table 100
+}

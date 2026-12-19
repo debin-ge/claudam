@@ -1,0 +1,26 @@
+== nodejs item, second version with libatomic1 (2026-12-17T10:14:49Z), revision 2
+before:
+rx_bytes 132225900
+disk_used_mb 2207
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 19, "stage": "verify", "state": "done"}
+after:
+rx_bytes 208340145
+disk_used_mb 2241
+--- stdout
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+node-v26.15.0-linux-arm64.tar.gz: OK
+v26.15.0
+11.21.3
+
+removed 8 packages, and changed 72 packages in 4s
+v26.15.0
+12.2.3
+v26.15.0
+12.2.3
+---
+/usr/local/bin/node
+v26.15.0
+12.2.3

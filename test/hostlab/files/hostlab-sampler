@@ -1,0 +1,12 @@
+#!/bin/sh
+# hostlab: every distinct command line on the host while a deployer run
+# lasts (06 M12 「密钥不外泄」), sampled every 20 ms into
+# /run/hostlab/cmdlines (mawk reads its input line by line only with
+# -W interactive).
+while :; do
+	for p in /proc/[0-9]*; do
+		tr '\0' ' ' <"$p/cmdline" 2>/dev/null
+		echo
+	done
+	sleep 0.02
+done | mawk -W interactive '!seen[$0]++' >/run/hostlab/cmdlines

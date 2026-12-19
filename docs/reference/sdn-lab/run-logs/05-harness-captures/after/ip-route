@@ -1,0 +1,5 @@
+default via 203.0.113.126 dev vmbr0 proto kernel onlink 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+203.0.113.64/26 dev vmbr0 proto kernel scope link src 203.0.113.121 

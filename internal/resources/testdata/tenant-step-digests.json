@@ -1,0 +1,85 @@
+{
+  "spec": {
+    "gateway": {
+      "dns": {
+        "doh": "1.1.1.1"
+      },
+      "egressAddress": "10.200.1.17/24",
+      "incarnation": 1,
+      "innerAddress": "10.210.0.1/30",
+      "limits": {
+        "maxConnections": 2048,
+        "newTcpPerSecond": 200,
+        "newUdpPerSecond": 100
+      },
+      "proxy": {
+        "address": "1.2.3.161",
+        "credentials": {
+          "name": "proxy-aB3xQ9",
+          "version": 2
+        },
+        "port": 17842,
+        "udp": true
+      },
+      "relay": {
+        "allowFrom": "10.221.1.2",
+        "port": 2222
+      },
+      "sizes": {
+        "cores": 1,
+        "diskGiB": 2,
+        "memoryMiB": 512
+      },
+      "vmid": 12007
+    },
+    "network": {
+      "vnet": "tnaB3xQ9"
+    },
+    "slot": 7,
+    "state": "Present",
+    "storage": "data2",
+    "templates": {
+      "gateway": "gw-2026.12.1",
+      "work": "work-2026.12.1"
+    },
+    "work": {
+      "address": "10.210.0.2/30",
+      "diskLimits": {
+        "burstIopsRead": 60000,
+        "burstIopsWrite": 12000,
+        "burstMbpsRead": 320,
+        "burstMbpsWrite": 320,
+        "burstSeconds": 60,
+        "iopsRead": 30000,
+        "iopsWrite": 6000,
+        "mbpsRead": 160,
+        "mbpsWrite": 160
+      },
+      "incarnation": 1,
+      "platformPublicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture00 cc-platform:aB3xQ9",
+      "power": "Unmanaged",
+      "rootPasswordHash": {
+        "name": "workpw-aB3xQ9",
+        "version": 1
+      },
+      "sizes": {
+        "cores": 2,
+        "diskGiB": 40,
+        "memoryMiB": 4096
+      },
+      "vmid": 11007
+    }
+  },
+  "digests": {
+    "Admitted": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "GatewayConfigured": "sha256:37b4c03fdbb284aa4a5b90f0a78e02f154027a7221e5103597ce9b18526cc188",
+    "GatewayCreated": "sha256:6bda5d5fd7d33c3c2314f70c90735699178d8491ca9dd4b3aca66eb8057bcd6a",
+    "GatewayFirewalled": "sha256:0abd9f8fd81b713f5e06bcaf6af4fd37067d08dd8cfe8e183cc799d438fec3b3",
+    "NetworkReady": "sha256:75b27e06d320253a887b4c1477d799a1d8948136870c638d8b6255e3eb0cc97d",
+    "ProxyVerified": "sha256:ea41f33e8460226e7a0ce6767021348f7dbafd752b03ae1b2be1f6ad201c3e64",
+    "WorkBooted": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "WorkCreated": "sha256:76ba7b9dc9934d26dccba70a33a4f59e451805f8d0e95a95e1c969613d57733d",
+    "WorkSoftwareInstalled": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "WorkVerified": "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  }
+}

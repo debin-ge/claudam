@@ -1,0 +1,34 @@
+== rc-update
+                acpid | boot
+             bootmisc | boot
+              chronyd |      default
+                devfs |                                 sysinit
+                dmesg |                                 sysinit
+             hostname | boot
+              hwclock | boot
+            hwdrivers |                                 sysinit
+            killprocs |                        shutdown
+                 mdev |                                 sysinit
+              modules | boot
+             mount-ro |                        shutdown
+           networking |      default
+             nftables |      default
+     qemu-guest-agent |      default
+            savecache |                        shutdown
+             sing-box |      default
+                 swap | boot
+               sysctl | boot
+               syslog | boot
+== apk info
+alpine-base alpine-baselayout alpine-baselayout-data alpine-conf alpine-keys alpine-release apk-tools blkid bridge brotli-libs busybox busybox-binsh busybox-mdev-openrc busybox-openrc busybox-suid c-ares ca-certificates-bundle chrony chrony-common chrony-openrc cryptsetup-libs curl device-mapper-libs dhcpcd dhcpcd-openrc doas e2fsprogs e2fsprogs-extra e2fsprogs-libs glib gmp ifupdown-ng ifupdown-ng-iproute2 iproute2 iproute2-minimal iproute2-ss iproute2-tc jansson json-c kmod kmod-libs lddtree libapk libblkid libcap2 libcom_err libcrypto3 libcurl libeconf libedit libelf libfdisk libffi libidn2 libintl libmnl libmount libncursesw libnftnl libnvme libnvmemi libpsl libseccomp libsmartcols libssl3 libunistring liburing libuuid libxtables linux-virt mdev-conf mkinitfs mount mtools musl musl-utils ncurses-terminfo-base nftables nftables-openrc nghttp2-libs numactl nvme-cli openrc openrc-user openssh openssh-client-common openssh-client-default openssh-keygen openssh-server openssh-server-common openssh-server-common-openrc openssh-sftp-server partx pcre2 qemu-guest-agent qemu-guest-agent-openrc readline scanelf sfdisk ssl_client syslinux tiny-cloud tiny-cloud-openrc tzdata xz-libs yaml yx zlib zstd-libs 
+== versions
+3.24.1
+6.18.35-0-virt
+nftables v1.1.6 (Commodore Bullmoose #7)
+sing-box version 1.14.8
+QEMU Guest Agent 11.0.5
+== df
+/dev/sda                953.0M    195.0M    711.7M  22% /
+88.7M	/usr/local/bin/sing-box
+31.6M	/lib/modules
+2.6M	/var/log

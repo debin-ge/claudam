@@ -1,0 +1,5 @@
+# Alpine's /etc/init.d/chronyd hard-codes "-F 1"; at that seccomp level
+# chronyd is killed on the ioctl that reads /dev/ptp0. The last -F wins, so
+# this switches to level 2, which only blocks fork, exec and the like
+# (04 section 6.1, 07 section 2.1).
+command_args="-F 2"

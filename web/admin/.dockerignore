@@ -1,0 +1,9 @@
+node_modules
+dist
+e2e
+src/fixtures
+playwright.config.ts
+test-results
+playwright-report
+*.test.ts
+*.test.tsx

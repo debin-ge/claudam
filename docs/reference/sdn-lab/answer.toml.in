@@ -1,0 +1,28 @@
+# Answer file for the nested PVE of the SDN lab. lab.sh fills in the two
+# @...@ values (root password hash and SSH public key are generated per lab and
+# live only in the cache directory). Addresses are the documentation
+# placeholders of the real host (docs/07 section 1); QEMU's user network is
+# set up with the same network, gateway .126 and DNS .125.
+[global]
+keyboard = "en-us"
+country = "us"
+fqdn = "pve01.claudam.example"
+mailto = "root@localhost"
+timezone = "UTC"
+root-password-hashed = "@ROOT_PASSWORD_HASH@"
+root-ssh-keys = ["@ROOT_SSH_KEY@"]
+reboot-mode = "power-off"
+
+[network]
+source = "from-answer"
+cidr = "203.0.113.121/26"
+dns = "203.0.113.125"
+gateway = "203.0.113.126"
+filter.ID_NET_NAME_PATH = "*"
+
+[disk-setup]
+filesystem = "ext4"
+disk-list = ["vda"]
+lvm.hdsize = 24
+lvm.swapsize = 1
+lvm.maxvz = 0

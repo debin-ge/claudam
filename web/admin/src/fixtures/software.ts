@@ -1,0 +1,47 @@
+// Install items (M10-07): the scripts, the full items and the list.
+import type { SoftwareItem, SoftwareItemFull } from "../api/types";
+import { ago, fakeSha, softwareCatalog } from "./build";
+import { hostile } from "./common";
+
+const scripts: Record<string, string> = {
+  node: [
+    "#!/bin/sh",
+    "set -eu",
+    "# Node.js and npm from the official tarballs, the latest release.",
+    "base=https://nodejs.org/dist/latest",
+    'file=$(curl -fsSL "$base/SHASUMS256.txt" | grep -o "node-v[0-9.]*-linux-x64.tar.xz" | head -n 1)',
+    'curl -fsSLO "$base/$file"',
+    'curl -fsSL "$base/SHASUMS256.txt" | grep " $file" | sha256sum -c -',
+    'tar -xJf "$file" -C /usr/local --strip-components=1',
+    "",
+  ].join("\n"),
+  meridian: [
+    "#!/bin/sh",
+    "set -eu",
+    "npm install -g @rynfar/meridian @anthropic-ai/claude-code --allow-scripts=@rynfar/meridian,@anthropic-ai/claude-code",
+    "",
+  ].join("\n"),
+};
+
+function softwareItem(name: string, revision: number, description: string, usedBy: number, updatedAt: string): SoftwareItemFull {
+  const script = scripts[name]!;
+  return { name, revision, description, ...softwareCatalog[name]!, scriptSha256: fakeSha(name, revision), scriptBytes: script.length, usedBy, updatedAt, script };
+}
+
+/** node at revision 3; meridian's description is untrusted text (11 §4.1). */
+export const softwareFull: SoftwareItemFull[] = [
+  softwareItem("node", 3, "Node.js 和 npm，官方压缩包的最新版", 3, ago(3 * 60)),
+  softwareItem("meridian", 1, `Meridian 和 Claude Code ${hostile}`, 3, ago(2 * 24 * 60)),
+];
+export const withoutScript = (f: SoftwareItemFull): SoftwareItem => ({
+  name: f.name,
+  revision: f.revision,
+  description: f.description,
+  verify: f.verify,
+  timeoutSeconds: f.timeoutSeconds,
+  scriptSha256: f.scriptSha256,
+  scriptBytes: f.scriptBytes,
+  usedBy: f.usedBy,
+  updatedAt: f.updatedAt,
+});
+export const softwareList = { items: softwareFull.map(withoutScript) };

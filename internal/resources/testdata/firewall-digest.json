@@ -1,0 +1,109 @@
+{
+  "spec": {
+    "capacity": {
+      "cpuRatioPercent": 150,
+      "diskReserveGiB": {
+        "data2": 5,
+        "local": 50
+      },
+      "memoryMarginPercent": 10,
+      "memoryReserveMiB": 4096,
+      "platformReserve": {
+        "cores": 4,
+        "diskGiB": 50,
+        "memoryMiB": 8192,
+        "storage": "local"
+      },
+      "vmOverheadMiB": 256
+    },
+    "firewall": {
+      "enabled": true,
+      "extraRules": [
+        {
+          "comment": "ping",
+          "icmpType": "echo-request",
+          "iface": "vmbr0",
+          "proto": "icmp"
+        },
+        {
+          "comment": "dhcp",
+          "dport": 68,
+          "iface": "enp3s0f1",
+          "proto": "udp",
+          "sport": 67
+        }
+      ],
+      "localNetwork": "203.0.113.121/32"
+    },
+    "identity": {
+      "hostNumber": 1,
+      "node": "pve01",
+      "publicAddress": "203.0.113.121",
+      "wanBridge": "vmbr0"
+    },
+    "kernel": {
+      "ipv6DefaultDisabled": true,
+      "ksm": "Off",
+      "smt": "Off"
+    },
+    "policies": {
+      "backoffMaxSeconds": 600,
+      "deleteQuotaPerHour": 3,
+      "flapLimitPerHour": 5,
+      "retryBudget": 8
+    },
+    "pools": [
+      "cc-gw",
+      "cc-tpl",
+      "cc-work"
+    ],
+    "sdn": {
+      "vnets": {
+        "ccplat": {
+          "gateway": "10.221.1.1",
+          "isolatePorts": false,
+          "snat": true,
+          "subnet": "10.221.1.0/24"
+        },
+        "gwout": {
+          "gateway": "10.200.1.1",
+          "isolatePorts": true,
+          "snat": true,
+          "subnet": "10.200.1.0/24"
+        }
+      },
+      "zone": "cczone"
+    },
+    "services": {
+      "rpcbind": "Disabled"
+    },
+    "ssh": {
+      "exposure": "Open",
+      "maxAuthTries": 3,
+      "passwordAuthentication": false
+    },
+    "storage": {
+      "dataDisks": [
+        {
+          "content": [
+            "images"
+          ],
+          "deviceById": "scsi-3600605b00000000000000000000000",
+          "filesystem": "ext4",
+          "name": "data2",
+          "sizeBytes": 479559942144
+        }
+      ],
+      "local": {
+        "content": [
+          "backup",
+          "images",
+          "import",
+          "iso",
+          "vztmpl"
+        ]
+      }
+    }
+  },
+  "digest": "sha256:7e245c62f02f1f38b0bc4321399af201b0910af00a6d2dc9d3570b4009321b14"
+}

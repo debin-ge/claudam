@@ -1,0 +1,11 @@
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet static
+	address 10.0.2.15/24
+	gateway 10.0.2.2
+
+auto eth1
+iface eth1 inet static
+	address 10.210.0.1/30

@@ -1,0 +1,22 @@
+== tools, umask, apt lock (2026-12-17T10:09:47Z)
+{"_polls": 1, "_seconds": 0.1, "exitcode": 0, "exited": true}
+--- stdout
+timeout: /usr/bin/timeout
+setsid: /usr/bin/setsid
+flock: /usr/bin/flock
+python3: /usr/bin/python3
+sha256sum: /usr/bin/sha256sum
+curl: /usr/bin/curl
+tar: /usr/bin/tar
+xz: /usr/bin/xz
+gpg: /usr/bin/gpg
+umask: 0022
+id: root cwd: / HOME=unset PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin
+LANG=C.UTF-8 shell: /usr/bin/dash
+inactive inactive active 
+Fri 2026-12-18 01:24:02 UTC      15h -         - apt-daily.timer                apt-daily.service
+Fri 2026-12-18 06:03:29 UTC      19h -         - apt-daily-upgrade.timer        apt-daily-upgrade.service
+dpkg lock: free
+    894      43 /usr/bin/python3 /usr/share/unattended-upgrades/unattended-upgrade-shutdown --wait-for-signal
+Mem:            3901         295        3097           1         657        3606
+/dev/sda1        38G  2.0G   36G   6% /

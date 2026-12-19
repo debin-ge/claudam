@@ -1,0 +1,40 @@
+# claudam-web on the host (11 §2.1, 09 §13.1): the web admin on the
+# domain's 443, as user claudam-web under systemd. The site itself is
+# site.caddy, shared with the web container's web/admin/Caddyfile; in the
+# release package both sit in /opt/claudam/current/host/.
+#
+# The domain is CLAUDAM_PUBLIC_HOSTS from /etc/claudam/control.env, the
+# same value claudam-control takes as its public name, so the two cannot
+# differ. CLAUDAM_ACME_CA is only set by test/weblab (Pebble).
+{
+	admin off
+	persist_config off
+	# Certificates by TLS-ALPN-01 only: nothing listens on 80, not even
+	# for redirects.
+	auto_https disable_redirects
+	servers {
+		# A Host other than the SNI the connection was made for gets 421
+		# and never reaches claudam-control: no `Host: 127.0.0.1:7080`
+		# from outside (03 §4.1).
+		strict_sni_host on
+		# No HTTP/3.
+		protocols h1 h2
+	}
+}
+
+import site.caddy
+
+(transport) {
+	header Strict-Transport-Security "max-age=31536000"
+}
+
+{$CLAUDAM_PUBLIC_HOSTS} {
+	tls {
+		protocols tls1.2 tls1.3
+		issuer acme {
+			dir {$CLAUDAM_ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+			disable_http_challenge
+		}
+	}
+	import site 127.0.0.1:7080 /opt/claudam/current/web
+}

@@ -1,0 +1,107 @@
+
+== environment
+iptables v1.8.11 (legacy)
+7.0.14-linuxkit
+mode=nozone
+
+== sysctls as on the host (07 section 2.16)
+all forwarding=0 rp_filter=2
+default forwarding=0 rp_filter=2
+vmbr0 forwarding=1 rp_filter=2
+ccplat forwarding=1 rp_filter=2
+gwout forwarding=1 rp_filter=2
+fwbr10100i0 forwarding=0 rp_filter=2
+tap10100i0 forwarding=0 rp_filter=2
+
+== filter table, pve-firewall layout
+
+== raw and nat as read back on pve01 (SDN post-up, run 6x / 3x)
+
+== the agent's port forward, written as 04 section 14.4 says
+-- readback (what the agent will compare):
+-N CC-AP
+-A CC-AP -d 203.0.113.121/32 -i vmbr0 -p tcp -m tcp --dport 20001:20240 -m comment --comment "cc:ap-dnat" -j DNAT --to-destination 10.221.1.2
+-P PREROUTING ACCEPT
+-A PREROUTING -m comment --comment "cc:ap" -j CC-AP
+-- iptables-save -t raw / nat:
+*raw
+:PREROUTING ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+:CC-AP - [0:0]
+-A PREROUTING -m comment --comment "cc:ap" -j CC-AP
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A CC-AP -d 203.0.113.121/32 -i vmbr0 -p tcp -m tcp --dport 20001:20240 -m comment --comment "cc:ap-dnat" -j DNAT --to-destination 10.221.1.2
+COMMIT
+
+== services: sshd in ap on 20007 and 20008 (own host keys), sshd in gw on 2222
+hk20007 SHA256:QcqOmsTBRNkYfBJgv+PN34Lbo7B9LuYvtg7x8HrU1og
+hk20008 SHA256:qZ9NYAzmPcCJxtZtAUOIK510qLXNsrj+ByaoZ+13h2A
+
+== T1 internet -> 203.0.113.121:20007: handshake, login, command
+hello from 10.221.1.2 on port 20007
+PASS T1
+
+== T2 internet -> :20008 reaches the other sshd (port kept), host keys differ
+port 20007 presented SHA256:QcqOmsTBRNkYfBJgv+PN34Lbo7B9LuYvtg7x8HrU1og
+port 20008 presented SHA256:qZ9NYAzmPcCJxtZtAUOIK510qLXNsrj+ByaoZ+13h2A
+PASS T2
+
+== T3 bulk data both ways over the forwarded port (32 MiB each)
+PASS T3 upload
+PASS T3 download
+
+== T4 access point -> gateway 10.200.1.17:2222 (relay path) while the DNAT is in place
+relay ok
+PASS T4
+
+== T5 long-lived session survives (20 s idle, then data)
+still here
+PASS T5
+
+== T6 outside the range: 20241 is not forwarded (no DNAT hit)
+ssh: connect to host 203.0.113.121 port 20241: Connection refused
+DNAT packets before=6 after=6
+PASS T6
+
+== T7 the VM firewall still drops what it should: ap -> gw:22 (not 2222)
+PASS T7 (blocked, rc=255)
+
+== conntrack: one inbound session seen in both zones
+tcp      6 89 TIME_WAIT src=203.0.113.50 dst=203.0.113.121 sport=49080 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=49080 mark=0 use=1
+tcp      6 88 TIME_WAIT src=203.0.113.50 dst=203.0.113.121 sport=49058 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=49058 mark=0 use=1
+tcp      6 109 TIME_WAIT src=203.0.113.50 dst=10.221.1.2 sport=49084 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=16879 mark=10100 use=1
+tcp      6 88 TIME_WAIT src=203.0.113.50 dst=10.221.1.2 sport=49046 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=34913 mark=10100 use=1
+tcp      6 431998 ESTABLISHED src=203.0.113.50 dst=10.221.1.2 sport=55664 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=46796 mark=10100 use=1
+tcp      6 88 TIME_WAIT src=203.0.113.50 dst=203.0.113.121 sport=49046 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=49046 mark=0 use=1
+tcp      6 89 TIME_WAIT src=203.0.113.50 dst=10.221.1.2 sport=49080 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=32104 mark=10100 use=1
+tcp      6 89 TIME_WAIT src=203.0.113.50 dst=203.0.113.121 sport=49070 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=49070 mark=0 use=1
+tcp      6 109 TIME_WAIT src=203.0.113.50 dst=203.0.113.121 sport=49084 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=49084 mark=0 use=1
+tcp      6 89 TIME_WAIT src=203.0.113.50 dst=10.221.1.2 sport=49070 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=61669 mark=10100 use=1
+tcp      6 431998 ESTABLISHED src=203.0.113.50 dst=203.0.113.121 sport=55664 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=55664 mark=0 use=1
+tcp      6 88 TIME_WAIT src=203.0.113.50 dst=10.221.1.2 sport=49058 dport=20007 src=10.221.1.2 dst=203.0.113.50 sport=20007 dport=55361 mark=10100 use=1
+
+== counters
+Chain CC-AP (1 references)
+    pkts      bytes target     prot opt in     out     source               destination         
+       7      420 DNAT       tcp  --  vmbr0  *       0.0.0.0/0            203.0.113.121        tcp dpts:20001:20240 /* cc:ap-dnat */ to:10.221.1.2
+Chain tap10100i0-IN (1 references)
+    pkts      bytes target     prot opt in     out     source               destination         
+       8      460 CONNMARK   all  --  *      *       0.0.0.0/0            0.0.0.0/0            CONNMARK set 0x2774
+       7      420 ACCEPT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpts:20001:20240 /* cc:ap-ssh */
+       1       40 PVEFW-Drop  all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+       0        0 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+Chain PREROUTING (policy ACCEPT 8769 packets, 135043658 bytes)
+    pkts      bytes target     prot opt in     out     source               destination         
+
+done mode=nozone

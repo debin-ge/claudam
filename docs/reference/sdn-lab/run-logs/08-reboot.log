@@ -1,0 +1,190 @@
+# reboot.sh, agent code at 1b6d151, 2026-12-18
+== 02:50:46 push scripts, VM 900 onboot=1, stand-ins up
+update VM 900: -onboot 1
+      VMID NAME                 STATUS     MEM(MiB)   BOOTDISK(GiB) PID       
+       900 cc-ap                running    64                 0.00 1595      
+       901 cc-gw-HqxNsP         running    64                 0.00 1777      
+net0: virtio=BC:24:11:64:6C:8B,bridge=ccplat,firewall=1
+onboot: 1
+== 02:52:03 SDN segment only
+$ ./sdnrehearse -node pve01 -token-file /root/rehearse-token -fingerprint <8006> -public-address 203.0.113.121 
+== before
+zone cczone type=simple
+vnet ccplat zone=cczone alias="" isolate-ports=
+  subnet cczone-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet gwout zone=cczone alias="" isolate-ports=1
+  subnet cczone-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet tnHqxNsP zone=cczone alias="cc:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=cczone alias="cc:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=cczone alias="cc:tenant=dJjB9n" isolate-ports=
+bridge ccplat 10.221.1.1/24 fe80::50b5:dff:fee1:28f5/64 ports: fwpr900p0
+bridge gwout 10.200.1.1/24 fe80::7023:86ff:fef1:309e/64 ports: fwpr901p0
+bridge tnHqxNsP fe80::b4f0:d8ff:fec5:c16f/64 ports: fwpr901p1
+bridge tnUpt65v fe80::c818:2eff:fe0b:630a/64 ports: 
+bridge tndJjB9n fe80::f0b0:77ff:fef0:9570/64 ports: 
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64 ports: enp0s2
+route 10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+route 10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 
+== the transaction
+ 1 POST   zones type=simple zone=claudam
+ 2 DELETE vnets/gwout/subnets/cczone-10.200.1.0-24 
+ 3 PUT    vnets/gwout zone=claudam
+ 4 POST   vnets/gwout/subnets gateway=10.200.1.1 snat=1 subnet=10.200.1.0/24 type=subnet
+ 5 PUT    vnets/tnHqxNsP alias=claudam:tenant=HqxNsP zone=claudam
+ 6 PUT    vnets/tnUpt65v alias=claudam:tenant=Upt65v zone=claudam
+ 7 PUT    vnets/tndJjB9n alias=claudam:tenant=dJjB9n zone=claudam
+ 8 DELETE vnets/ccplat/subnets/cczone-10.221.1.0-24 
+ 9 DELETE vnets/ccplat 
+10 POST   vnets vnet=plat zone=claudam
+11 POST   vnets/plat/subnets gateway=10.221.1.1 snat=1 subnet=10.221.1.0/24 type=subnet
+12 DELETE zones/cczone 
+VNets checked in the dry-run: ccplat gwout tnHqxNsP tnUpt65v tndJjB9n plat; bridges after: present gwout tnHqxNsP tnUpt65v tndJjB9n plat, may stay ccplat
+== applied in 17s
+zone claudam type=simple
+vnet gwout zone=claudam alias="" isolate-ports=1
+  subnet claudam-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet plat zone=claudam alias="" isolate-ports=
+  subnet claudam-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet tnHqxNsP zone=claudam alias="claudam:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=claudam alias="claudam:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=claudam alias="claudam:tenant=dJjB9n" isolate-ports=
+bridge ccplat 10.221.1.1/24 fe80::50b5:dff:fee1:28f5/64 ports: fwpr900p0
+bridge gwout 10.200.1.1/24 fe80::7023:86ff:fef1:309e/64 ports: fwpr901p0
+bridge plat 10.221.1.1/24 fe80::d830:73ff:fe2c:e117/64 ports: 
+bridge tnHqxNsP fe80::b4f0:d8ff:fec5:c16f/64 ports: fwpr901p1
+bridge tnUpt65v fe80::c818:2eff:fe0b:630a/64 ports: 
+bridge tndJjB9n fe80::f0b0:77ff:fef0:9570/64 ports: 
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64 ports: enp0s2
+route 10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+route 10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 
+route 10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+ccplat is still in the kernel with fwpr900p0 on it: expected while a VM's NIC is on it (04 §15.4.1)
+== verified (SDN segment)
+exit 0
+kernel bridges: ccplat fwbr900i0 fwbr901i0 fwbr901i1 gwout plat tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: fwpr900p0 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev ccplat proto kernel scope link src 10.221.1.1 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+== 02:52:22 reboot the node (VM 900 still on ccplat)
+stopping
+stopping
+stopping
+running
+== 02:55:21 after the reboot
+ 02:55:21 up 1 min,  1 user,  load average: 2.74, 1.24, 0.47
+status: stopped
+net0: virtio=BC:24:11:64:6C:8B,bridge=ccplat,firewall=1
+interfaces.new: absent
+kernel bridges: gwout plat tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+Device "ccplat" does not exist.
+ip -j link show ccplat: exit 1
+-- the start-all task (pve-guests) and its log
+UPID:pve01:00000530:00001F7C:6B25F20D:startall::root@pam:
+  Starting VM 900
+  Starting VM 900 failed: bridge 'ccplat' does not exist
+  TASK OK
+-- tasks for VM 900 since boot
+  qmstart bridge 'ccplat' does not exist UPID:pve01:00000531:00001F8A:6B25F20D:qmstart:900:root@pam:
+  qmshutdown OK UPID:pve01:00000A2E:00005262:6B25F180:qmshutdown:900:root@pam:
+  qmpause OK UPID:pve01:000006AE:00003017:6B25F128:qmpause:900:root@pam:
+== 02:56:04 access point to plat (VM 900 stopped), then sweep
+$ ./sdnrehearse -node pve01 -token-file /root/rehearse-token -fingerprint <8006> -public-address 203.0.113.121 -ap-vmid 900
+== before
+zone claudam type=simple
+vnet gwout zone=claudam alias="" isolate-ports=1
+  subnet claudam-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet plat zone=claudam alias="" isolate-ports=
+  subnet claudam-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet tnHqxNsP zone=claudam alias="claudam:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=claudam alias="claudam:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=claudam alias="claudam:tenant=dJjB9n" isolate-ports=
+bridge gwout 10.200.1.1/24 fe80::80fa:7ff:fed8:7b46/64 ports: 
+bridge plat 10.221.1.1/24 fe80::94a2:12ff:fec0:342c/64 ports: 
+bridge tnHqxNsP fe80::98d6:41ff:fe98:1b24/64 ports: 
+bridge tnUpt65v fe80::50dd:81ff:fe27:17bd/64 ports: 
+bridge tndJjB9n fe80::4a4:b2ff:fe01:542b/64 ports: 
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64 ports: enp0s2
+route 10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+route 10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+no zone cczone holding gwout or ccplat: the SDN segment is done
+VM 900: net0 virtio=BC:24:11:64:6C:8B,bridge=ccplat,firewall=1 -> virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1
+zone claudam type=simple
+vnet gwout zone=claudam alias="" isolate-ports=1
+  subnet claudam-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet plat zone=claudam alias="" isolate-ports=
+  subnet claudam-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet tnHqxNsP zone=claudam alias="claudam:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=claudam alias="claudam:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=claudam alias="claudam:tenant=dJjB9n" isolate-ports=
+bridge gwout 10.200.1.1/24 fe80::80fa:7ff:fed8:7b46/64 ports: 
+bridge plat 10.221.1.1/24 fe80::94a2:12ff:fec0:342c/64 ports: 
+bridge tnHqxNsP fe80::98d6:41ff:fe98:1b24/64 ports: 
+bridge tnUpt65v fe80::50dd:81ff:fe27:17bd/64 ports: 
+bridge tndJjB9n fe80::4a4:b2ff:fe01:542b/64 ports: 
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64 ports: enp0s2
+route 10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+route 10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+== VM 900 to plat, then sweep ccplat
+VM 900: wrote net0=virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1 after 329ms
+== NICs moved and ccplat swept in 0s
+zone claudam type=simple
+vnet gwout zone=claudam alias="" isolate-ports=1
+  subnet claudam-10.200.1.0-24 gateway=10.200.1.1 snat=1
+vnet plat zone=claudam alias="" isolate-ports=
+  subnet claudam-10.221.1.0-24 gateway=10.221.1.1 snat=1
+vnet tnHqxNsP zone=claudam alias="claudam:tenant=HqxNsP" isolate-ports=
+vnet tnUpt65v zone=claudam alias="claudam:tenant=Upt65v" isolate-ports=
+vnet tndJjB9n zone=claudam alias="claudam:tenant=dJjB9n" isolate-ports=
+bridge gwout 10.200.1.1/24 fe80::80fa:7ff:fed8:7b46/64 ports: 
+bridge plat 10.221.1.1/24 fe80::94a2:12ff:fec0:342c/64 ports: 
+bridge tnHqxNsP fe80::98d6:41ff:fe98:1b24/64 ports: 
+bridge tnUpt65v fe80::50dd:81ff:fe27:17bd/64 ports: 
+bridge tndJjB9n fe80::4a4:b2ff:fe01:542b/64 ports: 
+bridge vmbr0 203.0.113.121/26 fe80::5054:ff:fe12:3456/64 ports: enp0s2
+route 10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+route 10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+== verified
+exit 0
+net0: virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1
+net0: virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1
+cur boot: order=net0
+cur net0: virtio=BC:24:11:64:6C:8B,bridge=plat,firewall=1
+== 02:56:25 start VM 900 on plat
+qmpstatus: paused
+status: running
+master plat
+== 02:57:09 namespaces (apns on plat)
+namespaces set up (access point on plat)
+kernel bridges: fwbr900i0 gwout plat tndJjB9n tnHqxNsP tnUpt65v vmbr0 
+ccplat ports: 
+10.200.1.0/24 dev gwout proto kernel scope link src 10.200.1.1 
+10.221.1.0/24 dev plat proto kernel scope link src 10.221.1.1 
+veth9001i0 master plat
+veth9002i0 master gwout
+veth9003i0 master tnHqxNsP
+veth9004i0 master tnHqxNsP
+vmbr0 ifindex 3 addr 203.0.113.121/26 
+ccplat absent
+plat ifindex 5 addr 10.221.1.1/24 
+gwout ifindex 4 addr 10.200.1.1/24 
+tnHqxNsP ifindex 6 addr 
+tnUpt65v ifindex 7 addr 
+tndJjB9n ifindex 8 addr 
+ping apns -> 10.221.1.1: ok (3 received)
+ping apns -> 203.0.113.126: ok (3 received)
+ping gwns -> 10.200.1.1: ok (3 received)
+ping gwns -> 203.0.113.126: ok (3 received)
+ping tna -> 192.0.2.2: ok (3 received)
+Device "ccplat" does not exist.
+ip -j link show ccplat: exit 1
+-P POSTROUTING ACCEPT
+-A POSTROUTING -s 10.200.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+-A POSTROUTING -s 10.221.1.0/24 -o vmbr0 -j SNAT --to-source 203.0.113.121
+conntrack-zone rules: 2
+== 02:57:15 capture reboot-final
+captured /root/sdnlab/reboot-final
+== 02:57:21 done

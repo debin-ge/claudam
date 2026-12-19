@@ -1,0 +1,11 @@
+#!/bin/sh
+# hostlab: the container's clock is the Docker VM's, kept in step with this
+# computer, but the kernel's NTP status says unsynchronized. The precheck's
+# NTPSynchronized answers yes unless /run/hostlab/ntp-unsynced exists (its
+# negative case).
+case " $* " in
+*" NTPSynchronized "*)
+	if [ -e /run/hostlab/ntp-unsynced ]; then echo no; else echo yes; fi
+	exit 0 ;;
+esac
+exec /usr/bin/timedatectl "$@"

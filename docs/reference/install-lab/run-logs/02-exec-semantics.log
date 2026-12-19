@@ -1,0 +1,24 @@
+== guest-exec semantics, qemu-ga 8.2.2 (2026-12-17T10:10:01Z)
+-- A: result can be read once
+first:  {"exitcode": 3, "exited": true, "out-data": "hello
+"}
+second: ERROR guest-exec-status: GenericError: PID ld does not exist
+-- B: finished but not read for 20 s: still there?
+after 20s: {"exitcode": 0, "exited": true, "out-data": "kept
+"}
+-- C: background child keeps stdout/stderr: exec-status while child sleeps 8 s
+at 2s:  {"exited": false}
+at 10s: {"exitcode": 0, "exited": true, "out-data": "parent done
+"}
+-- D: background child with setsid and all three fds redirected
+at 1s:  {"exitcode": 0, "exited": true, "out-data": "parent done
+"}
+{"_polls": 2, "_seconds": 0.52, "exitcode": 0, "exited": true}
+--- stdout
+bg-finished
+-- E: nobody polls; does the command keep running? (start a 15 s job, never ask, check its marker)
+{"_polls": 1, "_seconds": 0.11, "exitcode": 0, "exited": true}
+--- stdout
+ran to the end unattended
+-- F: unknown pid
+ERROR guest-exec-status: GenericError: PID ld does not exist

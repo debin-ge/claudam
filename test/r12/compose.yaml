@@ -1,0 +1,59 @@
+# R12: a second claudam-control beside deploy/compose.yaml for the restore,
+# takeover and re-enroll drills (06 M7, 09 §3.1, §4). It reuses the image
+# and the database secrets of deploy/, and keeps its own keys and backups
+# under R12_DIR (use a directory under .local/, which git ignores) and its
+# database in a volume of the project (a bind mount failed Postgres's
+# ownership check on Docker Desktop):
+#
+#   export CLAUDAM_VERSION=0e1dec8 R12_DIR=$PWD/.local/r12/a R12_PORT=7081
+#   docker compose -p claudam-r12a -f test/r12/compose.yaml up -d
+#   docker compose -p claudam-r12a -f test/r12/compose.yaml down -v
+#
+# No automatic backups; the API listens on 127.0.0.1:R12_PORT.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: claudam
+      POSTGRES_DB: claudam
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claudam -d claudam"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  claudam-control:
+    image: claudam-control:${CLAUDAM_VERSION:?}
+    depends_on:
+      db: {condition: service_healthy}
+    ports:
+      - "127.0.0.1:${R12_PORT:?}:7080"
+    environment:
+      CLAUDAM_LISTEN: 0.0.0.0:7080
+      CLAUDAM_DATABASE_URL_FILE: /run/secrets/db_url
+      CLAUDAM_KEYS_DIR: /keys
+      CLAUDAM_BACKUP_DIR: /backups
+      CLAUDAM_ARTIFACTS_DIR: /opt/claudam/agents
+      CLAUDAM_BACKUP_SCHEDULE: "0,1"
+      CLAUDAM_LOCAL_HOSTS: "127.0.0.1:${R12_PORT},localhost:${R12_PORT}"
+      CLAUDAM_DELETE_GRACE_SECONDS: "86400"
+      CLAUDAM_PROXY_MAX_SWAPS: "3"
+      CLAUDAM_PROXY_BREAKER: "4"
+      CLAUDAM_RECONCILE_INTERVAL: "600"
+    secrets: [db_url]
+    volumes:
+      - ${R12_DIR}/keys:/keys
+      - ${R12_DIR}/backups:/backups
+
+volumes:
+  pgdata:
+
+secrets:
+  db_password:
+    file: ../../deploy/data/db_password
+  db_url:
+    file: ../../deploy/data/db_url

@@ -1,0 +1,32 @@
+== meridian item, final draft, through the wrapper (2026-12-17T10:16:58Z)
+--- stdout
+no meridian running
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 8, "stage": "verify", "state": "done"}
+--- stdout
+
+changed 110 packages in 6s
+1.98.0
+2.1.351 (Claude Code)
+meridian came up after 1s
+/usr/local/bin/meridian
+/usr/local/bin/claude
+---
+no meridian left running
+port 3456 free
+. .. .bashrc .cache .claude.json .npm .profile .ssh 
+-- headless login flow, no account, 12 s
+[36mAdding profile: labtest[0m
+  Config dir: /root/.config/meridian/profiles/labtest
+
+
+[33m⚠ Headless OAuth login: open this URL in a browser:[0m
+
+https://claude.com/cai/oauth/authorize?code=true&client_id=...&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+user%3Asessions%3Aclaude_code+user%3Amcp_servers+user%3Afile_upload&code_challenge=...&code_challenge_method=S256&state=...
+
+After sign-in, paste the code shown by Claude below.
+[90m(the whole callback URL works too)[0m
+Paste code: [31m✗ No authorization code received.[0m
+[31m✗ Login failed.[0m
+
+exit ?

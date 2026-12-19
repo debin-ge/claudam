@@ -1,0 +1,70 @@
+# The release package (08 §2.17, 09 §13): on every push to main, build
+# claudam-<version>-linux-amd64.tar.gz and SHA256SUMS with
+# deploy/release/package.sh (the same script as `make release-package`) and
+# publish them as the GitHub Release <version>, the first 7 characters of
+# the commit. A version is released once: a rerun for a commit that already
+# has its release changes nothing (03 §5: a version name is registered
+# once, with one digest).
+#
+# Pinned: actions by commit, the build images by digest (in the script),
+# Caddy by sha256 (deploy/release/assemble.sh). The token can only write
+# repository contents (the release); no other permission.
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        run: echo "version=${GITHUB_SHA::7}" >>"$GITHUB_OUTPUT"
+
+      - name: Already released?
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $VERSION exists; nothing to do"
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the package
+        if: steps.existing.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          make release-package VERSION="$VERSION" ARCH=amd64
+          cd "dist/$VERSION"
+          sha256sum -c SHA256SUMS
+          ls -l
+
+      - name: Publish the release
+        if: steps.existing.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$VERSION" --notes "claudam $VERSION (commit $GITHUB_SHA)" \
+            "dist/$VERSION/claudam-$VERSION-linux-amd64.tar.gz" "dist/$VERSION/SHA256SUMS"

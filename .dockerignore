@@ -1,0 +1,24 @@
+# Build context of the claudam-control image (deploy/Dockerfile, `make image`,
+# `docker compose -f deploy/compose.yaml up --build`), which is the
+# repository root. Allow-list: everything is left out except what the
+# build needs, so a new directory never enters the context by accident.
+# deploy/keys (master key, CA keys, admin token), deploy/data (database
+# and its password), deploy/backups, .git and .local stay out of the
+# build stage and of Docker's build cache.
+#
+# Needed: the Go sources; the files go:embed takes from api/,
+# deploy/agent/ and internal/guest/assets/; and bin/linux-amd64/claudam-agent,
+# which the final image carries (make agent builds it first).
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!api/
+!deploy/agent/
+!bin/linux-amd64/claudam-agent
+
+# Never wanted, wherever they sit inside the allowed directories.
+**/.DS_Store
+**/*_test.go
+**/testdata/

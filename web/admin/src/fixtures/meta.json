@@ -1,0 +1,672 @@
+{
+  "resources": {
+    "AccessPoint": {
+      "phases": [
+        "Pending",
+        "Provisioning",
+        "Ready",
+        "Degraded",
+        "Updating",
+        "Blocked",
+        "Failed",
+        "Deleting",
+        "Deleted"
+      ],
+      "conditions": [
+        {
+          "type": "AccessPointCreated",
+          "class": "Step",
+          "reasons": [
+            "OwnershipConflict",
+            "TemplateNotReady",
+            "CloneFailed",
+            "Rebuilding"
+          ]
+        },
+        {
+          "type": "AccessPointFirewalled",
+          "class": "Step",
+          "reasons": [
+            "ApplyFailed"
+          ]
+        },
+        {
+          "type": "AccessPointConfigured",
+          "class": "Step",
+          "reasons": [
+            "GuestAgentTimeout",
+            "ApplyRejected",
+            "ServiceFailed"
+          ]
+        },
+        {
+          "type": "AccessPointForwarded",
+          "class": "Step",
+          "reasons": [
+            "ApplyFailed",
+            "ForwardingDisabled"
+          ]
+        },
+        {
+          "type": "AccessPointRunning",
+          "class": "Health",
+          "reasons": [
+            "Stopped",
+            "Missing",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "AccessPointHealthy",
+          "class": "Health",
+          "reasons": [
+            "ServiceDown",
+            "ConfigDrifted",
+            "FilesModified",
+            "GuestAgentTimeout",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "PortForwardInSync",
+          "class": "Health",
+          "reasons": [
+            "Missing",
+            "Modified",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "SSHReachable",
+          "class": "Health",
+          "reasons": [
+            "Unreachable",
+            "HostKeyMismatch"
+          ]
+        },
+        {
+          "type": "AccountsInSync",
+          "class": "Health",
+          "reasons": [
+            "ApplyFailed"
+          ]
+        },
+        {
+          "type": "ConfigInSync",
+          "class": "Health",
+          "reasons": [
+            "SizesChanged",
+            "FirewallRulesChanged",
+            "MarkerMissing"
+          ]
+        }
+      ],
+      "blockedReasons": [
+        "OwnershipConflict"
+      ]
+    },
+    "HostConfig": {
+      "phases": [
+        "Converging",
+        "Ready",
+        "Degraded",
+        "Maintenance",
+        "Paused"
+      ],
+      "controlPhases": [
+        "Registered",
+        "Enrolling",
+        "EnrollFailed",
+        "Converging",
+        "Ready",
+        "Degraded",
+        "Maintenance",
+        "Paused"
+      ],
+      "conditions": [
+        {
+          "type": "SSHHardened",
+          "class": "Step",
+          "reasons": [
+            "NoAuthorizedKey",
+            "DropInNotIncluded",
+            "SyntaxCheckFailed",
+            "PasswordStillAccepted",
+            "PasswordAuthAllowed",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "KernelConfigured",
+          "class": "Step",
+          "reasons": [
+            "SMTControlUnavailable",
+            "SysctlFailed",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "ServicesConfigured",
+          "class": "Step",
+          "reasons": [
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "LocalStorageReady",
+          "class": "Step",
+          "reasons": [
+            "StorageMissing",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "DataDiskReady",
+          "class": "Step",
+          "reasons": [
+            "DiskNotFound",
+            "DiskSizeMismatch",
+            "DiskNotBlank",
+            "DiskIsSystemDisk",
+            "WrongDeviceMounted",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "FirewallConfirmed",
+          "class": "Step",
+          "reasons": [
+            "NotApplied",
+            "TransactionPending",
+            "Reverted",
+            "Drifted",
+            "Disabled"
+          ]
+        },
+        {
+          "type": "SDNReady",
+          "class": "Step",
+          "reasons": [
+            "PendingNetworkChanges",
+            "ForeignPendingSDNChanges",
+            "ApplyFailed",
+            "BridgeMissing",
+            "UplinkChanged",
+            "OwnershipConflict",
+            "LegacyZoneUnsupported",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "PoolsReady",
+          "class": "Step",
+          "reasons": [
+            "LegacyPoolNotEmpty",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "ObjectsMigrated",
+          "class": "Step",
+          "reasons": [
+            "BridgeNotRemoved",
+            "PendingNetworkChanges",
+            "ForeignPendingSDNChanges",
+            "ApplyFailed",
+            "UplinkChanged",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "PVEHealthy",
+          "class": "Health",
+          "reasons": [
+            "APIUnreachable",
+            "ConfigFSReadOnly",
+            "FirewallServiceDown",
+            "TokenInvalid",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "FirewallEnforced",
+          "class": "Health",
+          "reasons": [
+            "DisabledExternally",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "HostSettingsInSync",
+          "class": "Health",
+          "reasons": [
+            "SMTEnabled",
+            "PasswordAuthEnabled",
+            "RpcbindRunning",
+            "SysctlDrifted",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "TimeSynced",
+          "class": "Health",
+          "reasons": [
+            "NotSynchronized"
+          ]
+        },
+        {
+          "type": "DisksHealthy",
+          "class": "Health",
+          "reasons": [
+            "WearHigh",
+            "SmartFailing",
+            "Unreadable"
+          ]
+        },
+        {
+          "type": "StorageSpaceOK",
+          "class": "Health",
+          "reasons": [
+            "LowSpace"
+          ]
+        },
+        {
+          "type": "CertificateValid",
+          "class": "Health",
+          "reasons": [
+            "ExpiringSoon",
+            "Expired"
+          ]
+        },
+        {
+          "type": "RootLoginProtected",
+          "class": "Health",
+          "reasons": [
+            "NoSecondFactor"
+          ]
+        },
+        {
+          "type": "NoOrphans",
+          "class": "Health",
+          "reasons": [
+            "OrphansFound"
+          ]
+        },
+        {
+          "type": "PVEVersionSupported",
+          "class": "Health",
+          "reasons": [
+            "Untested"
+          ]
+        }
+      ],
+      "blockedReasons": []
+    },
+    "Template": {
+      "phases": [
+        "Pending",
+        "Downloading",
+        "Building",
+        "Installing",
+        "Sealing",
+        "Ready",
+        "Failed",
+        "Retired"
+      ],
+      "conditions": [
+        {
+          "type": "ImageDownloaded",
+          "class": "Step",
+          "reasons": [
+            "ChecksumMismatch",
+            "DownloadFailed",
+            "RecipeRetired",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "BuildVMCreated",
+          "class": "Step",
+          "reasons": [
+            "OwnershipConflict",
+            "ImportFailed",
+            "RecipeRetired",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "Installed",
+          "class": "Step",
+          "reasons": [
+            "GuestAgentTimeout",
+            "InstallFailed",
+            "ArtifactChecksumMismatch",
+            "SelfTestFailed",
+            "RecipeRetired",
+            "RetryBudgetExhausted"
+          ]
+        },
+        {
+          "type": "Sealed",
+          "class": "Step",
+          "reasons": [
+            "ConvertFailed",
+            "RetryBudgetExhausted"
+          ]
+        }
+      ],
+      "blockedReasons": []
+    },
+    "Tenant": {
+      "phases": [
+        "Pending",
+        "Provisioning",
+        "Ready",
+        "Degraded",
+        "Updating",
+        "Blocked",
+        "Failed",
+        "Deleting",
+        "Deleted"
+      ],
+      "controlPhases": [
+        "Requested",
+        "Scheduled",
+        "Unschedulable",
+        "Declared",
+        "Converging",
+        "Ready",
+        "ProxySwapping",
+        "Blocked",
+        "Failed",
+        "Degraded",
+        "Updating",
+        "PendingDeletion",
+        "Deleting",
+        "Deleted",
+        "Purged"
+      ],
+      "conditions": [
+        {
+          "type": "Admitted",
+          "class": "Step",
+          "reasons": [
+            "InsufficientCPU",
+            "InsufficientMemory",
+            "InsufficientDisk"
+          ]
+        },
+        {
+          "type": "NetworkReady",
+          "class": "Step",
+          "reasons": [
+            "PendingNetworkChanges",
+            "ForeignPendingSDNChanges",
+            "ApplyFailed",
+            "BridgeMissing"
+          ]
+        },
+        {
+          "type": "GatewayCreated",
+          "class": "Step",
+          "reasons": [
+            "OwnershipConflict",
+            "TemplateNotReady",
+            "CloneFailed",
+            "Rebuilding"
+          ]
+        },
+        {
+          "type": "GatewayFirewalled",
+          "class": "Step",
+          "reasons": [
+            "ApplyFailed"
+          ]
+        },
+        {
+          "type": "GatewayConfigured",
+          "class": "Step",
+          "reasons": [
+            "WaitingForSecret",
+            "GuestAgentTimeout",
+            "ApplyRejected",
+            "ServiceFailed"
+          ]
+        },
+        {
+          "type": "ProxyVerified",
+          "class": "Step",
+          "reasons": [
+            "LocalFault",
+            "HostNetworkFault",
+            "Inconclusive",
+            "ProxyUnreachable",
+            "ProxyAuthFailed",
+            "ProxyNoUDP",
+            "ProxyDNSFailed",
+            "EgressDuplicate"
+          ]
+        },
+        {
+          "type": "WorkCreated",
+          "class": "Step",
+          "reasons": [
+            "OwnershipConflict",
+            "TemplateNotReady",
+            "WaitingForSecret",
+            "CloneFailed",
+            "Rebuilding"
+          ]
+        },
+        {
+          "type": "WorkBooted",
+          "class": "Step",
+          "reasons": [
+            "StartFailed",
+            "GuestAgentTimeout"
+          ]
+        },
+        {
+          "type": "WorkVerified",
+          "class": "Step",
+          "reasons": [
+            "ProbeFailed",
+            "ProbeTimeout",
+            "EgressMismatch"
+          ]
+        },
+        {
+          "type": "WorkSoftwareInstalled",
+          "class": "Step",
+          "reasons": [
+            "InstallFailed",
+            "InstallTimeout",
+            "PostInstallCheckFailed",
+            "GuestAgentTimeout"
+          ]
+        },
+        {
+          "type": "GatewayRunning",
+          "class": "Health",
+          "reasons": [
+            "Stopped",
+            "Missing",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "GatewayHealthy",
+          "class": "Health",
+          "reasons": [
+            "ServiceDown",
+            "ConfigDrifted",
+            "FilesModified",
+            "GuestAgentTimeout",
+            "Flapping"
+          ]
+        },
+        {
+          "type": "ProxyHealthy",
+          "class": "Health",
+          "reasons": [
+            "ProxyUnreachable",
+            "ProxyAuthFailed",
+            "ProxyNoUDP",
+            "ProxyDNSFailed",
+            "EgressDuplicate"
+          ]
+        },
+        {
+          "type": "WorkPower",
+          "class": "Health",
+          "reasons": [
+            "ShouldBeRunning",
+            "ShouldBeStopped",
+            "Missing"
+          ]
+        },
+        {
+          "type": "ConfigInSync",
+          "class": "Health",
+          "reasons": [
+            "SizesChanged",
+            "FirewallRulesChanged",
+            "DiskLimitsDiffer",
+            "MarkerMissing"
+          ]
+        }
+      ],
+      "blockedReasons": [
+        "ProxyCheckFailed",
+        "InsufficientCapacity",
+        "DeleteQuotaExceeded",
+        "OwnershipConflict",
+        "PendingNetworkChanges",
+        "ForeignPendingSDNChanges",
+        "BridgeNotRemoved"
+      ]
+    }
+  },
+  "genericStepReasons": [
+    "RetryBudgetExhausted",
+    "Paused",
+    "WaitingForHost",
+    "InProgress"
+  ],
+  "events": {
+    "ACCESS_ACCOUNT_APPLIED": "Info",
+    "ACCESS_ACCOUNT_REMOVED": "Info",
+    "ACCESS_FORWARD_RESTORED": "Warning",
+    "ACCESS_POINT_FAILED": "Warning",
+    "ACCESS_POINT_READY": "Info",
+    "ACCESS_POINT_RECONFIGURED": "Warning",
+    "ACCESS_POINT_RECREATED": "Warning",
+    "ACCESS_POINT_RESTARTED": "Warning",
+    "ACCESS_REACHABLE": "Info",
+    "ACCESS_RELAY_CHECK_FAILED": "Warning",
+    "ACCESS_UNREACHABLE": "Warning",
+    "ACTION_ACCEPTED": "Info",
+    "ACTION_EXPIRED": "Warning",
+    "ACTION_FAILED": "Warning",
+    "ACTION_REJECTED": "Warning",
+    "ACTION_SUCCEEDED": "Info",
+    "AGENT_STARTED": "Info",
+    "AGENT_STORE_CREATED": "Critical",
+    "AGENT_UPGRADE_CONFIRMED": "Info",
+    "AGENT_UPGRADE_ROLLED_BACK": "Critical",
+    "AGENT_UPGRADE_STAGED": "Info",
+    "CONTROLLER_STALE_REJECTED": "Critical",
+    "CONTROLLER_TAKEOVER": "Critical",
+    "CONTROLLER_UNKNOWN_REJECTED": "Critical",
+    "CP_ACCESS_REACHABLE": "Info",
+    "CP_ACCESS_UNREACHABLE": "Warning",
+    "CP_AGENT_REINSTALLED": "Info",
+    "CP_AGENT_STORE_CHANGED": "Critical",
+    "CP_AGENT_UPGRADED": "Info",
+    "CP_AGENT_UPGRADE_FAILED": "Critical",
+    "CP_BACKUP_DONE": "Info",
+    "CP_BACKUP_FAILED": "Critical",
+    "CP_BACKUP_UPLOADED": "Info",
+    "CP_BACKUP_UPLOAD_FAILED": "Critical",
+    "CP_CERT_RENEWED": "Info",
+    "CP_EPOCH_MISMATCH": "Critical",
+    "CP_FIREWALL_CONFIRMED_LOCALLY": "Warning",
+    "CP_FIREWALL_GAVE_UP": "Critical",
+    "CP_FIREWALL_VERIFY_FAILED": "Warning",
+    "CP_HOST_ENROLLED": "Info",
+    "CP_HOST_ENROLL_FAILED": "Warning",
+    "CP_HOST_LAYOUT_MIGRATED": "Info",
+    "CP_HOST_LAYOUT_MIGRATION_FAILED": "Warning",
+    "CP_HOST_OFFLINE": "Warning",
+    "CP_HOST_ONLINE": "Info",
+    "CP_HOST_TAKEN_OVER": "Info",
+    "CP_LOGIN_FAILED": "Warning",
+    "CP_LOGIN_PAUSED": "Critical",
+    "CP_PROBE_TRIAL_DONE": "Info",
+    "CP_PROBE_TRIAL_FAILED": "Warning",
+    "CP_PROXY_MARKED_BAD": "Warning",
+    "CP_PROXY_SWAP_SUSPENDED": "Critical",
+    "CP_RECONCILE_CONFLICT": "Critical",
+    "CP_TAKEOVER_DONE": "Warning",
+    "CP_TENANT_SOFTWARE_SKIPPED": "Warning",
+    "CP_TENANT_UNSCHEDULABLE": "Warning",
+    "DELETE_QUOTA_EXCEEDED": "Critical",
+    "DELETE_QUOTA_GRANTED": "Warning",
+    "DRIFT_FLAPPING": "Critical",
+    "DRIFT_FLAPPING_CLEARED": "Info",
+    "HOST_CERT_EXPIRING": "Warning",
+    "HOST_DISK_WEAR_HIGH": "Warning",
+    "HOST_DRIFT_CORRECTED": "Warning",
+    "HOST_FIREWALL_CONFIRMED": "Info",
+    "HOST_FIREWALL_DISABLED_EXTERNALLY": "Critical",
+    "HOST_FIREWALL_DRIFTED": "Critical",
+    "HOST_FIREWALL_REENABLED": "Warning",
+    "HOST_FIREWALL_REVERTED": "Critical",
+    "HOST_FIREWALL_TX_STARTED": "Info",
+    "HOST_PACKAGES_UPGRADED": "Info",
+    "HOST_PAUSED": "Warning",
+    "HOST_PENDING_NETWORK_CHANGES": "Critical",
+    "HOST_PVE_RECOVERED": "Info",
+    "HOST_PVE_UNREACHABLE": "Critical",
+    "HOST_PVE_VERSION_UNTESTED": "Warning",
+    "HOST_REBOOTED": "Info",
+    "HOST_RESUMED": "Info",
+    "HOST_ROOT_NO_SECOND_FACTOR": "Warning",
+    "HOST_STEP_DONE": "Info",
+    "HOST_STEP_FAILED": "Warning",
+    "HOST_STORAGE_LOW": "Warning",
+    "HOST_TIME_UNSYNCED": "Warning",
+    "HOST_UPLINK_CHANGED": "Critical",
+    "INVARIANT_VIOLATION": "Critical",
+    "ORPHAN_VM_FOUND": "Warning",
+    "ORPHAN_VNET_FOUND": "Warning",
+    "RESOURCE_REJECTED": "Warning",
+    "TEMPLATE_FAILED": "Warning",
+    "TEMPLATE_READY": "Info",
+    "TENANT_BLOCKED": "Warning",
+    "TENANT_CONFIG_DRIFT": "Warning",
+    "TENANT_DELETED": "Info",
+    "TENANT_GATEWAY_DIRECT_NOT_BLOCKED": "Critical",
+    "TENANT_GATEWAY_RECONFIGURED": "Warning",
+    "TENANT_GATEWAY_RECREATED": "Warning",
+    "TENANT_GATEWAY_RESTARTED": "Warning",
+    "TENANT_PROXY_CHECK_FAILED": "Warning",
+    "TENANT_PROXY_RECOVERED": "Info",
+    "TENANT_PROXY_UNHEALTHY": "Warning",
+    "TENANT_READY": "Info",
+    "TENANT_STEP_DONE": "Info",
+    "TENANT_STEP_FAILED": "Warning",
+    "TENANT_VM_BUSY": "Warning",
+    "TENANT_VM_BUSY_CLEARED": "Info",
+    "TENANT_WORK_MISSING": "Critical"
+  },
+  "proxyStates": [
+    "Free",
+    "Assigned",
+    "Used",
+    "Bad",
+    "Suspect",
+    "Duplicate",
+    "Disabled"
+  ]
+}

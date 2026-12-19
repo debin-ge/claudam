@@ -1,0 +1,12 @@
+{
+  "path": "/cluster/firewall/options",
+  "status": 200,
+  "body": {
+    "data": {
+      "digest": "0259cbbd852af73c063c4eb525b1e69c722f29fa",
+      "enable": 1,
+      "policy_in": "DROP",
+      "policy_out": "ACCEPT"
+    }
+  }
+}

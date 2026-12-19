@@ -1,0 +1,519 @@
+openapi: 3.1.0
+info:
+  title: claudam-agent API
+  version: "1"
+  description: |
+    Control plane ↔ agent API (docs/03-protocol-and-api.md §1–§2).
+    Mutual TLS 1.3 with SPKI pinning on both ends. Every request carries
+    `Claudam-Controller: <controllerId>;epoch=<N>` and `Claudam-Request-Id`; every answer
+    carries `Claudam-Store: <storeId>;seq=<statusSeq>`.
+
+    Names from before the rename to claudam (docs/03 §1.2, docs/08 rule 3.5):
+    every header also has its old name with `CC-` for `Claudam-`
+    (`CC-Controller`, `CC-Request-Id`, `CC-Spec-Digest`, `CC-Store`). Both
+    sides send both names with the same value and read the new name first,
+    then the old one; agents of schema revision 3 and below know only the
+    old names. A request needs `Claudam-Controller` or `CC-Controller`.
+    Envelopes take `apiVersion` `claudam/v1` or `cc/v1`, releases `schema`
+    `claudam.agent-release/1` or `cc.agent-release/1`; the control plane
+    sends the old forms until `GET /v1/info` lists `claudam/v1`.
+servers:
+  - url: https://{host}:9443
+    variables:
+      host: {default: 127.0.0.1}
+components:
+  parameters:
+    Controller:
+      name: Claudam-Controller
+      in: header
+      required: false
+      description: Required unless the legacy CC-Controller is sent.
+      schema: {type: string, example: "ctl-0123456789ab;epoch=1"}
+    LegacyController:
+      name: CC-Controller
+      in: header
+      required: false
+      description: The name before the rename; the same value.
+      schema: {type: string, example: "ctl-0123456789ab;epoch=1"}
+    RequestId:
+      name: Claudam-Request-Id
+      in: header
+      required: false
+      schema: {type: string}
+    Kind:
+      name: kind
+      in: path
+      required: true
+      schema: {type: string, enum: [HostConfig, Template, Tenant]}
+    Name:
+      name: name
+      in: path
+      required: true
+      schema: {type: string}
+  headers:
+    Store:
+      schema: {type: string, example: "01JABC...;seq=42"}
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Error code from docs/02-resources.md §7.4.
+              enum: [StaleGeneration, GenerationConflict, Tombstoned, SchemaUnknownField, SchemaMissingField,
+                SchemaInvalidValue, ImmutableFieldChanged, InvariantViolation, UniquenessConflict, WrongHost,
+                StaleController, UnknownController, SecretVersionConflict, SecretInUse, ActionInProgress,
+                ActionNotAllowed, StoreChanged, TemplateInUse, ReleaseRejected, NotFound, Unavailable, Internal,
+                NotDeletable, NotInTrial]
+            message: {type: string}
+            details: {type: object, additionalProperties: true}
+    Envelope:
+      type: object
+      required: [apiVersion, kind, metadata, spec]
+      additionalProperties: false
+      properties:
+        apiVersion: {type: string, enum: [claudam/v1, cc/v1]}
+        kind: {type: string}
+        metadata:
+          type: object
+          required: [name, host, generation]
+          additionalProperties: false
+          properties:
+            name: {type: string}
+            host: {type: string}
+            generation: {type: integer, minimum: 1}
+        spec:
+          type: object
+          description: Canonical JSON; its exact bytes are what Claudam-Spec-Digest covers (docs/02 §1.2).
+    PutResult:
+      type: object
+      properties:
+        generation: {type: integer}
+        specDigest: {type: string}
+        observedGeneration: {type: integer}
+        accepted: {type: boolean, description: false for a repeated submission}
+    ResourceView:
+      type: object
+      properties:
+        metadata: {type: object}
+        specDigest: {type: string}
+        spec: {type: object}
+        status: {type: object}
+        statusSeq: {type: integer}
+    Manifest:
+      type: object
+      properties:
+        storeId: {type: string}
+        statusSeq: {type: integer}
+        resources:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: {type: string}
+              name: {type: string}
+              generation: {type: integer}
+              specDigest: {type: string}
+              phase: {type: string}
+        tombstones:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: {type: string}
+              name: {type: string}
+              lastGeneration: {type: integer}
+        secrets:
+          type: array
+          items: {$ref: "#/components/schemas/SecretInfo"}
+    SecretInfo:
+      type: object
+      properties:
+        name: {type: string}
+        version: {type: integer}
+        type: {type: string, enum: [ProxyCredentials, PasswordHash]}
+        referenced: {type: boolean}
+    Action:
+      type: object
+      required: [id, kind, target, ttlSeconds]
+      properties:
+        id: {type: string, description: ULID}
+        kind: {type: string}
+        target:
+          type: object
+          properties:
+            kind: {type: string}
+            name: {type: string}
+        ttlSeconds: {type: integer}
+        preconditions: {type: object}
+        params: {type: object}
+    ActionRecord:
+      allOf:
+        - $ref: "#/components/schemas/Action"
+        - type: object
+          properties:
+            status:
+              type: object
+              properties:
+                state: {type: string, enum: [Accepted, Running, Succeeded, Failed, Rejected, Expired]}
+                reason: {type: string}
+                result: {type: object}
+                acceptedSeq: {type: integer}
+    Event:
+      type: object
+      properties:
+        seq: {type: integer}
+        time: {type: string, format: date-time}
+        level: {type: string, enum: [Info, Warning, Critical]}
+        code: {type: string}
+        resource:
+          type: object
+          properties:
+            kind: {type: string}
+            name: {type: string}
+        message: {type: string}
+        details: {type: object}
+    AgentRelease:
+      type: object
+      required: [schema, version, sha256, signature]
+      properties:
+        schema: {type: string, enum: [claudam.agent-release/1, cc.agent-release/1]}
+        version: {type: string}
+        sha256: {type: string}
+        signature: {type: string, description: base64 ed25519 signature over the sha256 hex string}
+        force: {type: boolean}
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+security: []
+paths:
+  /v1/info:
+    get:
+      summary: Agent information (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200":
+          description: OK
+          headers: {Claudam-Store: {$ref: "#/components/headers/Store"}, CC-Store: {$ref: "#/components/headers/Store"}}
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: {type: string}
+                  schemaRevision: {type: integer}
+                  apiVersions: {type: array, items: {type: string}}
+                  storeId: {type: string}
+                  statusSeq: {type: integer}
+                  eventSeq: {type: integer}
+                  bootId: {type: string}
+                  startedAt: {type: string, format: date-time}
+                  state: {type: string}
+                  node: {type: string}
+                  hostNumber: {type: integer}
+                  counts: {type: object, additionalProperties: {type: integer}}
+                  layout:
+                    type: string
+                    enum: [claudam-agent, cc-agent]
+                    description: >-
+                      The layout the agent was started in (04 §15.1): cc-agent before the layout migration
+                      (04 §15.5). Absent from agents built before 2026-12-18.
+        "503": {$ref: "#/components/responses/Error"}
+  /v1/facts:
+    get:
+      summary: Host facts
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+  /v1/inventory:
+    get:
+      summary: PVE objects in the platform ranges
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+  /v1/resources:
+    get:
+      summary: List resources
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {name: kind, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/ResourceView"}}
+  /v1/resources/{kind}/{name}:
+    parameters: [{$ref: "#/components/parameters/Kind"}, {$ref: "#/components/parameters/Name"}, {$ref: "#/components/parameters/Controller"}]
+    put:
+      summary: Deliver a resource
+      parameters:
+        - {name: Claudam-Spec-Digest, in: header, required: false, description: Required unless the legacy CC-Spec-Digest is sent., schema: {type: string, example: "sha256:..."}}
+        - {name: CC-Spec-Digest, in: header, required: false, description: The name before the rename; the same value., schema: {type: string, example: "sha256:..."}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Envelope"}
+      responses:
+        "200":
+          description: Stored (accepted true) or repeated (accepted false)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PutResult"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+    get:
+      summary: Read a resource (spec bytes as stored)
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ResourceView"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Remove a Deleted/Retired resource and leave a tombstone
+      responses:
+        "200": {description: Deleted}
+        "409": {$ref: "#/components/responses/Error"}
+  /v1/manifest:
+    get:
+      summary: Manifest for reconciliation
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Manifest"}}}}
+  /v1/status/changes:
+    get:
+      summary: Long-poll status changes
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {name: store, in: query, required: true, schema: {type: string}}
+        - {name: since, in: query, required: true, schema: {type: integer}}
+        - {name: wait, in: query, schema: {type: integer, maximum: 60}}
+      responses:
+        "200":
+          description: Changes since `since` (may be empty)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  storeId: {type: string}
+                  seq: {type: integer}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        kind: {type: string}
+                        name: {type: string}
+                        generation: {type: integer}
+                        statusSeq: {type: integer}
+                        status: {type: object}
+        "409": {$ref: "#/components/responses/Error"}
+  /v1/events:
+    get:
+      summary: Pull events
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {name: after, in: query, schema: {type: integer}}
+        - {name: limit, in: query, schema: {type: integer, maximum: 1000}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Event"}}
+                  lastSeq: {type: integer}
+                  truncatedBefore: {type: [integer, "null"]}
+  /v1/secrets:
+    get:
+      summary: List secrets (no content)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/SecretInfo"}}}}}
+  /v1/secrets/{name}/{version}:
+    parameters:
+      - {$ref: "#/components/parameters/Controller"}
+      - {name: name, in: path, required: true, schema: {type: string}}
+      - {name: version, in: path, required: true, schema: {type: integer, minimum: 1}}
+    put:
+      summary: Store a secret version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, data]
+              additionalProperties: false
+              properties:
+                type: {type: string, enum: [ProxyCredentials, PasswordHash]}
+                data: {type: object}
+      responses:
+        "200": {description: "stored: false for an identical repeat", content: {application/json: {schema: {type: object, properties: {stored: {type: boolean}}}}}}
+        "409": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Delete an unreferenced secret version
+      responses:
+        "200": {description: Deleted}
+        "409": {$ref: "#/components/responses/Error"}
+  /v1/actions:
+    post:
+      summary: Submit an action (executed once)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Action"}}}
+      responses:
+        "202": {description: Accepted, content: {application/json: {schema: {$ref: "#/components/schemas/ActionRecord"}}}}
+        "200": {description: Repeat of a known id, or Rejected by preconditions, content: {application/json: {schema: {$ref: "#/components/schemas/ActionRecord"}}}}
+        "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
+    get:
+      summary: List actions
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: target, in: query, schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/ActionRecord"}}}}}
+  /v1/actions/{id}:
+    get:
+      summary: Read an action record
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/ActionRecord"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/firewall/transaction:
+    get:
+      summary: Pending firewall transaction (must be read over a new connection)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  state: {type: string}
+                  nonce: {type: string}
+                  canaryPort: {type: integer}
+                  rulesDigest: {type: string}
+                  firstEnable: {type: boolean}
+                  remainingSeconds: {type: integer}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/artifacts:
+    get:
+      summary: Stored agent binaries (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK}
+  /v1/artifacts/{sha256}:
+    put:
+      summary: Upload an agent binary (stable channel)
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {name: sha256, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/octet-stream: {schema: {type: string, format: binary}}}
+      responses:
+        "200": {description: Stored or already present}
+        "400": {$ref: "#/components/responses/Error"}
+  /v1/agent/release:
+    put:
+      summary: Stage a release (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/AgentRelease"}}}
+      responses:
+        "202": {description: Staged}
+        "422": {$ref: "#/components/responses/Error"}
+    get:
+      summary: Release state (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK}
+  /v1/agent/release/confirm:
+    post:
+      summary: Confirm a release in trial (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, sha256]
+              properties:
+                version: {type: string}
+                sha256: {type: string}
+      responses:
+        "200": {description: Running}
+        "409": {$ref: "#/components/responses/Error"}
+  /v1/pki/csr:
+    post:
+      summary: Generate a new key and CSR (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {csr: {type: string}}}}}}
+  /v1/pki/certificate:
+    put:
+      summary: Install a signed certificate (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [certificate], properties: {certificate: {type: string}}}}}
+      responses:
+        "200": {description: Installed}
+        "422": {$ref: "#/components/responses/Error"}
+  /v1/pki/controller-pins:
+    put:
+      summary: Replace the accepted controller client pins (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pins]
+              properties:
+                pins: {type: array, minItems: 1, maxItems: 2, items: {type: string}}
+      responses:
+        "200": {description: OK}
+        "422": {$ref: "#/components/responses/Error"}
+  /v1/controller/takeover:
+    post:
+      summary: Announce a new controller epoch (stable channel)
+      parameters: [{$ref: "#/components/parameters/Controller"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [controllerId, epoch]
+              properties:
+                controllerId: {type: string}
+                epoch: {type: integer}
+                reason: {type: string}
+      responses:
+        "200": {description: Manifest, content: {application/json: {schema: {$ref: "#/components/schemas/Manifest"}}}}
+        "403": {$ref: "#/components/responses/Error"}

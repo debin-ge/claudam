@@ -1,0 +1,18 @@
+# managed by cc-agent
+[Unit]
+Description=cc-platform firewall transaction boot guard
+# A firewall transaction still pending at boot is reverted before the
+# firewall and the agent start (04 §9.5).
+DefaultDependencies=no
+After=pve-cluster.service
+Requires=pve-cluster.service
+Before=pve-firewall.service cc-agent.service
+ConditionPathIsSymbolicLink=/var/lib/cc-agent/fw-tx/pending
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/cc-agent/fw-rollback.sh --pending boot
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

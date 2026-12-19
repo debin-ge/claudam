@@ -1,0 +1,79 @@
+== wrapper prototype (2026-12-17T10:11:59Z)
+-- wrapper size:     1611 bytes without the item
+-- 1: ok item, 6 s; two starts in a row
+{"_polls": 2, "_seconds": 0.52, "exitcode": 0, "exited": true}
+--- stdout
+{"schema":1,"state":"started"}
+{"schema":1,"state":"running"}
+{"schema": 1, "seconds": 1, "state": "running"}
+{"exit": 0, "schema": 1, "seconds": 6, "stage": "verify", "state": "done"}
+   start again after done:
+{"schema":1,"state":"done","stage":"verify","exit":0,"seconds":6}
+-- 2: failing script (exit 7)
+{"schema":1,"state":"started"}
+{"exit": 7, "schema": 1, "seconds": 0, "stage": "script", "state": "failed", "tail": "npm ERR! something broke\n"}
+-- 3: script ok, verify fails
+{"schema":1,"state":"started"}
+{"exit": 127, "schema": 1, "seconds": 0, "stage": "verify", "state": "failed", "tail": ""}
+-- 4: timeout 60 s is the floor in the design; here 5 s. Script leaves a grandchild
+{"schema":1,"state":"started"}
+{"schema": 1, "seconds": 4, "state": "running"}
+{"exit": 124, "schema": 1, "seconds": 5, "stage": "script", "state": "timeout", "tail": ""}
+--- stdout
+no sleep processes left
+-- 5: item leaves a daemon behind; lock must be free afterwards
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 0, "stage": "verify", "state": "done"}
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 0, "stage": "verify", "state": "done"}
+-- 6: bash item via shebang
+{"schema":1,"state":"started"}
+{"exit": 0, "schema": 1, "seconds": 0, "stage": "verify", "state": "done"}
+--- stdout
+/var/lib/cc-install:
+total 124
+drwx------  2 root root 4096 Dec 17 10:12 .
+drwxr-xr-x 42 root root 4096 Dec 17 10:11 ..
+-rwx------  1 root root   17 Dec 17 10:12 after.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:12 after.1.started
+-rw-r--r--  1 root root   66 Dec 17 10:12 after.1.state
+-rw-r--r--  1 root root    5 Dec 17 10:12 after.1.verify
+-rwx------  1 root root   40 Dec 17 10:12 bad.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:12 bad.1.started
+-rw-r--r--  1 root root   68 Dec 17 10:12 bad.1.state
+-rw-r--r--  1 root root    5 Dec 17 10:12 bad.1.verify
+-rwx------  1 root root   98 Dec 17 10:12 bashitem.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:12 bashitem.1.started
+-rw-r--r--  1 root root   66 Dec 17 10:12 bashitem.1.state
+-rw-r--r--  1 root root    5 Dec 17 10:12 bashitem.1.verify
+-rwx------  1 root root   66 Dec 17 10:12 daemon.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:12 daemon.1.started
+-rw-r--r--  1 root root   66 Dec 17 10:12 daemon.1.state
+-rw-r--r--  1 root root    5 Dec 17 10:12 daemon.1.verify
+-rw-r--r--  1 root root    0 Dec 17 10:12 lock
+-rwx------  1 root root    5 Dec 17 10:12 noverify.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:12 noverify.1.started
+-rw-r--r--  1 root root   70 Dec 17 10:12 noverify.1.state
+-rw-r--r--  1 root root   26 Dec 17 10:12 noverify.1.verify
+-rwx------  1 root root   62 Dec 17 10:11 ok.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:11 ok.1.started
+-rw-r--r--  1 root root   66 Dec 17 10:12 ok.1.state
+-rw-r--r--  1 root root   23 Dec 17 10:11 ok.1.verify
+-rw-r--r--  1 root root  834 Dec 17 10:12 runner.sh
+-rwx------  1 root root   22 Dec 17 10:12 slow.1.sh
+-rw-r--r--  1 root root    4 Dec 17 10:12 slow.1.started
+-rw-r--r--  1 root root   71 Dec 17 10:12 slow.1.state
+-rw-r--r--  1 root root    5 Dec 17 10:12 slow.1.verify
+
+/var/log/cc-install:
+total 28
+drwx------  2 root root   4096 Dec 17 10:12 .
+drwxrwxr-x 10 root syslog 4096 Dec 17 10:11 ..
+-rw-------  1 root root     12 Dec 17 10:12 after.1.log
+-rw-------  1 root root     25 Dec 17 10:12 bad.1.log
+-rw-------  1 root root     46 Dec 17 10:12 bashitem.1.log
+-rw-------  1 root root     15 Dec 17 10:12 daemon.1.log
+-rw-------  1 root root      0 Dec 17 10:12 noverify.1.log
+-rw-------  1 root root     10 Dec 17 10:12 ok.1.log
+-rw-------  1 root root      0 Dec 17 10:12 slow.1.log
+bash 2 5.2.21(1)-release HOME=/root PWD=/root

@@ -1,0 +1,39 @@
+{
+  "input": {
+    "schema": 1,
+    "tenant": "k7m2q9x4",
+    "configDigest": "",
+    "egress": {
+      "mac": "BC:24:11:00:00:01",
+      "address": "10.200.1.21/24",
+      "gateway": "10.200.1.1"
+    },
+    "inner": {
+      "mac": "BC:24:11:00:00:02",
+      "address": "10.210.0.1/30",
+      "workAddress": "10.210.0.2"
+    },
+    "proxy": {
+      "address": "1.2.3.161",
+      "port": 1080,
+      "udp": true,
+      "username": "",
+      "password": "",
+      "secretVersion": 3
+    },
+    "relay": {
+      "port": 2222,
+      "allowFrom": "10.221.1.2",
+      "target": "10.210.0.2:22"
+    },
+    "limits": {
+      "maxConnections": 4096,
+      "newTcpPerSecond": 200,
+      "newUdpPerSecond": 200
+    },
+    "dns": {
+      "doh": "https://1.1.1.1/dns-query"
+    }
+  },
+  "digest": "sha256:6dcf9b873f03850156168ca57cfcf3dc4562b1c2a6ac09f1506248727effd952"
+}

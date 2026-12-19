@@ -1,0 +1,68 @@
+#!/usr/bin/perl
+# The agent program of the layout migration test. `probe` reports
+# token.permissions from the token file its agent.yaml names and the fake
+# PVE, as a real probe would; `run --config FILE` is a Type=notify service
+# that sends READY=1 and WATCHDOG=1 and writes what it runs with to
+# /run/fake-agent.<layout>; in the new layout it exits instead while
+# /var/lib/fakepve/new-agent-fails exists.
+use strict;
+use warnings;
+use JSON::PP;
+use Socket;
+
+my ($cmd, @a) = @ARGV;
+$cmd //= '';
+
+sub yaml {
+	my ($path) = @_;
+	open(my $f, '<', $path) or die "agent.yaml: $!\n";
+	my $y = do { local $/; <$f> };
+	my ($node) = $y =~ /^node:\s*(\S+)/m;
+	my ($tf) = $y =~ /^\s*tokenFile:\s*(\S+)/m;
+	my ($dd) = $y =~ /^dataDir:\s*(\S+)/m;
+	return ($node, $tf, $dd);
+}
+
+if ($cmd eq 'probe') {
+	my $y = -e '/etc/claudam-agent/agent.yaml' ? '/etc/claudam-agent/agent.yaml' : '/etc/cc-agent/agent.yaml';
+	my ($node, $tf) = yaml($y);
+	my $res = 'Fail';
+	if (open(my $t, '<', $tf)) {
+		my $line = <$t>;
+		chomp $line;
+		my ($id, $secret) = split(/=/, $line, 2);
+		open(my $p, '<', '/var/lib/fakepve/pve.json') or die "pve.json: $!\n";
+		my $s = JSON::PP->new->decode(do { local $/; <$p> });
+		my ($user) = split(/!/, $id);
+		if (defined $secret && ($s->{tokencfg}{$id} // '') eq $secret && exists $s->{users}{$user}
+			&& grep { $_->{ugid} eq $user && $_->{path} eq '/' && exists $s->{roles}{ $_->{roleid} } } @{ $s->{acl} }) {
+			$res = 'Pass';
+		}
+	}
+	print JSON::PP->new->encode({ node => $node, pass => JSON::PP::true,
+		checks => [ { id => 'token.permissions', required => JSON::PP::true, result => $res } ] }), "\n";
+	exit 0;
+}
+exit 2 unless $cmd eq 'run' && @a == 2 && $a[0] eq '--config';
+my $config = $a[1];
+my ($node, $tf, $dd) = yaml($config);
+die "token file $tf missing\n" unless -r $tf;
+die "data directory $dd missing\n" unless -d $dd;
+my $layout = $config =~ m{^/etc/claudam-agent/} ? 'claudam-agent' : 'cc-agent';
+# The test makes the new agent fail to start with this file.
+die "refusing to start\n" if $layout eq 'claudam-agent' && -e '/var/lib/fakepve/new-agent-fails';
+open(my $st, '>', "/run/fake-agent.$layout") or die "$!\n";
+print $st JSON::PP->new->canonical->encode({ node => $node, config => $config, program => $0, pid => $$,
+	store => do { open(my $d, '<', "$dd/agent.db") or die "store: $!\n"; local $/; <$d> } }), "\n";
+close $st;
+
+my $sock = $ENV{NOTIFY_SOCKET} or die "no NOTIFY_SOCKET\n";
+$sock =~ s/^@/\0/;
+socket(my $s, AF_UNIX, SOCK_DGRAM, 0) or die "socket: $!\n";
+my $to = pack_sockaddr_un($sock);
+send($s, "READY=1", 0, $to) or die "notify: $!\n";
+$SIG{TERM} = sub { unlink "/run/fake-agent.$layout"; exit 0 };
+while (1) {
+	send($s, "WATCHDOG=1", 0, $to);
+	sleep 5;
+}

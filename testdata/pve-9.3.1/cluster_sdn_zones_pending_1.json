@@ -1,0 +1,13 @@
+{
+  "path": "/cluster/sdn/zones?pending=1",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "digest": null,
+        "type": "simple",
+        "zone": "cczone"
+      }
+    ]
+  }
+}

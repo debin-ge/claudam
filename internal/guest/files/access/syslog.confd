@@ -1,0 +1,5 @@
+# busybox syslogd (04 section 14.9): -t drops the timestamps clients put in
+# their messages, as Alpine's default does; -s 0 turns off its own rotation
+# at 200 KiB, which keeps one old file. logrotate rotates /var/log/messages
+# instead (/etc/logrotate.d/claudam-ap).
+SYSLOGD_OPTS="-t -s 0"

@@ -1,0 +1,63 @@
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00
+    inet 127.0.0.1/8 scope host lo
+       valid_lft forever preferred_lft forever
+    inet6 ::1/128 scope host noprefixroute 
+       valid_lft forever preferred_lft forever
+2: enp0s2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel master vmbr0 state UP group default qlen 1000
+    link/ether 52:54:00:12:34:56 brd ff:ff:ff:ff:ff:ff
+    altname enx525400123456
+3: vmbr0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 52:54:00:12:34:56 brd ff:ff:ff:ff:ff:ff
+    inet 203.0.113.121/26 scope global vmbr0
+       valid_lft forever preferred_lft forever
+    inet6 fe80::5054:ff:fe12:3456/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+4: gwout: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 3e:22:42:6f:d2:05 brd ff:ff:ff:ff:ff:ff
+    inet 10.200.1.1/24 scope global gwout
+       valid_lft forever preferred_lft forever
+    inet6 fe80::80fa:7ff:fed8:7b46/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+5: plat: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether fe:9a:0b:40:2d:ea brd ff:ff:ff:ff:ff:ff
+    inet 10.221.1.1/24 scope global plat
+       valid_lft forever preferred_lft forever
+    inet6 fe80::94a2:12ff:fec0:342c/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+6: tnHqxNsP: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 82:c3:60:96:1b:d0 brd ff:ff:ff:ff:ff:ff
+    inet6 fe80::98d6:41ff:fe98:1b24/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+7: tnUpt65v: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/ether 52:dd:81:27:17:bd brd ff:ff:ff:ff:ff:ff
+    inet6 fe80::50dd:81ff:fe27:17bd/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+8: tndJjB9n: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UNKNOWN group default qlen 1000
+    link/ether 06:a4:b2:01:54:2b brd ff:ff:ff:ff:ff:ff
+    inet6 fe80::4a4:b2ff:fe01:542b/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+9: tap900i0: <BROADCAST,MULTICAST,PROMISC,UP,LOWER_UP> mtu 1500 qdisc fq_codel master fwbr900i0 state UNKNOWN group default qlen 1000
+    link/ether 4e:5d:22:a7:b2:a0 brd ff:ff:ff:ff:ff:ff
+10: fwbr900i0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP group default qlen 1000
+    link/ether 02:71:f0:ca:11:1b brd ff:ff:ff:ff:ff:ff
+11: fwpr900p0@fwln900i0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master plat state UP group default qlen 1000
+    link/ether fe:9a:0b:40:2d:ea brd ff:ff:ff:ff:ff:ff
+12: fwln900i0@fwpr900p0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master fwbr900i0 state UP group default qlen 1000
+    link/ether 02:71:f0:ca:11:1b brd ff:ff:ff:ff:ff:ff
+13: veth9001i0@if2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master plat state UP group default qlen 1000
+    link/ether aa:93:79:ed:5c:af brd ff:ff:ff:ff:ff:ff link-netns apns
+    inet6 fe80::a893:79ff:feed:5caf/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+14: veth9002i0@if2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master gwout state UP group default qlen 1000
+    link/ether 3e:22:42:6f:d2:05 brd ff:ff:ff:ff:ff:ff link-netns gwns
+    inet6 fe80::3c22:42ff:fe6f:d205/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+15: veth9003i0@if2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master tnHqxNsP state UP group default qlen 1000
+    link/ether 82:c3:60:96:1b:d0 brd ff:ff:ff:ff:ff:ff link-netns tna
+    inet6 fe80::80c3:60ff:fe96:1bd0/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever
+16: veth9004i0@if2: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue master tnHqxNsP state UP group default qlen 1000
+    link/ether d6:c0:2c:2c:e2:83 brd ff:ff:ff:ff:ff:ff link-netns tnb
+    inet6 fe80::d4c0:2cff:fe2c:e283/64 scope link proto kernel_ll 
+       valid_lft forever preferred_lft forever

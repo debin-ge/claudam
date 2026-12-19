@@ -1,0 +1,5 @@
+#!/bin/sh
+# Placeholder for claudam-agent-rollback.service: record how claudam-agent looked
+# when OnFailure= started it, instead of rolling back.
+mkdir -p /run/claudam-test
+echo "$(systemctl show -P ActiveState claudam-agent.service) $(systemctl show -P SubState claudam-agent.service) ${MONITOR_SERVICE_RESULT:-}" >>/run/claudam-test/agent-rollback

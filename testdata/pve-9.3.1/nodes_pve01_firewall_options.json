@@ -1,0 +1,9 @@
+{
+  "path": "/nodes/pve01/firewall/options",
+  "status": 200,
+  "body": {
+    "data": {
+      "digest": "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+    }
+  }
+}

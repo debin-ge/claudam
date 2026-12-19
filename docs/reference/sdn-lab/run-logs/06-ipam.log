@@ -1,0 +1,84 @@
+== old family with ipam=pve on cczone
+CCAgent privs: Datastore.Allocate,Datastore.AllocateSpace,Datastore.AllocateTemplate,Datastore.Audit,Pool.Allocate,Pool.Audit,SDN.Allocate,SDN.Audit,SDN.Use,Sys.AccessNetwork,Sys.Audit,Sys.Modify,Sys.PowerMgmt,VM.Allocate,VM.Audit,VM.Clone,VM.Config.CDROM,VM.Config.CPU,VM.Config.Cloudinit,VM.Config.Disk,VM.Config.HWType,VM.Config.Memory,VM.Config.Network,VM.Config.Options,VM.GuestAgent.Audit,VM.GuestAgent.Unrestricted,VM.PowerMgmt
++ POST /cluster/sdn/lock 
+  ok (0.4 s)
++ POST /cluster/sdn/zones {"ipam": "pve", "lock-token": "<token>", "type": "simple", "zone": "cczone"}
+  ok (0.3 s)
++ POST /cluster/sdn/vnets {"lock-token": "<token>", "vnet": "ccplat", "zone": "cczone"}
+  ok (0.2 s)
++ POST /cluster/sdn/vnets {"isolate-ports": 1, "lock-token": "<token>", "vnet": "gwout", "zone": "cczone"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets/ccplat/subnets {"gateway": "10.221.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.221.1.0/24", "type": "subnet"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets/gwout/subnets {"gateway": "10.200.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.200.1.0/24", "type": "subnet"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"alias": "cc:tenant=HqxNsP", "lock-token": "<token>", "vnet": "tnHqxNsP", "zone": "cczone"}
+  ok (0.2 s)
++ POST /cluster/sdn/vnets {"alias": "cc:tenant=Upt65v", "lock-token": "<token>", "vnet": "tnUpt65v", "zone": "cczone"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"alias": "cc:tenant=dJjB9n", "lock-token": "<token>", "vnet": "tndJjB9n", "zone": "cczone"}
+  ok (0.1 s)
++ PUT /cluster/sdn {"lock-token": "<token>", "release-lock": 1}
+  ok (0.2 s)
+  apply task UPID:pve01:0000056F:000036AC:6B259507:reloadnetworkall::cc-agent@pve!agent: (returned after 0.2 s)
+  reloadnetworkall: OK
+    pve01: reloading network config
+    info: executing /usr/bin/dpkg -l ifupdown2
+    TASK OK
+  srvreload UPID:pve01:000005C2:00003B03:6B259512:srvreload:networking:root@pam:: OK
+    TASK OK
+  apply and reload took 15.5 s
+simple: cczone
+	ipam pve
+
+ipam state: {"zones": {"cczone": {"subnets": {"10.200.1.0/24": {"ips": {"10.200.1.1": {"gateway": 1}}}, "10.221.1.0/24": {"ips": {"10.221.1.1": {"gateway": 1}}}}}}}
+== register 10.200.1.50 in gwout's subnet (what a VM NIC on gwout does with IPAM)
++ POST /cluster/sdn/vnets/gwout/ips {"ip": "10.200.1.50", "mac": "BC:24:11:00:00:50"}
+  ok (0.1 s)
+ipam state: {"zones": {"cczone": {"subnets": {"10.200.1.0/24": {"ips": {"10.200.1.1": {"gateway": 1}, "10.200.1.50": {"mac": "BC:24:11:00:00:50"}}}, "10.221.1.0/24": {"ips": {"10.221.1.1": {"gateway": 1}}}}}}}
+== the hand migration (sdn.py migrate)
+/etc/network/interfaces.new: absent
+old zone: {"digest": "5a3fdac9f0ad70c3a47dcb70018f48c18a0f12a5", "ipam": "pve", "type": "simple", "zone": "cczone"}
+old VNets: ccplat, gwout, tnHqxNsP, tnUpt65v, tndJjB9n
++ POST /cluster/sdn/lock 
+  ok (0.1 s)
++ POST /cluster/sdn/zones {"ipam": "pve", "lock-token": "<token>", "type": "simple", "zone": "claudam"}
+  ok (0.1 s)
++ DELETE /cluster/sdn/vnets/ccplat/subnets/cczone-10.221.1.0-24 {"lock-token": "<token>"}
+  ok (0.1 s)
++ DELETE /cluster/sdn/vnets/ccplat {"lock-token": "<token>"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets {"lock-token": "<token>", "vnet": "plat", "zone": "claudam"}
+  ok (0.1 s)
++ POST /cluster/sdn/vnets/plat/subnets {"gateway": "10.221.1.1", "lock-token": "<token>", "snat": 1, "subnet": "10.221.1.0/24", "type": "subnet"}
+  ok (0.1 s)
++ DELETE /cluster/sdn/vnets/gwout/subnets/cczone-10.200.1.0-24 {"lock-token": "<token>"}
+  FAILED after 0.1 s: 500 delete sdn subnet object failed: cannot delete subnet '10.200.1.0/24', not empty {"message":"delete sdn subnet object failed: cannot delete subnet '10.200.1.0/24', not empty\n","data":null}
+rolling back
++ POST /cluster/sdn/rollback {"lock-token": "<token>", "release-lock": 1}
+  ok (0.1 s)
+error: 500 delete sdn subnet object failed: cannot delete subnet '10.200.1.0/24', not empty {"message":"delete sdn subnet object failed: cannot delete subnet '10.200.1.0/24', not empty\n","data":null}
+migrate exit 1
+== after the rollback
+-- zones.cfg
+simple: cczone
+	ipam pve
+
+-- subnets.cfg
+subnet: cczone-10.200.1.0-24
+	vnet gwout
+	gateway 10.200.1.1
+	snat 1
+
+subnet: cczone-10.221.1.0-24
+	vnet ccplat
+	gateway 10.221.1.1
+	snat 1
+
+-- lock: ls: cannot access '/etc/pve/sdn/.lock': No such file or directory
+ipam state: {"zones": {"cczone": {"subnets": {"10.200.1.0/24": {"ips": {"10.200.1.1": {"gateway": 1}, "10.200.1.50": {"mac": "BC:24:11:00:00:50"}}}}}, "claudam": {"subnets": {"10.221.1.0/24": {"ips": {"10.221.1.1": {"gateway": 1}}}}}}}
+== an address in ccplat's subnet now (what the access point's NIC would ask for)
++ POST /cluster/sdn/vnets/ccplat/ips {"ip": "10.221.1.3", "mac": "BC:24:11:00:00:03"}
+  FAILED after 0.1 s: 500 subnet '10.221.1.0/24' doesn't exist in IPAM DB {"message":"subnet '10.221.1.0/24' doesn't exist in IPAM DB\n","data":null}
+error: 500 subnet '10.221.1.0/24' doesn't exist in IPAM DB {"message":"subnet '10.221.1.0/24' doesn't exist in IPAM DB\n","data":null}
+ipam state: {"zones": {"cczone": {"subnets": {"10.200.1.0/24": {"ips": {"10.200.1.1": {"gateway": 1}, "10.200.1.50": {"mac": "BC:24:11:00:00:50"}}}}}, "claudam": {"subnets": {"10.221.1.0/24": {"ips": {"10.221.1.1": {"gateway": 1}}}}}}}

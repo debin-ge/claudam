@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { tenantMessage, tenantMessages } from "./tenantMessage";
+
+describe("tenantMessage", () => {
+  it("fills 09 §9.3 word for word, the login as it is", () => {
+    const text = tenantMessage({ knownHosts: "[192.0.2.10]:20007 ssh-ed25519 AAAAexample", login: "ssh -p 20007 aB3xQ9@192.0.2.10" });
+    expect(text).toBe(
+      [
+        "Your environment is ready.",
+        "",
+        "1. Add this line to ~/.ssh/known_hosts (it lets ssh verify the server the first time):",
+        "   [192.0.2.10]:20007 ssh-ed25519 AAAAexample",
+        "",
+        "2. Connect with:",
+        "   ssh -p 20007 aB3xQ9@192.0.2.10",
+        "",
+        "You are root on your own VM. This connection gives you a terminal only:",
+        "running a remote command, scp/sftp and port forwarding are not available.",
+        "Use git or curl inside the VM to fetch files.",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("with a generated key, saves the private key and logs in with -i, without the key itself (08 rule 5.18)", () => {
+    const a = { knownHosts: "[192.0.2.10]:20007 ssh-ed25519 AAAAexample", login: "ssh -p 20007 aB3xQ9@192.0.2.10", key: { source: "generated" } };
+    expect(tenantMessage(a, "aB3xQ9")).toBe(
+      [
+        "Your environment is ready.",
+        "",
+        "1. Save the private key I sent you separately as ~/.ssh/claudam-aB3xQ9 and run:",
+        "   chmod 600 ~/.ssh/claudam-aB3xQ9",
+        "",
+        "2. Add this line to ~/.ssh/known_hosts (it lets ssh verify the server the first time):",
+        "   [192.0.2.10]:20007 ssh-ed25519 AAAAexample",
+        "",
+        "3. Connect with:",
+        "   ssh -i ~/.ssh/claudam-aB3xQ9 -p 20007 aB3xQ9@192.0.2.10",
+        "",
+        "You are root on your own VM. This connection gives you a terminal only:",
+        "running a remote command, scp/sftp and port forwarding are not available.",
+        "Use git or curl inside the VM to fetch files.",
+        "",
+      ].join("\n"),
+    );
+    // A registered key, or no id: the plain text.
+    expect(tenantMessage({ ...a, key: { source: "registered" } }, "aB3xQ9")).not.toContain("-i ");
+    expect(tenantMessage(a)).not.toContain("-i ");
+  });
+
+    it("has nothing to send without both lines", () => {
+    expect(tenantMessage({ knownHosts: "x", login: "" })).toBeNull();
+    expect(tenantMessage({ login: "ssh x" })).toBeNull();
+    expect(tenantMessage(null)).toBeNull();
+  });
+
+  it("puts several under their ids, with why one is missing", () => {
+    const out = tenantMessages([
+      { tenant: "aB3xQ9", text: "T\n" },
+      { tenant: "dG7kLm", text: null, why: "access is Pending" },
+    ]);
+    expect(out).toBe("===== aB3xQ9 =====\nT\n\n===== dG7kLm =====\n(not ready: access is Pending)\n");
+  });
+});

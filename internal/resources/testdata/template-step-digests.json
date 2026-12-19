@@ -1,0 +1,32 @@
+{
+  "spec": {
+    "buildAddress": "10.200.1.9/24",
+    "image": {
+      "checksum": "sha512:c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+      "filename": "alpine-3.24.1-tiny.qcow2",
+      "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/cloud/generic_alpine-3.24.1-x86_64-bios-tiny-r0.qcow2"
+    },
+    "recipe": {
+      "singBox": {
+        "checksum": "sha256:b7d7d02a8a91e0173988acf345454e982feedb9d97a17e92eca787f17207dbee",
+        "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64-musl.tar.gz"
+      },
+      "version": 1
+    },
+    "role": "Gateway",
+    "sizes": {
+      "cores": 1,
+      "diskGiB": 2,
+      "memoryMiB": 512
+    },
+    "state": "Present",
+    "storage": "local",
+    "vmid": 19001
+  },
+  "digests": {
+    "BuildVMCreated": "sha256:ff264a81fc31484b04ae501265e2cce91d5e57e03e476201bcf496a7bfa60a80",
+    "ImageDownloaded": "sha256:b8f8459f55aeb5a3691656fa33ddc4d1d872cc49999ada3721d1cc6e307b61e1",
+    "Installed": "sha256:ff264a81fc31484b04ae501265e2cce91d5e57e03e476201bcf496a7bfa60a80",
+    "Sealed": "sha256:ff264a81fc31484b04ae501265e2cce91d5e57e03e476201bcf496a7bfa60a80"
+  }
+}

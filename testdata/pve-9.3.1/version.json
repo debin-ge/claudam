@@ -1,0 +1,11 @@
+{
+  "path": "/version",
+  "status": 200,
+  "body": {
+    "data": {
+      "release": "9.3",
+      "repoid": "4cbab754a7da645d",
+      "version": "9.3.1"
+    }
+  }
+}
