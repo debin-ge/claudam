@@ -327,6 +327,14 @@ make agent VERSION=$CLAUDAM_VERSION
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
+   **版本号已经是 GitHub 上的一个 Release 时**（M12-09 起，推到公开仓库 `main` 的每个提交都会发一个同名的 Release，第 13.1 节），agent 不在本机编，用那个 Release 包里的：一个版本名只登记一个摘要（03 第 5 节），而这台电脑（arm64）编出的 agent 和工作流（amd64）编的不一样（10 的 M12-09）；本机先按自己编的登记了，搬家后宿主机上的控制面拿到 Release 里那一份就拒收，这个版本也就装不上了。所以把上面的 `make agent` 换成下面这几条（只在你的电脑上，下载的东西放在一个新建的空目录里；`REPO` 和 `.local/deploy.env` 里的一样，第 13 节），再接着 `docker compose … up -d --build`：
+
+```bash
+d=$(mktemp -d) && gh release download "$CLAUDAM_VERSION" --repo "$REPO" -D "$d" && (cd "$d" && shasum -a 256 -c SHA256SUMS) && tar -xzf "$d/claudam-$CLAUDAM_VERSION-linux-amd64.tar.gz" -C "$d" "./agents/$CLAUDAM_VERSION/claudam-agent" && install -m 755 "$d/agents/$CLAUDAM_VERSION/claudam-agent" bin/linux-amd64/claudam-agent && rm -rf "$d"
+```
+
+   不在 `main` 上的本地版本（带 `-dirty` 的、开发分支上的）照旧 `make agent`：GitHub 上没有同名的 Release，不会撞。
+
 3. 核对：`GET /api/v1/status` 的 `controller.version` 是新的版本号；M9 起界面的状态栏两个版本一样。
 
 加了 `web` 之后的第一次（M9-03）：Compose 的网络变了（数据库挪进只有 claudam-control 连得到的内部网络，11 第 2.1 节），所以数据库和 claudam-control 的容器都会重建，数据在 `deploy/data/` 里不动；`web` 镜像构建时要连 npm 的登记处装依赖。核对时另在浏览器里打开 `http://claudam.localhost:7088`，能看到登录页。
@@ -760,3 +768,5 @@ make host-deploy VERSION=<版本>
 2026-12-18：实现 M12-07 时补第 13 节：`deploy.env` 加 `KEYS`，`HOST` 只写地址；加命令一览和「每步先看现状、断了重跑」的说法、部署锁；第 13.1 节加数据库 `MemoryMax` 的附加配置和 `/var/lib/claudam-web` 两行，写明 claudam-web 也读 `control.env`、claudam-control 对数据库用 `Wants=` 不用 `Requires=`；第 13.2 节命令补 `--save`；第 13.6 节第 1 步写明域名在宿主机上解析（本机的解析器可能是代理）、不许有 AAAA、agent 的证书对 `ca-agents.crt` 核，第 4 步改成实际的先后（先建组和用户、再下载发布包、再写数据库的配置，因为套接字的属组要先有、配置文件来自发布包）、导入在一个事务里、包按宿主机的架构取；第 13.7 节写明备份不成不升级、版本目录按最近用过的留、升级失败不自动退。
 
 2026-12-18：M11-07 按嵌套 PVE 的演练改：第 10.3 节接入点断网的时长改成从换网卡到再应用一次 SDN（04 第 15.4.1 节），「停住了」加 `BridgeNotRemoved` 和迁的途中重启过两行。
+
+2026-12-19：第 10 节第 2 步加：版本号已是 GitHub 上的 Release 时，agent 用 Release 包里的，不在本机编（同一个版本名只登记一个摘要，本机和工作流编的不一样）。
