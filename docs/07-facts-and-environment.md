@@ -861,6 +861,7 @@ M10-09（08 第 7.22 条）和 `lastTransitionTime` 的修复（`6877ba9`）上�
 | 装包中途被杀（`apt-get` 和 `dpkg` 一起杀掉） | `dpkg --audit` 报出半装的包；`dpkg --configure -a` 再 `apt-get install -f` 能补齐。补齐之后 `postgresql@17-main` 可能没在跑，要靠下一步的重启起来 |
 | 对一个失败后等着自动重启（`activating`/`auto-restart`）的单元 `systemctl start` | 这个任务直接以失败结束（"the control process exited with error code"），`current` 已经改指回去的版本也没起来（退回被拒之后改回新版本那一步）。部署器因此改成先 `reset-failed` 再 `restart`；改过之后的这一步**待核**（那一轮没跑完） |
 | 下载断在一半 | `curl` 以 92（HTTP/2 流没正常关）退出，不重试；临时目录随即删掉，版本目录不出现 |
+| 真机上的只读预检（`claudam-deploy check`，2026-12-19，`adf6052`） | 14 项全过，宿主机上什么都没改（输出里没有 `+` 开头的行）：SSH 主机密钥、节点名对得上；Debian 13（trixie）、amd64，要用的命令都在；宿主机上连 `127.0.0.1:9443` 和公网地址的 9443、经部署器的 SSH 转发连 9443，看到的都是 agent CA 签的证书；域名在宿主机上解析只有一条 A 指向宿主机、没有 AAAA；7080、443 没人占；`/opt/claudam` 不存在、没装 PostgreSQL；根分区剩近 400 GiB；时钟在同步。宿主机有 RSA、ECDSA、Ed25519 三把主机密钥，部署器（Go 的 SSH 客户端，缺省的先后）协商到的是 ECDSA 那把，`SSH_HOST_KEY` 要填它的指纹 | 真机实测 |
 
 ### 2.30 迁到新家族要用到的 PVE 行为（对照源码，2026-12-18）
 
@@ -1551,3 +1552,5 @@ echo "== smt: $(cat /sys/devices/system/cpu/smt/control 2>/dev/null)"
 2026-12-18：第 2.31 节记上改过的迁移（`1b6d151`）在嵌套 PVE 里重跑的结果（通过）：`ip -j link show` 的 `master` 那条待核的核过了；连续 ping 下网关一侧和租户网不断、接入点断到清理做完；应用之后重启时开机不建 `ccplat`、`startall` 任务在 VM 起不来时仍是 `TASK OK`、停着的接入点冷改网卡；`ccplat` 上挂着别的网卡时 `BridgeNotRemoved`、不应用；SDN 网桥的 MAC 跟着挂着的网卡变，接入点换过去后宿主机这一头的 MAC 是新的（接入点断链时清不清 ARP 缓存没核）。第 2.30 节热插一行注明冷改网卡实测过。
 
 2026-12-19：第 2.31 节加真机上的对象迁移：接入点断开不到 3 秒，迁后的核对和防火墙事务。
+
+2026-12-19：第 2.29 节加真机上的只读预检：14 项全过；部署器协商到 ECDSA 主机密钥。
