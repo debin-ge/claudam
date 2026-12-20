@@ -1,20 +1,43 @@
 // What the backup upload's form checks before sending (03 §4.2), the same
 // rules as claudam-control's (internal/control/backup/remote.go).
 import { describe, expect, it } from "vitest";
-import { checkRemote, emptyRemote, endpointProblem, firstRemoteProblem, fromRemote, remoteBody, type RemoteFields } from "./backupRemote";
+import { checkRemote, emptyRemote, endpointProblem, firstRemoteProblem, fromRemote, isPlainHTTP, remoteBody, type RemoteFields } from "./backupRemote";
 
 const good: RemoteFields = { ...emptyRemote, endpoint: "https://s3.example.com", bucket: "claudam-backups", accessKeyId: "AKIAIOSFODNN7EXAMPLE" };
 
+describe("isPlainHTTP", () => {
+  it("tells an http:// address from an https:// one", () => {
+    expect(isPlainHTTP("http://minio.example.com:9000")).toBe(true);
+    expect(isPlainHTTP("HTTP://minio.example.com")).toBe(true);
+    expect(isPlainHTTP("https://minio.example.com")).toBe(false);
+    expect(isPlainHTTP("")).toBe(false);
+  });
+});
+
 describe("endpointProblem", () => {
-  it("takes https://host[:port] with at most a trailing slash", () => {
-    for (const ok of ["https://s3.example.com", "https://s3.example.com/", "https://minio.example.com:9000", "HTTPS://s3.example.com", "https://[2001:db8::1]:9000", "https://192.0.2.10"])
+  it("takes https:// or http://host[:port] with at most a trailing slash", () => {
+    for (const ok of [
+      "https://s3.example.com",
+      "https://s3.example.com/",
+      "https://minio.example.com:9000",
+      "HTTPS://s3.example.com",
+      "https://[2001:db8::1]:9000",
+      "https://192.0.2.10",
+      "http://minio.example.com:9000",
+      "http://192.0.2.10:9000/",
+      "HTTP://s3.example.com",
+    ])
       expect(endpointProblem(ok), ok).toBeNull();
   });
 
   it("refuses another scheme, a path, a query, a fragment, user info, spaces and no host", () => {
     for (const bad of [
-      "http://s3.example.com",
+      "ftp://s3.example.com",
+      "s3://claudam-backups",
       "s3.example.com",
+      "http:s3.example.com",
+      "http://s3.example.com/bucket",
+      "http://key@example.com",
       "https:s3.example.com",
       "https:/s3.example.com",
       "https://",

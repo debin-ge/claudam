@@ -103,12 +103,15 @@ func invalidField(field, format string, args ...any) error {
 // normalize fills defaults and checks every field; it never echoes the
 // secret.
 func (in *RemoteInput) normalize() error {
+	// http is taken too (2026-12-20, 08 §2.16): the secret never goes on
+	// the wire and the body is signed chunk by chunk, but a man in the
+	// middle sees the object names and can fake a success.
 	u, err := url.Parse(in.Endpoint)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-		(u.Path != "" && u.Path != "/") {
-		return invalidField("endpoint", "endpoint must be https://<host>[:port] without a path")
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" ||
+		u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return invalidField("endpoint", "endpoint must be https://<host>[:port] or http://<host>[:port] without a path")
 	}
-	in.Endpoint = "https://" + u.Host
+	in.Endpoint = u.Scheme + "://" + u.Host
 	if in.Region == nil {
 		r := DefaultRegion
 		in.Region = &r
@@ -268,7 +271,7 @@ func (b *Backups) putObject(ctx context.Context, cfg *remoteConfig, object strin
 	}
 	tr := b.Transport
 	if tr == nil {
-		t, err := minio.DefaultTransport(true)
+		t, err := minio.DefaultTransport(u.Scheme == "https")
 		if err != nil {
 			return err
 		}
@@ -276,7 +279,7 @@ func (b *Backups) putObject(ctx context.Context, cfg *remoteConfig, object strin
 	}
 	cl, err := minio.New(u.Host, &minio.Options{
 		Creds:        credentials.NewStaticV4(cfg.AccessKeyID, cfg.secret, ""),
-		Secure:       true,
+		Secure:       u.Scheme == "https",
 		Region:       cfg.Region,
 		BucketLookup: lookup,
 		Transport:    tr,

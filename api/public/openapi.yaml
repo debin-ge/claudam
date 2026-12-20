@@ -61,7 +61,7 @@ components:
       additionalProperties: false
       required: [endpoint, bucket, accessKeyId]
       properties:
-        endpoint: {type: string, description: "https://host[:port], no path"}
+        endpoint: {type: string, description: "https://host[:port] or http://host[:port], no path"}
         region: {type: string, default: us-east-1}
         bucket: {type: string}
         prefix: {type: string, default: claudam/, description: empty or segments ending in /}

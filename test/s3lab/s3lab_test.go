@@ -333,6 +333,67 @@ func TestS3Lab(t *testing.T) {
 			t.Fatal("a secret reached an event, the log or a result")
 		}
 	}
+
+	// An http:// endpoint (2026-12-20, 08 §2.16): minio-go then sends the
+	// body with the streaming signature (aws-chunked). versitygw here only
+	// speaks TLS, so a relay takes plain TCP and passes the bytes on over
+	// TLS unchanged: the server checks the very request an http:// upload
+	// sends. The upload of the whole backup must land byte for byte.
+	plain := "http://" + plainRelay(t, loopback+":"+l.s3Port, l.certPool)
+	if _, err := backup.SaveRemote(ctx, db, k.Master, backup.RemoteInput{Endpoint: plain, Bucket: bucket, Prefix: &prefix,
+		PathStyle: &pathStyle, AccessKeyID: l.userKey, SecretAccessKey: &l.userSec}); err != nil {
+		t.Fatal(err)
+	}
+	b.Transport = nil // minio-go's own transport, as in claudam-control
+	if tr4, err := b.TestRemote(ctx, backup.RemoteInput{Endpoint: plain, Bucket: bucket, Prefix: &prefix,
+		PathStyle: &pathStyle, AccessKeyID: l.userKey}); err != nil || tr4.Result != "ok" {
+		t.Fatalf("connection test over http: %+v %v; log:\n%s", tr4, err, logs.String())
+	}
+	up, err := b.UploadLatest(ctx, true)
+	if err != nil || up == nil || up.Result != "ok" {
+		t.Fatalf("upload over http: %+v %v; log:\n%s", up, err, logs.String())
+	}
+	if out, err := l.aws(l.userKey, l.userSec, "s3", "cp", "s3:"+root+root+bucket+root+up.Object, root+"lab"+root+"plain.age"); err != nil {
+		t.Fatalf("download: %v %s", err, out)
+	}
+	got2, _ := os.ReadFile(filepath.Join(l.dir, "plain.age"))
+	if !bytes.Equal(got2, local) {
+		t.Fatalf("the object uploaded over http differs from the backup (%d bytes, want %d)", len(got2), len(local))
+	}
+	openBackup(t, got2, recovery)
+	t.Logf("over http: connection test ok, upload ok, %d bytes downloaded and opened", len(got2))
+}
+
+// plainRelay listens on loopback without TLS and passes every connection's
+// bytes on to target over TLS, unchanged; it returns its address.
+func plainRelay(t *testing.T, target string, roots *x509.CertPool) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", loopback+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				up, err := tls.Dial("tcp", target, &tls.Config{RootCAs: roots})
+				if err != nil {
+					return
+				}
+				defer up.Close()
+				done := make(chan struct{}, 2)
+				go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+				go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+				<-done
+			}()
+		}
+	}()
+	return ln.Addr().String()
 }
 
 func openBackup(t *testing.T, b []byte, id age.Identity) map[string][]byte {

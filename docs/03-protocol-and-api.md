@@ -291,7 +291,7 @@ POST /v1/agent/release/confirm           → Running
 | `GET /api/v1/actions/{id}` | 动作记录（控制面的副本，含 `Lost`） |
 | `POST /api/v1/system/backup` | 立即备份；返回文件路径、校验值、大小，加 `remote`：这一份的上传结果 `{object, result}`，没配置上传时为 `null` |
 | `GET /api/v1/system/backup-remote` | 备份上传到兼容 S3 的存储的配置：`{endpoint, region, bucket, prefix, pathStyle, accessKeyId, secretSet, version, updatedAt}`；不返回秘密访问密钥。没配置时为 `null`（08 第 2.16 条） |
-| `PUT /api/v1/system/backup-remote` | 正文 `{endpoint, region, bucket, prefix, pathStyle, accessKeyId, secretAccessKey}`：`endpoint` 只收 `https://` 开头、不带路径的地址；`region` 缺省 `us-east-1`；`prefix` 缺省 `claudam/`，空串或以 `/` 结尾；`secretAccessKey` 第一次必填，以后不给就沿用原来的。保存后在后台把本地最新一份成功的备份传上去。改了不用重启 |
+| `PUT /api/v1/system/backup-remote` | 正文 `{endpoint, region, bucket, prefix, pathStyle, accessKeyId, secretAccessKey}`：`endpoint` 收 `https://` 或 `http://` 开头（2026-12-20 起收 http：连的时候按协议决定加不加 TLS；经 http 时库用流式签名，每块内容的 sha256 进签名）、只写主机和端口、不带路径的地址；`region` 缺省 `us-east-1`；`prefix` 缺省 `claudam/`，空串或以 `/` 结尾；`secretAccessKey` 第一次必填，以后不给就沿用原来的。保存后在后台把本地最新一份成功的备份传上去。改了不用重启 |
 | `DELETE /api/v1/system/backup-remote?confirm=backup-remote` | 关掉上传，删掉配置（含密文）。存储桶里已有的对象不动 |
 | `POST /api/v1/system/backup-remote/test` | 测试连接（2026-12-19 加）：正文和 `PUT` 一样，同一套校验和缺省值；`secretAccessKey` 不给时用存着的那把（没配置过又不给是 400 `SchemaMissingField`）。按正文往 `<prefix>claudam-connection-test` 写一个固定内容的小对象（单个 `PUT`、带 `Content-MD5`），再 `HEAD` 读回大小，和备份上传同一段代码；每次覆盖同一个名字，不删。**不保存任何东西**：不改配置、不记事件。返回 200 `{result, object}`，`result` 的写法和备份记录的上传结果相同（`ok`，或 HTTP 状态加 S3 错误码、错误的第一行，不含秘密访问密钥）。最多等 30 秒，库的重试 1 次。同一时间只跑一个：另一个在跑时 409 `Conflict`（`details.reason` 为 `TestRunning`）。只读时 503 `ReadOnly` |
 | `POST /api/v1/system/takeover` | 正文 `{confirm: "takeover", reason}`。见第 3.7 节 |
@@ -672,3 +672,5 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 2026-12-18：审查后补：第 4.3 节 `migrate-objects` 在这台宿主机跑着接入、重装、试写探测、布局迁移时回 409（`details.reason` 为 `HostBusy`）；`migrate-layout` 在对象迁移收敛之前回 409。`firewall-apply` 在开始事务之前占住这台宿主机，和布局迁移不会同时起。
 
 2026-12-19：第 4.2 节加 `POST /api/v1/system/backup-remote/test`；第 4.9 节重新验证的范围加上备份上传的三个接口（它们从只认管理令牌改为第二档，11 第 6 节；方案 `proposals/backup-remote-ui.md`）。
+
+2026-12-20：第 4.2 节备份上传的 `endpoint` 也收 `http://`（08 第 2.16 条）。

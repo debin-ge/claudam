@@ -43,10 +43,11 @@ const prefixRe = /^([A-Za-z0-9!_.*'()-]+\/)*$/;
 const keyIdRe = /^[\x21-\x7e]{1,128}$/;
 const secretRe = /^[\x21-\x7e]{1,256}$/;
 
-/** https://host[:port], nothing else; a lone trailing "/" is taken (03 §4.2). */
+/** https://host[:port] or http://host[:port], nothing else; a lone trailing "/" is taken (03 §4.2). */
 export function endpointProblem(s: string): string | null {
-  const bad = "要以 https:// 开头，只写主机名和端口（如 https://s3.example.com:9000），不带路径、?、#、用户名";
-  if (!/^https:\/\//i.test(s) || /[\s?#\\]/.test(s)) return bad;
+  const bad = "要以 https:// 或 http:// 开头，只写主机名和端口（如 https://s3.example.com:9000），不带路径、?、#、用户名";
+  const scheme = /^(https?):\/\//i.exec(s);
+  if (!scheme || /[\s?#\\]/.test(s)) return bad;
   let u: URL;
   try {
     u = new URL(s);
@@ -55,12 +56,21 @@ export function endpointProblem(s: string): string | null {
   }
   // "https://host" and "https://host/" both parse to pathname "/"; a path is
   // anything after the authority beyond that one slash.
-  const rest = s.slice("https://".length);
+  const rest = s.slice(scheme[0].length);
   const slash = rest.indexOf("/");
   if (slash !== -1 && slash !== rest.length - 1) return bad;
-  if (u.protocol !== "https:" || u.hostname === "" || u.username !== "" || u.password !== "" || rest.includes("@")) return bad;
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.hostname === "" || u.username !== "" || u.password !== "" || rest.includes("@")) return bad;
   return null;
 }
+
+/** An http:// address: the upload goes in the clear (08 §2.16, 09 §8). */
+export function isPlainHTTP(endpoint: string): boolean {
+  return /^http:\/\//i.test(endpoint.trim());
+}
+
+/** What going over http means, shown wherever an http:// address is (11 §5 "系统"). */
+export const PLAIN_HTTP_RISK =
+  "明文 http：线路上看得到访问密钥 ID、对象名和大小，能改包的中间人可以假装上传成功；秘密访问密钥不上线路，备份内容本身是加密的，不会泄露（09 第 8 节）";
 
 /**
  * What is wrong with each field; a field missing from the answer is fine.

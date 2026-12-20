@@ -312,7 +312,7 @@ test("备份上传: configured on the page, tested, saved after typing backup-re
   await expect(secret).toHaveAttribute("type", "password");
   await expect(secret).toHaveAttribute("autocomplete", "new-password");
   await b.getByLabel("地址", { exact: true }).fill("https://minio.example.com:9000/bucket");
-  await expect(b).toContainText("要以 https:// 开头");
+  await expect(b).toContainText("要以 https:// 或 http:// 开头");
   await expect(b.getByRole("button", { name: "测试连接", exact: true })).toBeDisabled();
   await b.getByLabel("地址", { exact: true }).fill("https://minio.example.com:9000");
   await b.getByLabel("存储桶", { exact: true }).fill("claudam-backups");

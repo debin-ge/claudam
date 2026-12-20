@@ -28,6 +28,8 @@ import {
   emptyRemote,
   firstRemoteProblem,
   fromRemote,
+  isPlainHTTP,
+  PLAIN_HTTP_RISK,
   REMOTE_FIELDS,
   remoteBody,
   type RemoteField,
@@ -93,7 +95,13 @@ function RemoteFieldsView({ r }: { r: BackupRemote }) {
   return (
     <Fields
       rows={[
-        ["地址", <code className="font-mono break-all">{r.endpoint}</code>],
+        [
+          "地址",
+          <span>
+            <code className="font-mono break-all">{r.endpoint}</code>
+            {isPlainHTTP(r.endpoint ?? "") && <PlainHTTPRisk />}
+          </span>,
+        ],
         ["区域", <code className="font-mono">{r.region}</code>],
         ["存储桶", <code className="font-mono">{r.bucket}</code>],
         ["前缀", <code className="font-mono">{r.prefix}</code>],
@@ -258,7 +266,11 @@ function RemoteDialog({
       consequences={
         <ul className="list-disc pl-5">
           <li>保存后以后的每一份备份都传到这里，并马上在后台传最新一份</li>
-          <li>地址要能用 https:// 访问，证书要是公开信任的（控制面不加自定义的根证书）</li>
+          {isPlainHTTP(f.endpoint) ? (
+            <li className="text-warning-text">{PLAIN_HTTP_RISK}</li>
+          ) : (
+            <li>https:// 的地址，证书要是公开信任的（控制面不加自定义的根证书）；也可以用 http://，但那是明文</li>
+          )}
           <li>秘密访问密钥只写不读：保存后不再显示{firstTime ? "" : "；留空就沿用原来的"}</li>
           <li>
             「测试连接」按现在填的值写一个小的测试对象（<code className="font-mono">前缀 + claudam-connection-test</code>）再读回大小；不保存，不用输入 {CONFIRM_NAME}
@@ -282,8 +294,9 @@ function RemoteDialog({
           mono
           placeholder="https://s3.example.com"
           aria-invalid={bad("endpoint", f.endpoint !== "") ? true : undefined}
-          hint={<Hint bad={bad("endpoint", f.endpoint !== "")}>https://主机[:端口]，不带路径</Hint>}
+          hint={<Hint bad={bad("endpoint", f.endpoint !== "")}>https://主机[:端口] 或 http://主机[:端口]，不带路径</Hint>}
         />
+        {isPlainHTTP(f.endpoint) && <PlainHTTPRisk />}
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField
             label="区域"
@@ -353,6 +366,15 @@ function RemoteDialog({
         />
       </div>
     </ConfirmDialog>
+  );
+}
+
+/** The risk of an http:// address, as text (11 §5 "系统"). */
+function PlainHTTPRisk() {
+  return (
+    <p className="mt-1 text-xs text-warning-text" data-testid="plain-http-risk">
+      {PLAIN_HTTP_RISK}
+    </p>
   );
 }
 

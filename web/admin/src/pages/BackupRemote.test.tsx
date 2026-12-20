@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setReauthHandler } from "../api/client";
 import { ReauthDialog, createReauthPrompt } from "../components/ReauthDialog";
 import { answer, encodeReply, hostile, scenarios, type Reply, type Scenario } from "../fixtures/scenarios";
+import { backupRemote } from "../fixtures/system";
 import { BackupRemoteSection } from "./BackupRemote";
 
 // AWS's documented example key pair, never in src/fixtures/.
@@ -111,15 +112,15 @@ describe("BackupRemoteSection", () => {
     page();
     const b = await openNew(sent);
     fireEvent.change(confirmField(b), { target: { value: "backup-remote" } });
-    for (const bad of ["http://minio.example.com", "https://minio.example.com/bucket", "https://minio.example.com?x=1", "https://user@example.com", "minio.example.com", "https:minio.example.com"]) {
+    for (const bad of ["ftp://minio.example.com", "https://minio.example.com/bucket", "https://minio.example.com?x=1", "https://user@example.com", "minio.example.com", "https:minio.example.com"]) {
       type(b, "地址", bad);
-      expect(under(b, "地址"), bad).toContain("要以 https:// 开头");
+      expect(under(b, "地址"), bad).toContain("要以 https:// 或 http:// 开头");
       expect(button(b, "保存").disabled, bad).toBe(true);
       expect(button(b, "测试连接").disabled, bad).toBe(true);
       fireEvent.submit(b);
     }
     type(b, "地址", "https://minio.example.com:9000/");
-    expect(under(b, "地址")).not.toContain("要以 https:// 开头");
+    expect(under(b, "地址")).not.toContain("要以 https:// 或 http:// 开头");
     for (const bad of ["claudam", "/claudam/", "a//", "a/../"]) {
       type(b, "前缀", bad);
       expect(under(b, "前缀"), bad).toContain("以 / 结尾的几段");
@@ -139,6 +140,30 @@ describe("BackupRemoteSection", () => {
     fireEvent.click(button(b, "测试连接"));
     fireEvent.submit(b);
     expect(writes(sent)).toEqual([]);
+  });
+
+  it("takes an http:// address and says what going in the clear means, in the form, the box and the section", async () => {
+    const sent = serve(scenarios.backupRemoteOff);
+    page();
+    const b = await openNew(sent);
+    expect(within(b).queryByTestId("plain-http-risk")).toBeNull();
+    expect(b.textContent).not.toContain("明文 http：");
+    type(b, "地址", "http://minio.example.com:9000");
+    expect(under(b, "地址")).not.toContain("要以 https:// 或 http:// 开头");
+    expect(within(b).getByTestId("plain-http-risk").textContent).toContain("能改包的中间人可以假装上传成功");
+    expect(b.textContent).toContain("秘密访问密钥不上线路");
+    fireEvent.change(confirmField(b), { target: { value: "backup-remote" } });
+    expect(button(b, "保存").disabled).toBe(false);
+    expect(button(b, "测试连接").disabled).toBe(false);
+    fireEvent.click(button(b, "测试连接"));
+    await waitFor(() => expect(writes(sent).map((w) => w.line)).toEqual(["POST /api/v1/system/backup-remote/test"]));
+    expect(writes(sent)[0]!.body).toMatchObject({ endpoint: "http://minio.example.com:9000" });
+  });
+
+  it("marks a stored http:// address in the section", async () => {
+    serve(scenarios.followUp, { "GET /api/v1/system/backup-remote": { status: 200, body: { ...backupRemote, endpoint: "http://minio.example.com:9000" } } });
+    page();
+    expect((await screen.findByTestId("plain-http-risk")).textContent).toContain("明文 http");
   });
 
   it("tests with the values as typed: a refusal says nothing was saved, then ok names the object; the secret stays", async () => {

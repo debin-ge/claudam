@@ -47,6 +47,9 @@ type fakeS3 struct {
 	hang chan struct{}
 	// arrived counts requests as they come in, before hang holds them.
 	arrived atomic.Int32
+	// streamed counts PUTs that came with the streaming signature
+	// (aws-chunked): what minio-go sends over plain http.
+	streamed int
 }
 
 func newFakeS3(t *testing.T) *fakeS3 {
@@ -54,6 +57,40 @@ func newFakeS3(t *testing.T) *fakeS3 {
 	f.srv = httptest.NewTLSServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
+}
+
+// newPlainFakeS3 is newFakeS3 without TLS, for http:// endpoints.
+func newPlainFakeS3(t *testing.T) *fakeS3 {
+	f := &fakeS3{objects: map[string][]byte{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// unchunk decodes an aws-chunked body ("<hex size>;chunk-signature=<sig>
+// CRLF data CRLF ... 0;chunk-signature=<sig> CRLF CRLF"); nil when it is
+// not one. Every chunk must carry a signature.
+func unchunk(b []byte) []byte {
+	out := []byte{}
+	for {
+		line, rest, ok := strings.Cut(string(b), "\r\n")
+		if !ok {
+			return nil
+		}
+		size, sig, ok := strings.Cut(line, ";chunk-signature=")
+		if !ok || len(sig) != 64 {
+			return nil
+		}
+		var n int
+		if _, err := fmt.Sscanf(size, "%x", &n); err != nil || n < 0 || n+2 > len(rest) {
+			return nil
+		}
+		if n == 0 {
+			return out
+		}
+		out = append(out, rest[:n]...)
+		b = []byte(rest[n+2:])
+	}
 }
 
 func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +110,13 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPut:
 		body, _ := io.ReadAll(r.Body)
+		if r.Header.Get("X-Amz-Content-Sha256") == "STREAMING-AWS4-HMAC-SHA256-PAYLOAD" {
+			f.streamed++
+			if body = unchunk(body); body == nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
 		if f.failStatus != 0 {
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(f.failStatus)
@@ -108,7 +152,9 @@ func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (f *fakeS3) host() string { return strings.TrimPrefix(f.srv.URL, "https://") }
+func (f *fakeS3) host() string {
+	return strings.TrimPrefix(strings.TrimPrefix(f.srv.URL, "https://"), "http://")
+}
 
 func (f *fakeS3) methods() []string {
 	f.mu.Lock()
@@ -123,6 +169,16 @@ func (f *fakeS3) methods() []string {
 
 // newRemoteEnv is newEnv with uploads wired to f.
 func newRemoteEnv(t *testing.T, f *fakeS3) *env {
+	if f.srv.TLS == nil {
+		e := newEnv(t)
+		e.b.Vault = e.keys.Master
+		addr := f.host()
+		e.b.Transport = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		}}
+		return e
+	}
 	e := newEnv(t)
 	e.b.Vault = e.keys.Master
 	// Virtual-hosted requests go to <bucket>.127.0.0.1:<port>; dial the
@@ -377,7 +433,7 @@ func TestBackupRemoteConfig(t *testing.T) {
 		in    backup.RemoteInput
 		field string
 	}{
-		{backup.RemoteInput{Endpoint: "http://" + f.host(), Bucket: "b-1x", AccessKeyID: "k"}, "endpoint"},
+		{backup.RemoteInput{Endpoint: "ftp://" + f.host(), Bucket: "b-1x", AccessKeyID: "k"}, "endpoint"},
 		{backup.RemoteInput{Endpoint: "https://" + f.host() + "/x", Bucket: "b-1x", AccessKeyID: "k"}, "endpoint"},
 		{backup.RemoteInput{Endpoint: "https://u:p@" + f.host(), Bucket: "b-1x", AccessKeyID: "k"}, "endpoint"},
 		{backup.RemoteInput{Endpoint: "https://" + f.host(), Bucket: "B_x", AccessKeyID: "k"}, "bucket"},
@@ -480,9 +536,9 @@ func TestBackupRemoteTest(t *testing.T) {
 		t.Fatalf("refused: %+v %v", res, err)
 	}
 	// Invalid input is an error, as for PUT.
-	if _, err := e.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "http://" + f.host(), Bucket: "claudam-backups",
+	if _, err := e.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "https://" + f.host() + "/path", Bucket: "claudam-backups",
 		AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)}); !isCode(err, resources.CodeSchemaInvalidValue, "endpoint") {
-		t.Fatalf("http endpoint: %v", err)
+		t.Fatalf("endpoint with a path: %v", err)
 	}
 	if e.remoteRow() != before {
 		t.Fatalf("a test changed the stored row: %s, was %s", e.remoteRow(), before)
@@ -525,4 +581,49 @@ func TestBackupRemoteTest(t *testing.T) {
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("hang took %s", d)
 	}
+}
+
+// An http:// endpoint (2026-12-20, 08 §2.16): no TLS, the body goes with
+// the streaming signature and still matches its Content-MD5; uploads and
+// the connection test both succeed. The scheme is kept as saved.
+func TestBackupUploadPlainHTTP(t *testing.T) {
+	ctx := context.Background()
+	f := newPlainFakeS3(t)
+	e := newRemoteEnv(t, f)
+	r, err := backup.SaveRemote(ctx, e.db, e.keys.Master, backup.RemoteInput{
+		Endpoint: "HTTP://" + f.host() + "/", Bucket: "claudam-backups", PathStyle: boolp(true),
+		AccessKeyID: testKeyID, SecretAccessKey: str(testSecret),
+	})
+	if err != nil || r.Endpoint != "http://"+f.host() {
+		t.Fatalf("saved %+v %v", r, err)
+	}
+	res, err := e.b.Once(ctx)
+	if err != nil || res.Remote == nil || res.Remote.Result != "ok" {
+		t.Fatalf("upload %+v %v", res, err)
+	}
+	local, _ := os.ReadFile(res.Path)
+	if got := f.objects[f.host()+" /claudam-backups/"+res.Remote.Object]; string(got) != string(local) {
+		t.Fatalf("stored %d bytes, the backup has %d", len(got), len(local))
+	}
+	tr, err := e.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "http://" + f.host(), Bucket: "claudam-backups",
+		PathStyle: boolp(true), AccessKeyID: testKeyID})
+	if err != nil || tr.Result != "ok" {
+		t.Fatalf("test %+v %v", tr, err)
+	}
+	if f.streamed != 2 {
+		t.Fatalf("%d of the PUTs had the streaming signature, want 2", f.streamed)
+	}
+	for _, a := range f.auth {
+		if strings.Contains(a, testSecret) {
+			t.Fatal("the secret on the wire")
+		}
+	}
+	// Other schemes stay refused.
+	for _, ep := range []string{"ftp://" + f.host(), "s3://claudam-backups", f.host()} {
+		if _, err := e.b.TestRemote(ctx, backup.RemoteInput{Endpoint: ep, Bucket: "claudam-backups",
+			AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)}); !isCode(err, resources.CodeSchemaInvalidValue, "endpoint") {
+			t.Fatalf("%s: %v", ep, err)
+		}
+	}
+	e.noSecret("")
 }

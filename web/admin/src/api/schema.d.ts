@@ -3281,7 +3281,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         BackupRemoteInput: {
-            /** @description https://host[:port], no path */
+            /** @description https://host[:port] or http://host[:port], no path */
             endpoint: string;
             /** @default us-east-1 */
             region: string;
