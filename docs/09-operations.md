@@ -192,10 +192,10 @@ A、B、C 同时断的情况只有最后一行。A 和 B 用的凭据都在你�
 **上传到兼容 S3 的存储（2026-12-16 加，08 第 2.16 条）。** 都在你的电脑上经接口做，不碰宿主机。
 
 1. 在服务商那边：建一个只给备份用的私有存储桶；建一把只能写入和读取这个桶的访问密钥（AWS 的写法是 `s3:PutObject`、`s3:GetObject`），不给删除和列目录；给桶设生命周期规则（比如 90 天后删除），要防误删可以再开对象锁。claudam-control 不删远端的对象。
-2. 配置：`PUT /api/v1/system/backup-remote`（03 第 4.2 节）。秘密访问密钥只写不读，之后只改别的项时可以不再给它。保存后马上在后台把最新一份备份传上去。
+2. 配置：在管理界面的系统页「备份上传」点「配置…」，先「测试连接」，再保存（2026-12-19 起；要 5 分钟内输过一次性码）；或用管理令牌调 `PUT /api/v1/system/backup-remote`（03 第 4.2 节）。测试连接按填的值传一个小的测试文件 `<前缀>claudam-connection-test` 再读回，不保存；这个文件每次覆盖，按桶的生命周期过期。秘密访问密钥只写不读，之后只改别的项时可以不再给它。保存后马上在后台把最新一份备份传上去。
 3. 核对：`GET /api/v1/status` 的 `backup.remote`，事件 `CP_BACKUP_UPLOADED`。失败是严重事件 `CP_BACKUP_UPLOAD_FAILED`，之后每小时补传最新一份。
 4. 恢复时先从存储桶把文件下载下来（服务商的网页、`aws s3 cp`、`rclone` 都行），再照下面的命令解开。
-5. 关掉：`DELETE /api/v1/system/backup-remote?confirm=backup-remote`。桶里已有的对象不动。
+5. 关掉：系统页的「关掉上传…」，或 `DELETE /api/v1/system/backup-remote?confirm=backup-remote`。桶里已有的对象不动。
 
 配置存在数据库里，所以从备份恢复、接管之后，上传跟着恢复；只读时不上传。
 
@@ -781,3 +781,5 @@ make host-deploy VERSION=<版本>
 2026-12-19：第 13.5 节加开 443 之后怎么核对（真机上做过）。
 
 2026-12-19：第 13 节 `SSH_HOST_KEY` 写明填 ECDSA 那把主机密钥的指纹。
+
+2026-12-19：第 8 节备份上传可以在界面里配置、测试连接、关掉（方案 `proposals/backup-remote-ui.md`）。

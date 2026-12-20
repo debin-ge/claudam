@@ -1069,7 +1069,7 @@ export interface paths {
                 };
             };
         };
-        /** Set the backup upload configuration (03 4.2); secretAccessKey is required the first time and kept when absent */
+        /** Set the backup upload configuration (03 4.2); secretAccessKey is required the first time and kept when absent. Sessions - tier 2 with reauthentication (11 §6) */
         put: {
             parameters: {
                 query?: never;
@@ -1079,22 +1079,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        /** @description https://host[:port], no path */
-                        endpoint: string;
-                        /** @default us-east-1 */
-                        region?: string;
-                        bucket: string;
-                        /**
-                         * @description empty or segments ending in /
-                         * @default claudam/
-                         */
-                        prefix?: string;
-                        /** @default false */
-                        pathStyle?: boolean;
-                        accessKeyId: string;
-                        secretAccessKey?: string;
-                    };
+                    "application/json": components["schemas"]["BackupRemoteInput"];
                 };
             };
             responses: {
@@ -1112,7 +1097,7 @@ export interface paths {
             };
         };
         post?: never;
-        /** Turn backup uploads off; objects in the bucket stay */
+        /** Turn backup uploads off; objects in the bucket stay. Sessions - tier 2 with reauthentication (11 §6) */
         delete: {
             parameters: {
                 query: {
@@ -1136,6 +1121,52 @@ export interface paths {
                 503: components["responses"]["Error"];
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup-remote/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test a backup upload configuration without saving it (03 4.2) - writes <prefix>claudam-connection-test and reads its size back; an absent secretAccessKey is the stored one. Sessions - tier 2 with reauthentication (11 §6) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupRemoteInput"];
+                };
+            };
+            responses: {
+                /** @description The storage's answer; result is ok or the failure, written like an upload result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            object: string;
+                            result: string;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3249,6 +3280,22 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        BackupRemoteInput: {
+            /** @description https://host[:port], no path */
+            endpoint: string;
+            /** @default us-east-1 */
+            region: string;
+            bucket: string;
+            /**
+             * @description empty or segments ending in /
+             * @default claudam/
+             */
+            prefix: string;
+            /** @default false */
+            pathStyle: boolean;
+            accessKeyId: string;
+            secretAccessKey?: string;
+        };
         BackupRemote: {
             endpoint?: string;
             region?: string;

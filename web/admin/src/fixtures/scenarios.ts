@@ -10,7 +10,7 @@ import { accessPoint, host1, host2, hosts, templates } from "./hosts";
 import { actionAt, actionRef, second, tier1, tier2, tier3 } from "./operations";
 import { proxies } from "./proxies";
 import { softwareFull, softwareList } from "./software";
-import { artifacts, backupRemote, brief, events, operator, status, whoami } from "./system";
+import { artifacts, backupRemote, backupRemoteNew, brief, events, operator, remoteTestOK, remoteTestRefused, status, whoami } from "./system";
 import { allTenants, longHistoryEntries, readyWithKey, tenantList } from "./tenants";
 
 // Imported from here by the tests and e2e/.
@@ -143,6 +143,8 @@ export const scenarios = {
       }),
       "PATCH /api/v1/tenants/sWiNst": err(409, "Conflict", "the agent on metal-test01 is at schema revision 2; install items need 3", { reason: "AgentTooOld" }),
       "POST /api/v1/tenants/aB3xQ9/actions/reset-work": err(400, "SchemaInvalidValue", "software: no install item old-tool", { field: "software", unknown: ["old-tool"] }),
+      "PUT /api/v1/system/backup-remote": err(400, "SchemaInvalidValue", "bucket: Bucket name contains invalid characters", { field: "bucket" }),
+      "POST /api/v1/system/backup-remote/test": err(400, "SchemaInvalidValue", "bucket: Bucket name contains invalid characters", { field: "bucket" }),
     },
   },
   createAccessPoint: {
@@ -197,6 +199,20 @@ export const scenarios = {
       "POST /api/v1/session": err(403, "Forbidden", "log in on the web admin's address; on a local name use POST /api/v1/session/read with the admin token", {
         reason: "PublicHostOnly",
       }),
+    },
+  },
+  backupRemoteOff: {
+    title: "备份上传没配置：在界面上配置，测试连接先被拒、再通过，保存时要重新验证（11 第 3.7 节）",
+    routes: {
+      ...operateReads,
+      "GET /api/v1/system/backup-remote": ok(null),
+      "GET /api/v1/status": ok({ ...status, backup: { ...status.backup, remote: { configured: false, lastAt: null, lastResult: null, lastObject: null } } }),
+      "POST /api/v1/system/backup-remote/test": [ok(remoteTestRefused), ok(remoteTestOK)],
+      "PUT /api/v1/system/backup-remote": [
+        err(403, "Forbidden", "enter a one-time code again: POST /api/v1/session/reauth", { reason: "ReauthRequired" }),
+        ok(backupRemoteNew),
+      ],
+      "POST /api/v1/session/reauth": ok({ session: { ...operator.session, reauthUntil: ago(-5) } }),
     },
   },
   reauth: {

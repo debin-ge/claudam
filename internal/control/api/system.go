@@ -37,6 +37,7 @@ func (s *Server) routesSystem() {
 	s.handle("GET /api/v1/system/backup-remote", s.getBackupRemote)
 	s.handle("PUT /api/v1/system/backup-remote", s.putBackupRemote)
 	s.handle("DELETE /api/v1/system/backup-remote", s.deleteBackupRemote)
+	s.handle("POST /api/v1/system/backup-remote/test", s.testBackupRemote)
 	s.handle("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) error {
 		var v any
 		if err := yaml.Unmarshal(apidoc.Public, &v); err != nil {
@@ -432,6 +433,24 @@ func (s *Server) putBackupRemote(w http.ResponseWriter, r *http.Request) error {
 }
 
 // deleteBackupRemote turns uploads off (03 §4.2); the bucket is untouched.
+// testBackupRemote writes the fixed test object with the given settings
+// and reads it back, saving nothing (03 §4.2). A failure on the storage
+// side is a 200 with the result.
+func (s *Server) testBackupRemote(w http.ResponseWriter, r *http.Request) error {
+	if s.Backups == nil {
+		return Errorf(http.StatusServiceUnavailable, resources.CodeInternal, "backups are not configured")
+	}
+	var in backup.RemoteInput
+	if err := DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	res, err := s.Backups.TestRemote(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return OK(w, res)
+}
+
 func (s *Server) deleteBackupRemote(w http.ResponseWriter, r *http.Request) error {
 	if err := RequireConfirm(r.URL.Query().Get("confirm"), "backup-remote"); err != nil {
 		return err

@@ -8,7 +8,7 @@ import { hostSpec } from "./hosts";
 import { proxies } from "./proxies";
 import { secondBatch } from "./secondbatch";
 import { softwareFull, withoutScript } from "./software";
-import { events, whoami } from "./system";
+import { backupRemoteChanged, events, remoteTestOK, whoami } from "./system";
 import { readyWithKey } from "./tenants";
 
 export const actionRef: ActionRef = { actionId: "act-0001", state: "Pending" };
@@ -78,6 +78,10 @@ export const tier2: Record<string, Reply | Reply[]> = {
   },
   "PUT /api/v1/software/node": ok({ ...withoutScript(softwareFull[0]!), revision: 4, scriptSha256: fakeSha("node", 4), updatedAt: NOW }),
   "DELETE /api/v1/software/meridian?confirm=meridian": { status: 204 },
+  // The backup upload (second tier with reauthentication since 2026-12-19).
+  "PUT /api/v1/system/backup-remote": ok(backupRemoteChanged),
+  "POST /api/v1/system/backup-remote/test": ok(remoteTestOK),
+  "DELETE /api/v1/system/backup-remote?confirm=backup-remote": { status: 200 },
 };
 
 /** Every third-tier change answering as claudam-control does when it takes it (11 §6). */

@@ -162,6 +162,11 @@ var allowList = map[string]allowRow{
 	"POST /api/v1/hosts/{h}/actions/allow-bulk-delete":      fixed(Tier2),
 	"PUT /api/v1/software/{name}":                           fixed(Tier2),
 	"DELETE /api/v1/software/{name}":                        fixed(Tier2),
+	// Backup uploads in the web admin (2026-12-19, 11 §6): the settings
+	// carry the bucket's secret, so each wants a fresh code.
+	"PUT /api/v1/system/backup-remote":       reauth(Tier2),
+	"DELETE /api/v1/system/backup-remote":    reauth(Tier2),
+	"POST /api/v1/system/backup-remote/test": reauth(Tier2),
 
 	// Tier 3.
 	"PATCH /api/v1/hosts/{h}/config":                  fixed(Tier3),
@@ -180,8 +185,6 @@ var allowList = map[string]allowRow{
 	"POST /api/v1/hosts/{h}/actions/probe-trial":          fixed(TierAdminOnly),
 	"POST /api/v1/system/takeover":                        fixed(TierAdminOnly),
 	"POST /api/v1/hosts/{h}/resources/{kind}/{name}/held": fixed(TierAdminOnly),
-	"PUT /api/v1/system/backup-remote":                    fixed(TierAdminOnly),
-	"DELETE /api/v1/system/backup-remote":                 fixed(TierAdminOnly),
 }
 
 // patchTenantTier: changing the proxy is tier 2 (the old proxy is never

@@ -144,8 +144,14 @@ type Backups struct {
 	// Transport carries the uploads; nil is minio-go's default, which
 	// honours HTTPS_PROXY. Tests trust their own TLS server through it.
 	Transport http.RoundTripper
+	// TestTimeout bounds one connection test; zero is 30 seconds
+	// (03 §4.2). Tests shorten it.
+	TestTimeout time.Duration
 
 	mu sync.Mutex
+	// testMu lets one connection test run at a time (each may wait the
+	// whole TestTimeout on an outbound connection).
+	testMu sync.Mutex
 }
 
 func (b *Backups) now() time.Time {

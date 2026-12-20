@@ -46,6 +46,30 @@ export const backupRemote: BackupRemote = {
   lastObject: null,
 };
 
+/**
+ * The backup upload as saved from the page (proposals/backup-remote-ui.md):
+ * a change of the one above, and a first configuration on a MinIO with the
+ * path style. Public example values only; the secret is never in an answer.
+ */
+export const backupRemoteChanged: BackupRemote = { ...backupRemote, bucket: "claudam-backups-2", version: 3, updatedAt: ago(0) };
+export const backupRemoteNew: BackupRemote = {
+  endpoint: "https://minio.example.com:9000",
+  region: "us-east-1",
+  bucket: "claudam-backups",
+  prefix: "claudam/",
+  pathStyle: true,
+  accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+  secretSet: true,
+  version: 1,
+  updatedAt: ago(0),
+  lastAt: null,
+  lastResult: null,
+  lastObject: null,
+};
+/** POST …/backup-remote/test: the storage took the object, or refused it (written like an upload result). */
+export const remoteTestOK = { object: "claudam/claudam-connection-test", result: "ok" };
+export const remoteTestRefused = { object: "claudam/claudam-connection-test", result: `403 AccessDenied ${hostile}` };
+
 const byPhase: Record<string, number> = {};
 for (const t of allTenants) byPhase[t.phase ?? ""] = (byPhase[t.phase ?? ""] ?? 0) + 1;
 const byState: Record<string, number> = {};

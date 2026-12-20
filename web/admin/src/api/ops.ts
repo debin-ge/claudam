@@ -25,6 +25,9 @@ export type DefaultTemplates = JSONBody<"/api/v1/hosts/{h}/default-templates", "
 export type BackupAnswer = JSONAnswer<"/api/v1/system/backup", "post", 200>;
 export type SoftwareBody = JSONBody<"/api/v1/software/{name}", "put">;
 export type SoftwareAnswer = JSONAnswer<"/api/v1/software/{name}", "put", 200>;
+export type BackupRemoteBody = JSONBody<"/api/v1/system/backup-remote", "put">;
+export type BackupRemoteAnswer = JSONAnswer<"/api/v1/system/backup-remote", "put", 200>;
+export type BackupRemoteTestAnswer = JSONAnswer<"/api/v1/system/backup-remote/test", "post", 200>;
 
 /** 202 of every action route: follow it at GET /api/v1/actions/{id}. */
 export interface ActionAnswer {
@@ -193,6 +196,20 @@ export const deleteTemplate = (name: string, host: string) =>
 export const putSoftware = (name: string, body: SoftwareBody) => request<SoftwareAnswer>("PUT", `/api/v1/software/${e(name)}`, { body });
 
 export const deleteSoftware = (name: string, confirm: string) => request<void>("DELETE", `/api/v1/software/${e(name)}?confirm=${e(confirm)}`);
+
+// The backup upload (03 §4.2; second tier with reauthentication, 11 §6).
+// The body may carry the secret access key: these are plain requests, not
+// react-query mutations, so it is kept in no cache (11 §5 "系统"). An
+// absent secretAccessKey keeps (PUT) or uses (test) the stored one.
+
+/** Saves the configuration; the newest backup is then uploaded in the background. */
+export const putBackupRemote = (body: BackupRemoteBody) => request<BackupRemoteAnswer>("PUT", "/api/v1/system/backup-remote", { body });
+
+/** Writes the fixed test object and reads it back; saves nothing. A storage failure is a 200 with the result. */
+export const testBackupRemote = (body: BackupRemoteBody) => request<BackupRemoteTestAnswer>("POST", "/api/v1/system/backup-remote/test", { body });
+
+/** Turns uploads off; the objects in the bucket stay. */
+export const deleteBackupRemote = (confirm: string) => request<void>("DELETE", `/api/v1/system/backup-remote?confirm=${e(confirm)}`);
 
 // ---------- the third tier ----------
 // The host name is typed for each (components/confirm.tsx), also where the

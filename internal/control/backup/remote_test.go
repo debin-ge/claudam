@@ -15,7 +15,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"claudam/internal/control/backup"
 	"claudam/internal/resources"
@@ -40,6 +42,11 @@ type fakeS3 struct {
 	// shortHead reports one byte less on HEAD.
 	shortHead bool
 	auth      []string
+	// hang holds every request until it is closed or the client gives
+	// up; set before the first request.
+	hang chan struct{}
+	// arrived counts requests as they come in, before hang holds them.
+	arrived atomic.Int32
 }
 
 func newFakeS3(t *testing.T) *fakeS3 {
@@ -50,6 +57,14 @@ func newFakeS3(t *testing.T) *fakeS3 {
 }
 
 func (f *fakeS3) serve(w http.ResponseWriter, r *http.Request) {
+	f.arrived.Add(1)
+	if f.hang != nil {
+		select {
+		case <-f.hang:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := r.Host + " " + r.URL.Path
@@ -393,4 +408,121 @@ func TestBackupRemoteConfig(t *testing.T) {
 func isCode(err error, code, field string) bool {
 	var re *resources.Error
 	return errors.As(err, &re) && re.Code == code && re.Details["field"] == field
+}
+
+// remoteRow is the stored configuration's version and last result, to
+// show that a connection test leaves them alone.
+func (e *env) remoteRow() string {
+	e.t.Helper()
+	var v int64
+	var last *string
+	err := e.db.Pool.QueryRow(context.Background(), `SELECT version, last_result FROM backup_remote`).Scan(&v, &last)
+	if err != nil {
+		return "none"
+	}
+	if last == nil {
+		return fmt.Sprintf("%d <nil>", v)
+	}
+	return fmt.Sprintf("%d %s", v, *last)
+}
+
+// A connection test writes the fixed object under the given prefix and
+// reads it back through the upload code; it stores nothing and records
+// no event (03 §4.2). An absent secret is the stored one.
+func TestBackupRemoteTest(t *testing.T) {
+	ctx := context.Background()
+	for _, pathStyle := range []bool{false, true} {
+		f := newFakeS3(t)
+		e := newRemoteEnv(t, f)
+		in := backup.RemoteInput{Endpoint: "https://" + f.host(), Bucket: "claudam-backups", Prefix: str("site-b/"),
+			PathStyle: boolp(pathStyle), AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)}
+		res, err := e.b.TestRemote(ctx, in)
+		if err != nil || res.Result != "ok" || res.Object != "site-b/claudam-connection-test" {
+			t.Fatalf("pathStyle %v: %+v %v", pathStyle, res, err)
+		}
+		want := f.host() + " /claudam-backups/site-b/claudam-connection-test"
+		if !pathStyle {
+			want = "claudam-backups." + f.host() + " /site-b/claudam-connection-test"
+		}
+		if got := string(f.objects[want]); got != "claudam connection test\n" {
+			t.Fatalf("pathStyle %v: object %q in %v", pathStyle, got, f.reqs)
+		}
+		if m := strings.Join(f.methods(), " "); m != "PUT HEAD" {
+			t.Fatalf("requests %s", m)
+		}
+		if e.remoteRow() != "none" {
+			t.Fatal("a test saved the configuration")
+		}
+		// No secret and nothing stored: the field is missing.
+		in.SecretAccessKey = nil
+		if _, err := e.b.TestRemote(ctx, in); !isCode(err, resources.CodeSchemaMissingField, "secretAccessKey") {
+			t.Fatalf("no secret, none stored: %v", err)
+		}
+	}
+
+	f := newFakeS3(t)
+	e := newRemoteEnv(t, f)
+	e.configure(f, true)
+	before := e.remoteRow()
+	// The stored secret signs a test that leaves it out.
+	in := backup.RemoteInput{Endpoint: "https://" + f.host(), Bucket: "other-bucket", PathStyle: boolp(true), AccessKeyID: testKeyID}
+	res, err := e.b.TestRemote(ctx, in)
+	if err != nil || res.Result != "ok" || res.Object != "claudam/claudam-connection-test" {
+		t.Fatalf("stored secret: %+v %v", res, err)
+	}
+	if _, ok := f.objects[f.host()+" /other-bucket/claudam/claudam-connection-test"]; !ok {
+		t.Fatalf("not written to the tested bucket: %v", f.reqs)
+	}
+	// A refusal is a result, without the secret.
+	f.failStatus, f.failCode = http.StatusForbidden, "AccessDenied"
+	in.SecretAccessKey = str(testSecret)
+	if res, err := e.b.TestRemote(ctx, in); err != nil || res.Result != "403 AccessDenied" {
+		t.Fatalf("refused: %+v %v", res, err)
+	}
+	// Invalid input is an error, as for PUT.
+	if _, err := e.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "http://" + f.host(), Bucket: "claudam-backups",
+		AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)}); !isCode(err, resources.CodeSchemaInvalidValue, "endpoint") {
+		t.Fatalf("http endpoint: %v", err)
+	}
+	if e.remoteRow() != before {
+		t.Fatalf("a test changed the stored row: %s, was %s", e.remoteRow(), before)
+	}
+	if e.events(resources.EvCPBackupUploaded)+e.events(resources.EvCPBackupUploadFailed) != 0 {
+		t.Fatal("a test recorded an event")
+	}
+	e.noSecret("")
+
+	// A storage that never answers ends at the timeout.
+	h := newFakeS3(t)
+	h.hang = make(chan struct{})
+	t.Cleanup(func() { close(h.hang) })
+	he := newRemoteEnv(t, h)
+	// One test at a time: a second while the first waits is a Conflict.
+	he.b.TestTimeout = 3 * time.Second
+	held := make(chan struct{})
+	go func() {
+		defer close(held)
+		_, _ = he.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "https://" + h.host(), Bucket: "claudam-backups",
+			PathStyle: boolp(true), AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)})
+	}()
+	for deadline := time.Now().Add(2 * time.Second); h.arrived.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_, err = he.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "https://" + h.host(), Bucket: "claudam-backups",
+		PathStyle: boolp(true), AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)})
+	var re *resources.Error
+	if !errors.As(err, &re) || re.Code != resources.CodeConflict || re.Details["reason"] != "TestRunning" {
+		t.Fatalf("second test while one runs: %v", err)
+	}
+	<-held
+	he.b.TestTimeout = 300 * time.Millisecond
+	start := time.Now()
+	res, err = he.b.TestRemote(ctx, backup.RemoteInput{Endpoint: "https://" + h.host(), Bucket: "claudam-backups",
+		PathStyle: boolp(true), AccessKeyID: testKeyID, SecretAccessKey: str(testSecret)})
+	if err != nil || res.Result != "no answer within 300ms" {
+		t.Fatalf("hang: %+v %v", res, err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("hang took %s", d)
+	}
 }

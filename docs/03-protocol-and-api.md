@@ -293,6 +293,7 @@ POST /v1/agent/release/confirm           → Running
 | `GET /api/v1/system/backup-remote` | 备份上传到兼容 S3 的存储的配置：`{endpoint, region, bucket, prefix, pathStyle, accessKeyId, secretSet, version, updatedAt}`；不返回秘密访问密钥。没配置时为 `null`（08 第 2.16 条） |
 | `PUT /api/v1/system/backup-remote` | 正文 `{endpoint, region, bucket, prefix, pathStyle, accessKeyId, secretAccessKey}`：`endpoint` 只收 `https://` 开头、不带路径的地址；`region` 缺省 `us-east-1`；`prefix` 缺省 `claudam/`，空串或以 `/` 结尾；`secretAccessKey` 第一次必填，以后不给就沿用原来的。保存后在后台把本地最新一份成功的备份传上去。改了不用重启 |
 | `DELETE /api/v1/system/backup-remote?confirm=backup-remote` | 关掉上传，删掉配置（含密文）。存储桶里已有的对象不动 |
+| `POST /api/v1/system/backup-remote/test` | 测试连接（2026-12-19 加）：正文和 `PUT` 一样，同一套校验和缺省值；`secretAccessKey` 不给时用存着的那把（没配置过又不给是 400 `SchemaMissingField`）。按正文往 `<prefix>claudam-connection-test` 写一个固定内容的小对象（单个 `PUT`、带 `Content-MD5`），再 `HEAD` 读回大小，和备份上传同一段代码；每次覆盖同一个名字，不删。**不保存任何东西**：不改配置、不记事件。返回 200 `{result, object}`，`result` 的写法和备份记录的上传结果相同（`ok`，或 HTTP 状态加 S3 错误码、错误的第一行，不含秘密访问密钥）。最多等 30 秒，库的重试 1 次。同一时间只跑一个：另一个在跑时 409 `Conflict`（`details.reason` 为 `TestRunning`）。只读时 503 `ReadOnly` |
 | `POST /api/v1/system/takeover` | 正文 `{confirm: "takeover", reason}`。见第 3.7 节 |
 | `POST /api/v1/hosts/{h}/resources/{kind}/{name}/held` | 接管后暂不下发的资源由你决定：`{decision: "resend"|"drop", confirm: "<name>"}`。见第 3.7 节 |
 | `GET /api/v1/system/ssh-public-key` | 控制面的 SSH 公钥（一行）。重新接入时要你手动加到宿主机上 |
@@ -424,7 +425,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 1. `Authorization: Bearer <x>`：`x` 和管理令牌定长时间比较，相等就是管理令牌。`Host` 是公网名字时管理令牌不认，返回 401 `Unauthorized`，审计记一条（摘要 `{result: "adminTokenOnPublicHost"}`）。
 2. 否则 `x` 以 `cls_` 开头时按 SHA-256 查会话表。查不到、已撤销、空闲期限或最长期限已到，都返回 401 `Unauthorized`。另按 `auth` 核：`password` 的会话只要求是 `operate`；`token` 的会话只认 `read`（改之前用管理令牌换来的 `operate` 会话在这里失效），并且签发时的管理令牌指纹要等于现在的（换过管理令牌，08 第 8.9 条）。每个请求都查库，不缓存。
 3. 会话有效时看放行表，依次：接口不在表里，返回 403 `Forbidden`，`details.reason` 为 `NotOpenToSessions`；`read` 范围的会话调读接口和会话接口以外的（改动接口、`credentials`），返回 403 `Forbidden`，`details.reason` 为 `ReadScope`，不管那一档放没放开；那一档还没对会话放开，返回 403 `Forbidden`，`details.reason` 为 `NotOpenToSessions`。
-4. **重新验证。** 放行表里标了「要重新验证」的接口（看 root 密码 `credentials`、看登录私钥 `credentials/access-key`、第三档的全部接口，11 第 6 节），会话的 `reauthUntil` 已过时返回 403 `Forbidden`，`details.reason` 为 `ReauthRequired`。界面收到后弹框问一次性码，调 `session/reauth`，再重发原请求。管理令牌不受这一条约束。`reauthUntil` 按墙上时间存库，进程活着时另按单调时钟记（11 第 3.5 节）。
+4. **重新验证。** 放行表里标了「要重新验证」的接口（看 root 密码 `credentials`、看登录私钥 `credentials/access-key`、备份上传的 `PUT`、`DELETE` 和 `test`、第三档的全部接口，11 第 6 节），会话的 `reauthUntil` 已过时返回 403 `Forbidden`，`details.reason` 为 `ReauthRequired`。界面收到后弹框问一次性码，调 `session/reauth`，再重发原请求。管理令牌不受这一条约束。`reauthUntil` 按墙上时间存库，进程活着时另按单调时钟记（11 第 3.5 节）。
 
 放行表是 `internal/control/api` 里的一张数据表，和 11 第 6 节一一对应：每条路由（含按正文分档的 `PATCH /api/v1/tenants/{id}`、各处 `retry` 的 `scope`）都有一行，写明档或「只认管理令牌」，以及要不要重新验证；读接口放开，`credentials` 在第二档。路由不在表里时测试不过。
 
@@ -669,3 +670,5 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 2026-12-18：布局的迁移（方案 `proposals/rename-claudam.md` 第 5.3 节，M11-06）：第 4.3 节加 `POST /api/v1/hosts/{h}/migrate-layout`；第 2.1 节 `/v1/info` 加 `layout`（加字段，稳定通道的结构兼容），迁完用它核布局。`agent-release`（第 3.4 节）和 `firewall-apply`（第 3.3 节）在这台宿主机跑着接入、重装、试写探测、布局迁移时回 409。
 
 2026-12-18：审查后补：第 4.3 节 `migrate-objects` 在这台宿主机跑着接入、重装、试写探测、布局迁移时回 409（`details.reason` 为 `HostBusy`）；`migrate-layout` 在对象迁移收敛之前回 409。`firewall-apply` 在开始事务之前占住这台宿主机，和布局迁移不会同时起。
+
+2026-12-19：第 4.2 节加 `POST /api/v1/system/backup-remote/test`；第 4.9 节重新验证的范围加上备份上传的三个接口（它们从只认管理令牌改为第二档，11 第 6 节；方案 `proposals/backup-remote-ui.md`）。

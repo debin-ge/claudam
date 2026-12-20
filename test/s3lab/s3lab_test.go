@@ -284,6 +284,25 @@ func TestS3Lab(t *testing.T) {
 	}
 	t.Log("delete and list refused for the upload key; the object stays")
 
+	// The connection test (03 §4.2): with the stored secret it writes the
+	// fixed object and reads it back; a wrong secret is the server's
+	// error code. Neither is an event.
+	tr2, err := b.TestRemote(ctx, backup.RemoteInput{Endpoint: endpoint, Bucket: bucket, Prefix: &prefix,
+		PathStyle: &pathStyle, AccessKeyID: l.userKey})
+	if err != nil || tr2.Result != "ok" || tr2.Object != prefix+"claudam-connection-test" {
+		t.Fatalf("connection test: %+v %v; log:\n%s", tr2, err, logs.String())
+	}
+	if out, err := l.aws(l.rootKey, l.rootSec, "s3api", "head-object", "--bucket", bucket, "--key", tr2.Object); err != nil {
+		t.Fatalf("test object missing: %v %s", err, out)
+	}
+	bad := randHex(20)
+	tr3, err := b.TestRemote(ctx, backup.RemoteInput{Endpoint: endpoint, Bucket: bucket, Prefix: &prefix,
+		PathStyle: &pathStyle, AccessKeyID: l.userKey, SecretAccessKey: &bad})
+	if err != nil || tr3.Result == "ok" || strings.Contains(tr3.Result, bad) {
+		t.Fatalf("connection test with a wrong secret: %+v %v", tr3, err)
+	}
+	t.Logf("connection test: %s; with a wrong secret: %s", tr2.Result, tr3.Result)
+
 	// A wrong secret: recorded as the server's error code, one event.
 	wrong := randHex(20)
 	if _, err := backup.SaveRemote(ctx, db, k.Master, backup.RemoteInput{Endpoint: endpoint, Bucket: bucket, Prefix: &prefix,

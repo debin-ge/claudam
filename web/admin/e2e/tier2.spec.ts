@@ -295,6 +295,93 @@ test("确认框: a template in use or default cannot be deleted; a free one can"
   await expect(item("work-2027-01").getByTestId("follow-generation")).toBeVisible();
 });
 
+// AWS's documented example key pair; no fixture holds a secret.
+const KEY_ID = "AKIAIOSFODNN7EXAMPLE";
+const SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+
+test("备份上传: configured on the page, tested, saved after typing backup-remote and the one-time code; the secret kept nowhere", async ({ page, api }) => {
+  const seen = await api.use("backupRemoteOff");
+  await page.goto("/system");
+  const s = section(page, "备份上传");
+  await expect(s).toContainText("没配置：备份只在宿主机上");
+  await opener(s, "配置").click();
+  const b = box(page, "配置备份上传");
+  await expect(b.getByLabel("区域", { exact: true })).toHaveValue("us-east-1");
+  await expect(b.getByLabel("前缀", { exact: true })).toHaveValue("claudam/");
+  const secret = b.getByLabel("秘密访问密钥", { exact: true });
+  await expect(secret).toHaveAttribute("type", "password");
+  await expect(secret).toHaveAttribute("autocomplete", "new-password");
+  await b.getByLabel("地址", { exact: true }).fill("https://minio.example.com:9000/bucket");
+  await expect(b).toContainText("要以 https:// 开头");
+  await expect(b.getByRole("button", { name: "测试连接", exact: true })).toBeDisabled();
+  await b.getByLabel("地址", { exact: true }).fill("https://minio.example.com:9000");
+  await b.getByLabel("存储桶", { exact: true }).fill("claudam-backups");
+  await b.getByRole("checkbox").click();
+  await b.getByLabel("访问密钥 ID", { exact: true }).fill(KEY_ID);
+  await secret.fill(SECRET);
+
+  await b.getByRole("button", { name: "测试连接", exact: true }).click();
+  await expect(b.getByTestId("remote-answer")).toContainText("403 AccessDenied");
+  await expect(b.getByTestId("remote-answer")).toContainText("没保存，可以改了再试");
+  const test = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/v1/system/backup-remote/test");
+  await b.getByRole("button", { name: "测试连接", exact: true }).click();
+  expect((await test).postDataJSON()).toMatchObject({ endpoint: "https://minio.example.com:9000", pathStyle: true, secretAccessKey: SECRET });
+  await expect(b.getByTestId("remote-answer")).toHaveText("连接正常：写入并读回了 claudam/claudam-connection-test");
+  await expect(secret).toHaveValue(SECRET);
+
+  const save = b.getByRole("button", { name: "保存", exact: true });
+  await expect(save).toBeDisabled();
+  await b.getByRole("textbox", { name: /确认/ }).fill("backup-remote");
+  await save.click();
+  const reauth = page.getByRole("form", { name: "重新验证" });
+  await expect(reauth).toBeVisible();
+  // Under the code box the form is out of the accessibility tree: by CSS.
+  await expect(page.locator('form[aria-label="配置备份上传"] input[type="password"]')).toHaveValue("");
+  await reauth.getByLabel("一次性码", { exact: true }).fill("123456");
+  await reauth.getByLabel("一次性码", { exact: true }).press("Enter");
+  await expect(s.getByTestId("op-outcome")).toContainText("已保存，正在后台上传最新一份");
+  await expect(b).toHaveCount(0);
+  expect(seen.filter((r) => r === "PUT /api/v1/system/backup-remote")).toHaveLength(2);
+
+  const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, location.href]));
+  expect(stored).not.toContain(SECRET);
+  expect(await page.content()).not.toContain(SECRET);
+  await noInlineStyles(page);
+});
+
+test("备份上传: a change keeps the secret when left empty; a refusal shows under its field", async ({ page, api }) => {
+  await api.use("refused");
+  await page.goto("/system");
+  const s = section(page, "备份上传");
+  await opener(s, "修改").click();
+  const b = box(page, "修改备份上传");
+  await expect(b.getByLabel("地址", { exact: true })).toHaveValue("https://s3.example.com");
+  await expect(b.getByLabel("秘密访问密钥", { exact: true })).toHaveValue("");
+  await expect(b.getByLabel("秘密访问密钥", { exact: true })).toHaveAttribute("placeholder", "留空：沿用原来的");
+  await b.getByLabel("存储桶", { exact: true }).fill("Claudam_Backups");
+  await b.getByRole("textbox", { name: /确认/ }).fill("backup-remote");
+  const put = page.waitForRequest((r) => r.method() === "PUT" && new URL(r.url()).pathname === "/api/v1/system/backup-remote");
+  await b.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await put).postDataJSON()).not.toHaveProperty("secretAccessKey");
+  await expect(b).toContainText("被拒：bucket: Bucket name contains invalid characters");
+  await b.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(b).toHaveCount(0);
+  // Opened again: the form starts over from what is stored.
+  await opener(s, "修改").click();
+  await expect(b.getByLabel("存储桶", { exact: true })).toHaveValue("claudam-backups");
+});
+
+test("备份上传: turning off asks for backup-remote and leaves the bucket alone", async ({ page, api }) => {
+  const seen = await api.use("followUp");
+  await page.goto("/system");
+  const s = section(page, "备份上传");
+  await opener(s, "关掉上传").click();
+  await expect(box(page, "关掉上传").getByTestId("consequences")).toContainText("之后备份只在宿主机上，桶里已有的不动");
+  await confirm(page, seen, "关掉上传", "backup-remote");
+  expect(seen).toContain("DELETE /api/v1/system/backup-remote?confirm=backup-remote");
+  await expect(s.getByTestId("op-outcome")).toContainText("已关掉上传");
+});
+
 test("只读: every second-tier button is greyed", async ({ page, api }) => {
   await api.use("readOnly");
   await page.goto("/tenants/aB3xQ9");
@@ -305,6 +392,9 @@ test("只读: every second-tier button is greyed", async ({ page, api }) => {
   await expect(main(page).getByRole("button", { name: "显示登录私钥…" })).toBeEnabled();
   await page.goto("/hosts/metal-test01/access-point");
   await expect(opener(main(page), "删除接入点")).toBeDisabled();
+  await page.goto("/system");
+  for (const l of ["修改", "关掉上传"]) await expect(opener(section(page, "备份上传"), l)).toBeDisabled();
+  await expect(section(page, "备份上传").getByTestId("gate")).toContainText("控制面只读");
 });
 
 test("refused: a tier not open to sessions says so", async ({ page, api }) => {

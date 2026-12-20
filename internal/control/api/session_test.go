@@ -425,7 +425,7 @@ func TestLoginAndSessionAuth(t *testing.T) {
 	// without reading the body; so is a request without a valid token.
 	for _, c := range []struct{ method, path, tok string }{
 		{"POST", "/api/v1/hosts/metal-a/actions/probe-trial", tok}, {"POST", "/api/v1/hosts/metal-a/enroll", tok},
-		{"POST", "/api/v1/system/takeover", tok}, {"PUT", "/api/v1/system/backup-remote", tok},
+		{"POST", "/api/v1/system/takeover", tok},
 		{"POST", "/api/v1/hosts", tok}, {"POST", "/api/v1/session/read", tok},
 		{"PUT", "/api/v1/system/admin-credential", tok}, {"POST", "/api/v1/system/admin-credential/confirm", tok},
 		{"POST", "/api/v1/hosts/metal-a/actions/cordon", ""}, {"POST", "/api/v1/proxies/import", "cls_unknown"},
@@ -851,6 +851,7 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 			"DELETE /templates/{name}", "PATCH /hosts/{h}/access-point", "POST /hosts/{h}/access-point/actions/rebuild",
 			"DELETE /hosts/{h}/access-point", "POST /hosts/{h}/actions/allow-bulk-delete",
 			"PUT /software/{name}", "DELETE /software/{name}",
+			"PUT /system/backup-remote", "DELETE /system/backup-remote", "POST /system/backup-remote/test",
 		},
 		Tier3: {
 			"PATCH /hosts/{h}/config", "POST /hosts/{h}/actions/firewall-apply", "POST /hosts/{h}/actions/upgrade-packages",
@@ -859,14 +860,15 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 		},
 		TierAdminOnly: {
 			"POST /hosts", "POST /hosts/{h}/enroll", "POST /hosts/{h}/actions/probe-trial", "POST /system/takeover",
-			"POST /hosts/{h}/resources/{kind}/{name}/held", "PUT /system/backup-remote", "DELETE /system/backup-remote",
+			"POST /hosts/{h}/resources/{kind}/{name}/held",
 			"POST /session/read", "GET /system/admin-credential", "PUT /system/admin-credential", "POST /system/admin-credential/confirm",
 		},
 		TierSession: {"POST /session", "POST /session/reauth", "GET /session", "DELETE /session"},
 	}
 	// Reauthentication (11 §6, 03 §4.9 step 4): the root password, the
-	// login private key and every tier 3 route.
-	reauthRoutes := []string{"GET /tenants/{id}/credentials", "GET /tenants/{id}/credentials/access-key"}
+	// login private key, the backup upload settings and every tier 3 route.
+	reauthRoutes := []string{"GET /tenants/{id}/credentials", "GET /tenants/{id}/credentials/access-key",
+		"PUT /system/backup-remote", "DELETE /system/backup-remote", "POST /system/backup-remote/test"}
 	// Tier 1 or 2 by the body: PATCH tenant (proxy is tier 2) and the
 	// retries of tenants, hosts and access points (Flapping, DeleteQuota
 	// are tier 2).
@@ -922,10 +924,11 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// 43 mutating routes (11 §6), the second batch's two (the note goes by
 	// the existing PATCH), M10's two install item routes, M10-10's two
 	// login key routes (generate, drop the stored private key), M11-06's
-	// migrate-layout, M11-07's migrate-objects and M12's three admin-token
-	// routes (read session, set and confirm the credential).
-	if mutating != 54 {
-		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one and M12's three", mutating)
+	// migrate-layout, M11-07's migrate-objects, M12's three admin-token
+	// routes (read session, set and confirm the credential) and M12-11's
+	// connection test.
+	if mutating != 55 {
+		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three and M12-11's one", mutating)
 	}
 	// M9-06 opened tier 1, M9-07 tier 2, M9-08 tier 3 (10 M9-06 to M9-08);
 	// admin-only routes never open.

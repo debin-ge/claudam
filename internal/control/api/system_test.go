@@ -172,10 +172,19 @@ func TestBackupRemoteRoutes(t *testing.T) {
 	if code != 200 || rem["configured"] != true || rem["lastResult"] != nil {
 		t.Fatalf("status %d %v", code, st["backup"])
 	}
+	// The connection test needs the backups (here: none) and is audited
+	// without the secret too.
+	if code, _ := c.do("POST", path+"/test", body, nil); code != 503 {
+		t.Fatalf("test without backups %d", code)
+	}
 	if auditHolds(t, e, secret) {
 		t.Fatal("secret in the audit log")
 	}
 	var n int
+	_ = e.DB.Pool.QueryRow(e.Ctx, `SELECT count(*) FROM audit_log WHERE path = $1`, path+"/test").Scan(&n)
+	if n != 1 {
+		t.Fatalf("test audited %d", n)
+	}
 	_ = e.DB.Pool.QueryRow(e.Ctx, `SELECT count(*) FROM audit_log WHERE path = $1`, path).Scan(&n)
 	if n != 2 {
 		t.Fatalf("audited %d", n)
@@ -190,6 +199,9 @@ func TestBackupRemoteRoutes(t *testing.T) {
 	}
 	if code, _ := c.do("DELETE", path+"?confirm=backup-remote", "", nil); code != 503 {
 		t.Fatalf("read-only DELETE %d", code)
+	}
+	if code, out := c.do("POST", path+"/test", body, nil); code != 503 || !strings.Contains(fmt.Sprint(out), "ReadOnly") {
+		t.Fatalf("read-only test %d %v", code, out)
 	}
 	if err := e.DB.SetReadOnly(e.Ctx, nil); err != nil {
 		t.Fatal(err)

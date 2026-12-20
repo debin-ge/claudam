@@ -15,6 +15,8 @@ import { OpLine, type Gate, type Ops, type Outcome } from "./ops";
 export interface ConfirmBoxProps {
   /** What the box does, as on its send button. */
   label: string;
+  /** The box's title when it is not the send button's word ("修改备份上传" over "保存"). */
+  heading?: string;
   /** What has to be typed: the tenant id, the host name, the template name. */
   name: string;
   /** What the name is called: "组编号", "宿主机名", "模板名". */
@@ -29,12 +31,16 @@ export interface ConfirmBoxProps {
   blocked?: boolean;
   /** The API it calls, shown small for searching 03 and 09 (11 §5 rule 13). */
   api?: string;
+  /** More buttons left of the send button (a test that needs no typed name). */
+  actions?: ReactNode;
+  /** Shown under the buttons: what such a button answered. */
+  below?: ReactNode;
   onConfirm: (typed: string) => void;
   onCancel: () => void;
 }
 
 /** The box's form. The typed name is its own and goes when it closes. */
-export function ConfirmBox({ label, name, what, consequences, children, invalid, blocked, api, onConfirm, onCancel }: ConfirmBoxProps) {
+export function ConfirmBox({ label, heading, name, what, consequences, children, invalid, blocked, api, actions, below, onConfirm, onCancel }: ConfirmBoxProps) {
   const [typed, setTyped] = useState("");
   const id = useId();
   const matches = name !== "" && typed === name;
@@ -50,7 +56,7 @@ export function ConfirmBox({ label, name, what, consequences, children, invalid,
       onKeyDown={(e) => {
         if (e.key === "Escape") onCancel();
       }}
-      aria-label={label}
+      aria-label={heading ?? label}
       className="flex min-h-0 flex-col text-sm"
       data-testid="confirm-box"
     >
@@ -60,7 +66,7 @@ export function ConfirmBox({ label, name, what, consequences, children, invalid,
         </span>
         <div className="min-w-0 space-y-0.5">
           <div className="text-base font-semibold">
-            {label} <span className="font-mono text-sm font-medium">{name}</span>
+            {heading ?? label} <span className="font-mono text-sm font-medium">{name}</span>
           </div>
           <div className="text-xs text-muted-foreground">
             要输入{what}才会发{api && <> · 接口 <code className="font-mono">{api}</code></>}
@@ -99,10 +105,12 @@ export function ConfirmBox({ label, name, what, consequences, children, invalid,
         <Button type="button" variant="outline" onClick={onCancel}>
           取消
         </Button>
+        {actions}
         <Button type="submit" variant="danger" disabled={!matches || !!invalid || blocked}>
           {label}
         </Button>
       </div>
+      {below !== null && below !== undefined && below !== false && <div className="border-t px-6 py-3">{below}</div>}
     </form>
   );
 }
@@ -117,7 +125,7 @@ export function ConfirmDialog({ open, wide, ...box }: ConfirmBoxProps & { open: 
       }}
     >
       <AlertDialogContent
-        aria-label={box.label}
+        aria-label={box.heading ?? box.label}
         className={cn("flex max-h-[min(90vh,52rem)] flex-col gap-0 overflow-hidden p-0", wide ? "data-[size=default]:sm:max-w-3xl" : "data-[size=default]:sm:max-w-xl")}
       >
         <ConfirmBox {...box} />

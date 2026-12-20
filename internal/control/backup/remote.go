@@ -7,9 +7,11 @@ package backup
 // but never deletes them: old backups expire by the bucket's own rules.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -39,7 +41,18 @@ const (
 	resultOK      = "ok"
 	secretTable   = "backup_remote"
 	secretColumn  = "secret_access_key"
+	// testObject is the name, under the prefix, of the connection test's
+	// object; each test overwrites it (03 §4.2).
+	testObject = "claudam-connection-test"
+	// testRetries bounds minio-go's retries in a connection test: the
+	// page waits on it.
+	testRetries        = 1
+	defaultTestTimeout = 30 * time.Second
 )
+
+// testContent is the connection test's object: fixed, with nothing about
+// the host or the configuration in it.
+var testContent = []byte("claudam connection test\n")
 
 // RemoteInput is a PUT of the upload configuration. Absent optional fields
 // take their defaults; an absent secret keeps the stored one.
@@ -238,6 +251,16 @@ func loadRemote(ctx context.Context, db *pg.DB, v *vault.Vault) (*remoteConfig, 
 // put uploads one file in a single PUT with Content-MD5 and checks the
 // stored size with a HEAD (08 §2.16).
 func (b *Backups) put(ctx context.Context, cfg *remoteConfig, object, path string, size int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("local backup file: %w", err)
+	}
+	defer f.Close()
+	return b.putObject(ctx, cfg, object, f, size, uploadRetries)
+}
+
+// putObject is put for any reader; the connection test shares it.
+func (b *Backups) putObject(ctx context.Context, cfg *remoteConfig, object string, body io.Reader, size int64, retries int) error {
 	u, _ := url.Parse(cfg.Endpoint) // normalized when saved
 	lookup := minio.BucketLookupDNS
 	if cfg.PathStyle {
@@ -257,17 +280,12 @@ func (b *Backups) put(ctx context.Context, cfg *remoteConfig, object, path strin
 		Region:       cfg.Region,
 		BucketLookup: lookup,
 		Transport:    tr,
-		MaxRetries:   uploadRetries,
+		MaxRetries:   retries,
 	})
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("local backup file: %w", err)
-	}
-	defer f.Close()
-	if _, err := cl.PutObject(ctx, cfg.Bucket, object, f, size, minio.PutObjectOptions{
+	if _, err := cl.PutObject(ctx, cfg.Bucket, object, body, size, minio.PutObjectOptions{
 		ContentType: "application/octet-stream", SendContentMd5: true, DisableMultipart: true,
 	}); err != nil {
 		return err
@@ -280,6 +298,53 @@ func (b *Backups) put(ctx context.Context, cfg *remoteConfig, object, path strin
 		return fmt.Errorf("stored object has %d bytes, the backup %d", st.Size, size)
 	}
 	return nil
+}
+
+// TestRemote checks a configuration without saving it (03 §4.2): it
+// writes the fixed test object under the given prefix and reads its size
+// back, through the same code as an upload. An absent secret is the
+// stored one. Invalid input is an error; a failure on the storage side is
+// a result, written like an upload's. Nothing is stored and no event is
+// recorded. One test runs at a time; another meanwhile is a Conflict.
+func (b *Backups) TestRemote(ctx context.Context, in RemoteInput) (RemoteResult, error) {
+	if err := in.normalize(); err != nil {
+		return RemoteResult{}, err
+	}
+	if !b.testMu.TryLock() {
+		return RemoteResult{}, resources.Errf(resources.CodeConflict, "a connection test is already running").WithDetail("reason", "TestRunning")
+	}
+	defer b.testMu.Unlock()
+	var secret string
+	if in.SecretAccessKey != nil {
+		secret = *in.SecretAccessKey
+	} else {
+		if b.Vault == nil {
+			return RemoteResult{}, errors.New("uploads are off in this process")
+		}
+		stored, err := loadRemote(ctx, b.DB, b.Vault)
+		if err != nil {
+			return RemoteResult{}, err
+		}
+		if stored == nil {
+			return RemoteResult{}, resources.Errf(resources.CodeSchemaMissingField, "secretAccessKey: missing field").WithDetail("field", "secretAccessKey")
+		}
+		secret = stored.secret
+	}
+	cfg := &remoteConfig{Remote: Remote{Endpoint: in.Endpoint, Region: *in.Region, Bucket: in.Bucket, Prefix: *in.Prefix,
+		PathStyle: *in.PathStyle, AccessKeyID: in.AccessKeyID}, secret: secret}
+	timeout := b.TestTimeout
+	if timeout <= 0 {
+		timeout = defaultTestTimeout
+	}
+	// context.WithTimeout runs on the monotonic clock (CLAUDE.md).
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	object := cfg.Prefix + testObject
+	err := b.putObject(tctx, cfg, object, bytes.NewReader(testContent), int64(len(testContent)), testRetries)
+	if err != nil && tctx.Err() != nil && ctx.Err() == nil {
+		err = fmt.Errorf("no answer within %s", timeout)
+	}
+	return RemoteResult{Object: object, Result: uploadResult(err, secret)}, nil
 }
 
 // uploadResult turns an upload error into the text stored and shown: the

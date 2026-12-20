@@ -56,6 +56,18 @@ components:
     PageLimit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
     Before: {name: before, in: query, description: The previous page's nextBefore, schema: {type: integer, minimum: 1}}
   schemas:
+    BackupRemoteInput:
+      type: object
+      additionalProperties: false
+      required: [endpoint, bucket, accessKeyId]
+      properties:
+        endpoint: {type: string, description: "https://host[:port], no path"}
+        region: {type: string, default: us-east-1}
+        bucket: {type: string}
+        prefix: {type: string, default: claudam/, description: empty or segments ending in /}
+        pathStyle: {type: boolean, default: false}
+        accessKeyId: {type: string}
+        secretAccessKey: {type: string, writeOnly: true}
     BackupRemote:
       type: object
       properties:
@@ -1192,23 +1204,13 @@ paths:
                   - {type: "null"}
                   - $ref: "#/components/schemas/BackupRemote"
     put:
-      summary: Set the backup upload configuration (03 4.2); secretAccessKey is required the first time and kept when absent
+      summary: Set the backup upload configuration (03 4.2); secretAccessKey is required the first time and kept when absent. Sessions - tier 2 with reauthentication (11 §6)
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [endpoint, bucket, accessKeyId]
-              properties:
-                endpoint: {type: string, description: "https://host[:port], no path"}
-                region: {type: string, default: us-east-1}
-                bucket: {type: string}
-                prefix: {type: string, default: claudam/, description: empty or segments ending in /}
-                pathStyle: {type: boolean, default: false}
-                accessKeyId: {type: string}
-                secretAccessKey: {type: string, writeOnly: true}
+              $ref: "#/components/schemas/BackupRemoteInput"
       responses:
         "200":
           description: OK
@@ -1218,13 +1220,36 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
     delete:
-      summary: Turn backup uploads off; objects in the bucket stay
+      summary: Turn backup uploads off; objects in the bucket stay. Sessions - tier 2 with reauthentication (11 §6)
       parameters:
         - {name: confirm, in: query, required: true, schema: {type: string, const: backup-remote}}
       responses:
         "200": {description: OK}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/system/backup-remote/test:
+    post:
+      summary: Test a backup upload configuration without saving it (03 4.2) - writes <prefix>claudam-connection-test and reads its size back; an absent secretAccessKey is the stored one. Sessions - tier 2 with reauthentication (11 §6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BackupRemoteInput"
+      responses:
+        "200":
+          description: The storage's answer; result is ok or the failure, written like an upload result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, result]
+                properties:
+                  object: {type: string}
+                  result: {type: string}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /api/v1/system/takeover:
     post:
