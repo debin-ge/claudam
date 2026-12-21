@@ -18,6 +18,7 @@ import (
 	"claudam/internal/agent/executors/pve"
 	"claudam/internal/core"
 	"claudam/internal/faults"
+	"claudam/internal/guest/gwapi"
 	"claudam/internal/reconcile"
 	"claudam/internal/resources"
 	"claudam/internal/resources/fixture"
@@ -320,7 +321,7 @@ func (e *env) e2(v string) { e.t.Helper(); e.t.Fatalf("leftover volume %s", v) }
 // ---------- tests ----------
 
 func TestGatewayTemplate(t *testing.T) {
-	e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 	e.mustPut()
 	e.converge(40)
 	e.wantReady()
@@ -428,7 +429,7 @@ func TestAccessTemplateWithoutCcapVersion(t *testing.T) {
 
 // Nothing is built before the host has SDN, storage and pools.
 func TestWaitsForHost(t *testing.T) {
-	e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 	e.hostReady(false)
 	e.mustPut()
 	r := e.converge(3)
@@ -445,7 +446,7 @@ func TestWaitsForHost(t *testing.T) {
 
 // 06 M4 "校验值": a wrong image checksum stops in Failed at once.
 func TestImageChecksumMismatch(t *testing.T) {
-	spec := fixture.GatewayTemplateSpec()
+	spec := gatewaySpec()
 	spec.Image.Checksum = "sha512:bad" + strings.Repeat("0", 125)
 	e := newEnv(t, "gw-2026.12.1", spec)
 	e.mustPut()
@@ -473,7 +474,7 @@ func TestImageChecksumMismatch(t *testing.T) {
 // 06 M4 "校验值": a wrong sing-box checksum fails the install at once; Retry
 // removes everything and builds again from the download.
 func TestSingBoxChecksumMismatchAndRetry(t *testing.T) {
-	e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 	e.guest.setFail("sing-box.tgz", &fakepve.GuestResult{Exit: 42, Stdout: "sing-box checksum mismatch\n"})
 	e.mustPut()
 	e.converge(40)
@@ -505,7 +506,7 @@ func TestSingBoxChecksumMismatchAndRetry(t *testing.T) {
 
 // A self-test failure counts against the budget like any other failure.
 func TestSelfTestFailureUsesBudget(t *testing.T) {
-	e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 	e.guest.setFail("self-test", &fakepve.GuestResult{Exit: 43, Stdout: "self-test: sing-box does not run\n"})
 	e.mustPut()
 	for i := 0; i < 20 && e.guest.count("self-test") == 0; i++ {
@@ -542,7 +543,7 @@ func TestCrashMidBuild(t *testing.T) {
 	}
 	for _, pt := range points {
 		t.Run(pt, func(t *testing.T) {
-			e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+			e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 			e.mustPut()
 			restore := faults.Set(faults.CrashAt(pt, 1))
 			crashed := false
@@ -573,7 +574,7 @@ func TestCrashMidBuild(t *testing.T) {
 
 // A VM with someone else's marker on the template VMID is never touched.
 func TestOwnershipConflict(t *testing.T) {
-	e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 	e.srv.AddVM(fakepve.VM{VMID: 19001, Name: "someone", Config: map[string]string{"description": "not ours"}})
 	e.mustPut()
 	e.converge(10)
@@ -590,7 +591,7 @@ func TestOwnershipConflict(t *testing.T) {
 // Absent retires the template; a template still used by a tenant cannot
 // be set Absent (02 §3.1).
 func TestRetire(t *testing.T) {
-	e := newEnv(t, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnv(t, "gw-2026.12.1", gatewaySpec())
 	e.mustPut()
 	e.converge(40)
 	e.wantReady()
@@ -627,8 +628,15 @@ func TestLegacyHostTemplate(t *testing.T) {
 // built before the rename) is accepted, but not built: Failed with
 // RecipeRetired before anything is downloaded or created (02 §7.3).
 func TestRetiredRecipeNotBuilt(t *testing.T) {
-	for name, spec := range map[string]resources.TemplateSpec{"gw-2026.12.1": fixture.GatewayTemplateSpec(), "ap-2026.12.1": fixture.AccessTemplateSpec()} {
-		spec.Recipe.Version = 1
+	for _, c := range []struct {
+		name string
+		spec resources.TemplateSpec
+		v    int
+	}{{"gw-2026.12.1", gatewaySpec(), 1}, {"ap-2026.12.1", fixture.AccessTemplateSpec(), 1},
+		// The gateway's recipe 2 is retired by recipe 3 (08 rule 5.19).
+		{"gw-2026.12.2", gatewaySpec(), 2}} {
+		name, spec := c.name, c.spec
+		spec.Recipe.Version = c.v
 		e := newEnv(t, name, spec)
 		before := len(e.srv.Writes()) // the pool the env made
 		e.mustPut()
@@ -648,7 +656,7 @@ func TestRetiredRecipeNotBuilt(t *testing.T) {
 // before the rename (08 rule 3.5). The store holds the spec the old agent
 // took (recipe 1).
 func TestRetiredRecipeBuiltStaysReady(t *testing.T) {
-	e := newEnvIn(t, core.CC, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnvIn(t, core.CC, "gw-2026.12.1", gatewaySpec())
 	e.mustPut()
 	e.converge(40)
 	e.wantReady()
@@ -682,7 +690,7 @@ func (e *env) storeRecipe(v int) {
 // clears the half-built VM as for any recipe, then BuildVMCreated fails
 // with RecipeRetired; no VM is built again and nothing more runs.
 func TestRetiredRecipeHalfBuilt(t *testing.T) {
-	e := newEnvIn(t, core.CC, "gw-2026.12.1", fixture.GatewayTemplateSpec())
+	e := newEnvIn(t, core.CC, "gw-2026.12.1", gatewaySpec())
 	e.mustPut()
 	restore := faults.Set(faults.CrashAt("tpl.install.2:done", 1))
 	func() {
@@ -719,8 +727,8 @@ func TestRetiredRecipeHalfBuilt(t *testing.T) {
 
 // A recipe version the agent does not carry is refused (02 §3.1).
 func TestUnknownRecipeRefused(t *testing.T) {
-	spec := fixture.GatewayTemplateSpec()
-	spec.Recipe.Version = 3
+	spec := gatewaySpec()
+	spec.Recipe.Version = gwapi.RecipeVersion + 1
 	e := newEnv(t, "gw-2026.12.1", spec)
 	err := e.put()
 	re, ok := resources.AsError(err)
@@ -769,7 +777,7 @@ func TestStoredManifestOldKeys(t *testing.T) {
 // storage, ImageDownloaded holds at once, and a retired recipe is still
 // not built. No build VM, no ISO (02 §7.3).
 func TestRetiredRecipeImagePresent(t *testing.T) {
-	spec := fixture.GatewayTemplateSpec()
+	spec := gatewaySpec()
 	spec.Recipe.Version = 1
 	e := newEnv(t, "gw-2026.12.1", spec)
 	e.srv.AddVolume(spec.Storage, fakepve.Volume{VolID: spec.Storage + ":import/" + spec.Image.Filename, Content: "import", Format: "qcow2", Size: 1 << 20})
@@ -783,4 +791,13 @@ func TestRetiredRecipeImagePresent(t *testing.T) {
 	if len(e.srv.Writes()) != before || len(e.srv.VMIDs()) != 0 {
 		t.Fatalf("writes %v", e.srv.Writes()[before:])
 	}
+}
+
+// gatewaySpec is the fixture gateway template at the recipe this agent
+// builds (3, 08 rule 5.19); the fixture itself stays at recipe 2, the
+// templates built before, so its fixed digests do not move.
+func gatewaySpec() resources.TemplateSpec {
+	s := fixture.GatewayTemplateSpec()
+	s.Recipe.Version = gwapi.RecipeVersion
+	return s
 }

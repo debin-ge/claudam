@@ -57,7 +57,8 @@ func GatewayTemplateSpec() resources.TemplateSpec {
 			Checksum: "sha512:" + repeat("c2", 64),
 			Filename: "alpine-3.24.1-tiny.qcow2",
 		},
-		// Recipe 2: claudam-gw (08 rule 3.5); the retired recipe 1 is LegacyRecipe.
+		// Recipe 2: claudam-gw (08 rule 3.5), the templates built before recipe 3
+		// (08 rule 5.19); kept so the fixed digests below do not move.
 		Recipe: resources.RecipeSpec{Version: 2, SingBox: &resources.ArtifactRef{
 			URL:      "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64-musl.tar.gz",
 			Checksum: "sha256:b7d7d02a8a91e0173988acf345454e982feedb9d97a17e92eca787f17207dbee",

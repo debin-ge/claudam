@@ -18,15 +18,18 @@ const IPFilterSet = "ipfilter-net0"
 
 // Rule is one VM firewall rule as compared and digested.
 type Rule struct {
-	Type    string `json:"type"`
-	Action  string `json:"action"`
-	Iface   string `json:"iface"`
-	Proto   string `json:"proto"`
-	Source  string `json:"source"`
-	Dest    string `json:"dest"`
-	DPort   string `json:"dport"`
-	Enable  bool   `json:"enable"`
-	Comment string `json:"-"`
+	Type   string `json:"type"`
+	Action string `json:"action"`
+	Iface  string `json:"iface"`
+	Proto  string `json:"proto"`
+	Source string `json:"source"`
+	Dest   string `json:"dest"`
+	DPort  string `json:"dport"`
+	// ICMPType is left out of the digest when empty, so rules without it
+	// keep the digest they had before the field (02 §1.2, 04 §5.5).
+	ICMPType string `json:"icmpType,omitempty"`
+	Enable   bool   `json:"enable"`
+	Comment  string `json:"-"`
 }
 
 // Firewall is a VM firewall: options, the ipfilter set's members and the
@@ -62,7 +65,7 @@ func (f Firewall) Digest() string {
 // RuleFromPVE reads a rule as GET …/firewall/rules returns it.
 func RuleFromPVE(m map[string]string) Rule {
 	return Rule{Type: m["type"], Action: m["action"], Iface: m["iface"], Proto: m["proto"], Source: m["source"],
-		Dest: m["dest"], DPort: m["dport"], Enable: m["enable"] == "1", Comment: m["comment"]}
+		Dest: m["dest"], DPort: m["dport"], ICMPType: m["icmp-type"], Enable: m["enable"] == "1", Comment: m["comment"]}
 }
 
 // Params is the POST …/firewall/rules body of a rule.
@@ -71,7 +74,7 @@ func (r Rule) Params() pve.Params {
 	if r.Enable {
 		p["enable"] = 1
 	}
-	for k, v := range map[string]string{"source": r.Source, "dest": r.Dest, "dport": r.DPort} {
+	for k, v := range map[string]string{"source": r.Source, "dest": r.Dest, "dport": r.DPort, "icmp-type": r.ICMPType} {
 		if v != "" {
 			p[k] = v
 		}

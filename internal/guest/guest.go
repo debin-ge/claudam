@@ -172,11 +172,12 @@ type Recipe struct {
 
 // SupportedRecipe reports whether this agent carries recipe version v of
 // a role. Each role numbers its recipes from 1 (04 §14.9). The gateway's
-// and the access point's recipe 1 are retired (Recipe.Retired).
+// recipes 1 and 2 and the access point's recipe 1 are retired
+// (Recipe.Retired).
 func SupportedRecipe(role string, v int) bool {
 	switch role {
 	case resources.RoleGateway:
-		return v == gwapi.RecipeVersion || v == gwapi.LegacyRecipeVersion
+		return v >= gwapi.LegacyRecipeVersion && v <= gwapi.RecipeVersion
 	case resources.RoleWork:
 		return v == workRecipeVersion
 	case resources.RoleAccess:
@@ -187,7 +188,7 @@ func SupportedRecipe(role string, v int) bool {
 
 // retired reports whether recipe version v of a role is no longer built.
 func retired(role string, v int) bool {
-	return (role == resources.RoleGateway && v == gwapi.LegacyRecipeVersion) ||
+	return (role == resources.RoleGateway && v < gwapi.RecipeVersion) ||
 		(role == resources.RoleAccess && v == apapi.LegacyRecipeVersion)
 }
 
@@ -616,6 +617,9 @@ type WorkProbeParams struct {
 	GwoutGW   string // 10.200.<host>.1
 	PlatGW    string // 10.221.<host>.1
 	RelayPort int
+	// PingAllowed: the gateway lets ping out (recipe 3, 08 rule 5.19), so
+	// pingAllowed is checked instead of pingBlocked.
+	PingAllowed bool
 }
 
 // MaxWorkProbe bounds the script with its parameters (04 §7.3).
@@ -632,7 +636,11 @@ func WorkProbe(p WorkProbeParams) ([]byte, error) {
 	if p.RelayPort < 1 || p.RelayPort > 65535 {
 		return nil, fmt.Errorf("work probe: bad relay port")
 	}
-	s := fmt.Sprintf("#!/bin/sh\nEXPECT_IP=%s\nGWOUT_GW=%s\nPLAT_GW=%s\nRELAY_PORT=%d\n", p.ExpectIP, p.GwoutGW, p.PlatGW, p.RelayPort) + workProbe
+	ping := 0
+	if p.PingAllowed {
+		ping = 1
+	}
+	s := fmt.Sprintf("#!/bin/sh\nEXPECT_IP=%s\nGWOUT_GW=%s\nPLAT_GW=%s\nRELAY_PORT=%d\nPING_ALLOWED=%d\n", p.ExpectIP, p.GwoutGW, p.PlatGW, p.RelayPort, ping) + workProbe
 	if len(s) > MaxWorkProbe {
 		return nil, fmt.Errorf("work probe is %d bytes, over %d", len(s), MaxWorkProbe)
 	}
@@ -646,6 +654,9 @@ type WorkProbeResult struct {
 	OK          bool                      `json:"ok"`
 	Checks      map[string]WorkProbeCheck `json:"checks"`
 	SSHHostKeys []WorkProbeKey            `json:"sshHostKeys"`
+	// Required are the checks that had to pass (WorkProbeChecks), set by
+	// ParseWorkProbe.
+	Required []string `json:"-"`
 }
 
 type WorkProbeCheck struct {
@@ -660,12 +671,20 @@ type WorkProbeKey struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
-// WorkProbeChecks are the checks that must all pass (04 §7.3).
-var WorkProbeChecks = []string{"httpByIP", "httpsByName", "dnsReal", "aaaaEmpty", "udp", "pingBlocked", "privateBlocked", "sshd"}
+// WorkProbeChecks are the checks that must all pass (04 §7.3): ping must
+// get through when the gateway lets it out, and must not otherwise.
+func WorkProbeChecks(pingAllowed bool) []string {
+	ping := "pingBlocked"
+	if pingAllowed {
+		ping = "pingAllowed"
+	}
+	return []string{"httpByIP", "httpsByName", "dnsReal", "aaaaEmpty", "udp", ping, "privateBlocked", "sshd"}
+}
 
 // ParseWorkProbe parses the probe output (at most 64 KiB) and decides:
-// every check true and an ed25519 host key present.
-func ParseWorkProbe(out []byte) (WorkProbeResult, bool, error) {
+// every check of WorkProbeChecks(pingAllowed) true and an ed25519 host key
+// present.
+func ParseWorkProbe(out []byte, pingAllowed bool) (WorkProbeResult, bool, error) {
 	var r WorkProbeResult
 	if len(out) > 64*1024 {
 		return r, false, fmt.Errorf("probe output too large")
@@ -677,7 +696,8 @@ func ParseWorkProbe(out []byte) (WorkProbeResult, bool, error) {
 		return r, false, fmt.Errorf("probe output schema %d", r.Schema)
 	}
 	ok := true
-	for _, c := range WorkProbeChecks {
+	r.Required = WorkProbeChecks(pingAllowed)
+	for _, c := range r.Required {
 		ok = ok && r.Checks[c].OK
 	}
 	var keys []WorkProbeKey

@@ -13,4 +13,4 @@ var Version = "dev"
 // gateway and access point recipes 2. 5: the HostConfig generation that
 // moves a host from the cc family to the claudam family, and the
 // migration of its PVE objects (04 §15.4).
-const SchemaRevision = 5
+const SchemaRevision = 6

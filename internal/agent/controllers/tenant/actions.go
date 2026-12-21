@@ -191,8 +191,9 @@ func (c *Controller) verifyWork(ctx context.Context, t *tn) *WorkResult {
 	if inf.EgressIP == "" {
 		return &WorkResult{Error: "the gateway's egress IP is not known"}
 	}
+	pingAllowed := c.icmpEgress(ctx, t)
 	script, err := guest.WorkProbe(guest.WorkProbeParams{ExpectIP: inf.EgressIP, GwoutGW: core.GwoutGateway(t.host),
-		PlatGW: core.PlatGateway(t.host), RelayPort: t.spec.Gateway.Relay.Port})
+		PlatGW: core.PlatGateway(t.host), RelayPort: t.spec.Gateway.Relay.Port, PingAllowed: pingAllowed})
 	if err != nil {
 		return &WorkResult{Error: err.Error()}
 	}
@@ -204,12 +205,12 @@ func (c *Controller) verifyWork(ctx context.Context, t *tn) *WorkResult {
 	if res.Truncated {
 		return &WorkResult{Error: "probe output over the limit"}
 	}
-	r, ok, perr := guest.ParseWorkProbe(res.Stdout)
+	r, ok, perr := guest.ParseWorkProbe(res.Stdout, pingAllowed)
 	if perr != nil {
 		return &WorkResult{Error: limit(perr.Error(), 200)}
 	}
 	out := &WorkResult{OK: ok, Checks: map[string]bool{}}
-	for _, ch := range guest.WorkProbeChecks {
+	for _, ch := range r.Required {
 		out.Checks[ch] = r.Checks[ch].OK
 	}
 	return out

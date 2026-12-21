@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 
 func gwSpec() *resources.TemplateSpec {
 	return &resources.TemplateSpec{State: "Present", Role: resources.RoleGateway, VMID: 19001, Storage: "local", BuildAddress: "10.200.1.9/24",
-		Recipe: resources.RecipeSpec{Version: 2, SingBox: &resources.ArtifactRef{
+		Recipe: resources.RecipeSpec{Version: 3, SingBox: &resources.ArtifactRef{
 			URL:      "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64-musl.tar.gz",
 			Checksum: "sha256:b7d7d02a8a91e0173988acf345454e982feedb9d97a17e92eca787f17207dbee"}},
 		Sizes: resources.Sizes{Cores: 1, MemoryMiB: 512, DiskGiB: 2}}
@@ -163,9 +164,15 @@ func TestRecipeScriptsParse(t *testing.T) {
 
 func TestRecipeRefusals(t *testing.T) {
 	s := gwSpec()
-	s.Recipe.Version = 3
+	s.Recipe.Version = 4
 	if _, err := RecipeFor(s); err == nil {
 		t.Fatal("unknown recipe accepted")
+	}
+	// The gateway's recipe 2 is retired by recipe 3 (08 rule 5.19).
+	s = gwSpec()
+	s.Recipe.Version = 2
+	if r, err := RecipeFor(s); err != nil || !r.Retired || r.Version != 2 {
+		t.Fatalf("gateway recipe 2: %+v %v", r.Retired, err)
 	}
 	// Recipe 1 (ccgw, ccap) is retired: still carried for the templates
 	// built with it, never built again (08 rule 3.5).
@@ -176,8 +183,8 @@ func TestRecipeRefusals(t *testing.T) {
 			t.Fatalf("%s recipe 1: %+v %v", s.Role, r.Retired, err)
 		}
 	}
-	if r, err := RecipeFor(gwSpec()); err != nil || r.Retired || r.Version != 2 {
-		t.Fatalf("gateway recipe 2: retired %v, %v", r.Retired, err)
+	if r, err := RecipeFor(gwSpec()); err != nil || r.Retired || r.Version != 3 {
+		t.Fatalf("gateway recipe 3: retired %v, %v", r.Retired, err)
 	}
 	s = gwSpec()
 	s.Recipe.SingBox = nil
@@ -203,25 +210,40 @@ func TestParseWorkProbe(t *testing.T) {
 	good := `{"schema":1,"ok":true,"checks":{"httpByIP":{"ok":true},"httpsByName":{"ok":true,"ips":["1.2.3.161","1.2.3.161"]},
 "dnsReal":{"ok":true},"aaaaEmpty":{"ok":true},"udp":{"ok":true},"pingBlocked":{"ok":true},"privateBlocked":{"ok":true,"reachable":[]},"sshd":{"ok":true}},
 "sshHostKeys":[{"type":"ssh-ed25519","key":"AAAAC3Nza","fingerprint":"SHA256:abc"}],"extra":"ignored"}`
-	r, ok, err := ParseWorkProbe([]byte(good))
+	r, ok, err := ParseWorkProbe([]byte(good), false)
 	if err != nil || !ok || len(r.SSHHostKeys) != 1 {
 		t.Fatalf("good: %v %v %+v", ok, err, r)
 	}
 	bad := strings.Replace(good, `"pingBlocked":{"ok":true}`, `"pingBlocked":{"ok":false}`, 1)
-	if _, ok, _ := ParseWorkProbe([]byte(bad)); ok {
+	if _, ok, _ := ParseWorkProbe([]byte(bad), false); ok {
 		t.Fatal("a failed check passed")
 	}
 	noEd := strings.Replace(good, "ssh-ed25519", "ssh-rsa", 1)
-	if _, ok, _ := ParseWorkProbe([]byte(noEd)); ok {
+	if _, ok, _ := ParseWorkProbe([]byte(noEd), false); ok {
 		t.Fatal("passed without an ed25519 key")
 	}
 	// ok:true at the top does not override a missing check.
 	missing := strings.Replace(good, `"udp":{"ok":true},`, "", 1)
-	if _, ok, _ := ParseWorkProbe([]byte(missing)); ok {
+	if _, ok, _ := ParseWorkProbe([]byte(missing), false); ok {
 		t.Fatal("passed with a missing check")
 	}
-	if _, _, err := ParseWorkProbe([]byte("not json")); err == nil {
+	if _, _, err := ParseWorkProbe([]byte("not json"), false); err == nil {
 		t.Fatal("garbage parsed")
+	}
+	// Recipe 3 gateways: pingAllowed replaces pingBlocked (04 §7.3).
+	if _, ok, _ := ParseWorkProbe([]byte(good), true); ok {
+		t.Fatal("pingBlocked passed where pingAllowed is required")
+	}
+	allowed := strings.Replace(good, `"pingBlocked"`, `"pingAllowed"`, 1)
+	r, ok, err = ParseWorkProbe([]byte(allowed), true)
+	if err != nil || !ok || !slices.Contains(r.Required, "pingAllowed") || slices.Contains(r.Required, "pingBlocked") {
+		t.Fatalf("pingAllowed: %v %v %v", ok, err, r.Required)
+	}
+	if _, ok, _ := ParseWorkProbe([]byte(allowed), false); ok {
+		t.Fatal("pingAllowed passed where pingBlocked is required")
+	}
+	if _, ok, _ := ParseWorkProbe([]byte(strings.Replace(allowed, `"pingAllowed":{"ok":true}`, `"pingAllowed":{"ok":false}`, 1)), true); ok {
+		t.Fatal("a failed pingAllowed passed")
 	}
 }
 
@@ -288,7 +310,7 @@ func TestWorkProbeVariables(t *testing.T) {
 			t.Errorf("Python reads %s, which the shell does not export", m[1])
 		}
 	}
-	for _, want := range []string{"EXPECT_IP=1.2.3.161\n", "GWOUT_GW=10.200.1.1\n", "PLAT_GW=10.221.1.1\n", "RELAY_PORT=2222\n"} {
+	for _, want := range []string{"EXPECT_IP=1.2.3.161\n", "GWOUT_GW=10.200.1.1\n", "PLAT_GW=10.221.1.1\n", "RELAY_PORT=2222\n", "PING_ALLOWED=0\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("header lacks %q", want)
 		}

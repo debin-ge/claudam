@@ -29,6 +29,9 @@ const (
 	// RevisionClaudamNames, so it is not a min_schema_revision: the
 	// migrate-objects endpoint checks this one (03 §4.3, 01 §7.6).
 	RevisionObjectMigration = 5
+	// RevisionICMPEgress adds the gateway template recipe 3, whose gateways
+	// let the work VM ping out (08 rule 5.19).
+	RevisionICMPEgress = 6
 )
 
 // MinSchemaRevision is the revision an agent must report before spec (the
@@ -54,6 +57,9 @@ func MinSchemaRevision(kind string, spec []byte) int {
 			} `json:"recipe"`
 		}
 		if json.Unmarshal(spec, &t) == nil {
+			if t.Role == RoleGateway && t.Recipe.Version >= 3 {
+				return RevisionICMPEgress
+			}
 			if (t.Role == RoleGateway || t.Role == RoleAccess) && t.Recipe.Version >= 2 {
 				return RevisionClaudamNames
 			}

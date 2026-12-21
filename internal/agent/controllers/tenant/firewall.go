@@ -25,6 +25,7 @@ const (
 	CommentProxyTCP = "proxy-tcp"
 	CommentProxyUDP = "proxy-udp"
 	CommentRelay    = "relay"
+	CommentICMP     = "icmp"
 )
 
 // VMRule is one VM firewall rule as compared and digested.
@@ -41,14 +42,15 @@ var gatewayOptions = map[string]string{
 }
 
 // DesiredGatewayFirewall computes the firewall of a tenant spec on a host
-// of naming family n.
-func DesiredGatewayFirewall(s *resources.TenantSpec, n core.Names) GatewayFirewall {
+// of naming family n. icmp adds rule 4, the work VM's ping (04 §5.5, 08
+// rule 5.19), for a gateway that lets it out.
+func DesiredGatewayFirewall(s *resources.TenantSpec, n core.Names, icmp bool) GatewayFirewall {
 	g := s.Gateway
 	opts := map[string]string{}
 	for k, v := range gatewayOptions {
 		opts[k] = v
 	}
-	return GatewayFirewall{
+	fw := GatewayFirewall{
 		Options: opts,
 		IPSet:   []string{hostIP(g.EgressAddress)},
 		Rules: []VMRule{
@@ -57,6 +59,10 @@ func DesiredGatewayFirewall(s *resources.TenantSpec, n core.Names) GatewayFirewa
 			{Type: "in", Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: g.Relay.AllowFrom, DPort: strconv.Itoa(g.Relay.Port), Enable: true, Comment: n.Mark(CommentRelay)},
 		},
 	}
+	if icmp {
+		fw.Rules = append(fw.Rules, VMRule{Type: "out", Action: "ACCEPT", Iface: "net0", Proto: "icmp", ICMPType: "echo-request", Enable: true, Comment: n.Mark(CommentICMP)})
+	}
+	return fw
 }
 
 // observedFirewall reads the gateway's VM firewall in the same shape.
@@ -91,7 +97,7 @@ func (c *Controller) checkFirewall(ctx context.Context, t *tn) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return have.Digest() == DesiredGatewayFirewall(&t.spec, t.names).Digest(), nil
+	return have.Digest() == DesiredGatewayFirewall(&t.spec, t.names, c.icmpEgress(ctx, t)).Digest(), nil
 }
 
 // applyFirewall writes the VM firewall. Rule changes add the new rules on
@@ -106,7 +112,7 @@ func (c *Controller) applyFirewall(ctx context.Context, t *tn) error {
 func (c *Controller) writeFirewall(ctx context.Context, t *tn, op string) error {
 	w := vmfw.Writer{Engine: c.A.Engine, PVE: c.A.PVE, Op: op, Owner: t.owner, VMID: t.spec.Gateway.VMID,
 		There: func(ctx context.Context) error { return c.gatewayThere(ctx, t) }}
-	return w.Write(ctx, DesiredGatewayFirewall(&t.spec, t.names))
+	return w.Write(ctx, DesiredGatewayFirewall(&t.spec, t.names, c.icmpEgress(ctx, t)))
 }
 
 // fwFile is the VM firewall file (04 §4.6 step 6).

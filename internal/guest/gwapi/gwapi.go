@@ -24,10 +24,19 @@ const Schema = 1
 // RecipeVersion is the template recipe this claudam-gw belongs to (04 §8).
 // LegacyRecipeVersion is the recipe before the rename to claudam (08 rule
 // 3.5): its templates hold the same command as ccgw, at LegacyTool.
+// ICMPRecipeVersion is the first recipe whose claudam-gw takes the icmp
+// input; gateways cloned from it let the work VM ping out (08 rule 5.19).
+// Recipe 2 templates stay in use and keep ping refused: their claudam-gw
+// rejects the field.
 const (
-	RecipeVersion       = 2
+	RecipeVersion       = 3
+	ICMPRecipeVersion   = 3
 	LegacyRecipeVersion = 1
 )
+
+// ICMPEgress reports whether a gateway cloned from a template of recipe
+// version v lets the work VM ping out (04 §6.1, 08 rule 5.19).
+func ICMPEgress(v int) bool { return v >= ICMPRecipeVersion }
 
 // Where the gateway template installs the command (04 §6.1).
 const (
@@ -77,6 +86,17 @@ type ApplyInput struct {
 	Relay        Relay  `json:"relay"`
 	Limits       Limits `json:"limits"`
 	DNS          DNS    `json:"dns"`
+	// ICMP lets the work VM ping out directly, past the proxy (08 rule
+	// 5.19). Absent, ping beyond the gateway is refused as before, and the
+	// digest of an input without it is unchanged (02 §1.2).
+	ICMP *ICMP `json:"icmp,omitempty"`
+}
+
+// ICMP is the ping egress of 04 §6.1.
+type ICMP struct {
+	// HostAddress is the host's public address: ping to it stays refused,
+	// like ping to private ranges.
+	HostAddress string `json:"hostAddress"`
 }
 
 type Egress struct {
@@ -425,6 +445,11 @@ func Validate(in *ApplyInput) error {
 	}
 	if a, err := addr4(in.DNS.DoH); err != nil || !a.IsGlobalUnicast() || a.IsPrivate() {
 		return ferr("dns.doh", "must be a public IPv4 address")
+	}
+	if in.ICMP != nil {
+		if _, err := addr4(in.ICMP.HostAddress); err != nil {
+			return ferr("icmp.hostAddress", "not an IPv4 address")
+		}
 	}
 	return nil
 }

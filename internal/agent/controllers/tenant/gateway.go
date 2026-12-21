@@ -25,6 +25,12 @@ import (
 // is not declared any more predates recipe 2: templates in use cannot be
 // removed.
 func (c *Controller) gwTool(ctx context.Context, t *tn) string {
+	return gwapi.ToolPath(c.gwRecipe(ctx, t))
+}
+
+// gwRecipe is the recipe version of the template the tenant's current
+// gateway VM was cloned from, found as gwTool describes.
+func (c *Controller) gwRecipe(ctx context.Context, t *tn) int {
 	name := t.spec.Templates.Gateway
 	if inf, err := c.loadInfo(ctx, t.name); err == nil && inf.GatewayTemplate != "" {
 		name = inf.GatewayTemplate
@@ -33,7 +39,15 @@ func (c *Controller) gwTool(ctx context.Context, t *tn) string {
 	if spec, _, err := c.template(ctx, name); err == nil && spec != nil {
 		v = spec.Recipe.Version
 	}
-	return gwapi.ToolPath(v)
+	return v
+}
+
+// icmpEgress says whether the tenant's gateway lets the work VM ping out:
+// one cloned from a recipe 3 template or later (08 rule 5.19). It decides
+// the apply input's icmp, the VM firewall's rule 4 and the probe's ping
+// check (04 §5.5, §6.2, §7.3).
+func (c *Controller) icmpEgress(ctx context.Context, t *tn) bool {
+	return gwapi.ICMPEgress(c.gwRecipe(ctx, t))
 }
 
 // ---------- GatewayConfigured (04 §6.2–6.4) ----------
@@ -53,6 +67,9 @@ func (c *Controller) applyInput(ctx context.Context, t *tn, cfg map[string]strin
 		Relay:  gwapi.Relay{Port: g.Relay.Port, AllowFrom: g.Relay.AllowFrom, Target: net.JoinHostPort(work, "22")},
 		Limits: gwapi.Limits{MaxConnections: g.Limits.MaxConnections, NewTCPPerSecond: g.Limits.NewTCPPerSecond, NewUDPPerSecond: g.Limits.NewUDPPerSecond},
 		DNS:    gwapi.DNS{DoH: g.DNS.DoH},
+	}
+	if c.icmpEgress(ctx, t) {
+		in.ICMP = &gwapi.ICMP{HostAddress: c.A.Identity().PublicAddress}
 	}
 	d, err := gwapi.ConfigDigest(in)
 	if err != nil {

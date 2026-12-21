@@ -57,6 +57,7 @@ func renderNftables(in *gwapi.ApplyInput, egIf, lanIf string) []byte {
 	if in.Proxy.UDP != nil && *in.Proxy.UDP {
 		udpOut = "    ip daddr $PROXY_IP meta l4proto udp accept\n"
 	}
+	icmp := renderICMP(in)
 	return []byte(fmt.Sprintf(`#!/usr/sbin/nft -f
 # Written by claudam-gw apply. Do not edit.
 flush ruleset
@@ -68,15 +69,14 @@ define PROXY_IP = %s
 define PROXY_PORT = %d
 define RELAY_FROM = %s
 define RELAY_PORT = %d
-
+%s
 table inet claudam-gw {
   chain pre_filter {
     type filter hook prerouting priority mangle; policy accept;
     iifname != $LAN_IF return
     meta nfproto ipv6 drop
     ip saddr != $WORK_IP drop
-    meta l4proto icmp ip daddr != $INNER_IP reject with icmp type admin-prohibited
-    meta l4proto udp udp dport != 53 ct state new limit rate over %d/second burst %d packets counter drop
+%s    meta l4proto udp udp dport != 53 ct state new limit rate over %d/second burst %d packets counter drop
     meta l4proto udp udp dport != 53 tproxy ip to 127.0.0.1:%d meta mark set 1 accept
   }
   chain pre_nat {
@@ -99,7 +99,7 @@ table inet claudam-gw {
   }
   chain forward {
     type filter hook forward priority filter; policy drop;
-  }
+%s  }
   chain output {
     type filter hook output priority filter; policy drop;
     oif "lo" accept
@@ -107,12 +107,43 @@ table inet claudam-gw {
     oifname $LAN_IF accept
     ip daddr $PROXY_IP tcp dport $PROXY_PORT accept
 %s  }
-}
+%s}
 `, egIf, lanIf, innerIP, in.Inner.WorkAddress, in.Proxy.Address, in.Proxy.Port, in.Relay.AllowFrom, in.Relay.Port,
+		icmp.define, icmp.pre,
 		l.NewUDPPerSecond, 2*l.NewUDPPerSecond, gwapi.PortUDPTproxy,
 		gwapi.PortDNS, gwapi.PortTCPRedirect,
 		l.MaxConnections, l.NewTCPPerSecond, 2*l.NewTCPPerSecond, gwapi.PortTCPRedirect, gwapi.PortDNS, gwapi.PortDNS,
-		udpOut))
+		icmp.forward, udpOut, icmp.post))
+}
+
+// icmpRules are the parts of the rules that differ with ping egress
+// (04 §6.1, 08 rule 5.19).
+type icmpRules struct{ define, pre, forward, post string }
+
+// pingRefused are the destinations the work VM may not ping even with ping
+// egress: private, shared, loopback, link-local, multicast and reserved
+// ranges (the gwout and plat networks among them) and the host's public
+// address.
+const pingRefused = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4"
+
+// renderICMP: without ping egress every ping past the gateway is refused
+// (the rules of recipe 2, byte for byte). With it, echo requests to public
+// addresses are forwarded and masqueraded to the egress address; replies
+// and related errors come back through conntrack; any other ICMP from the
+// work VM is refused as before. No rate or size limit (08 rule 5.19).
+func renderICMP(in *gwapi.ApplyInput) icmpRules {
+	if in.ICMP == nil {
+		return icmpRules{pre: "    meta l4proto icmp ip daddr != $INNER_IP reject with icmp type admin-prohibited\n"}
+	}
+	return icmpRules{
+		define: fmt.Sprintf("define HOST_IP = %s\ndefine PING_REFUSED = { %s, $HOST_IP }\n", in.ICMP.HostAddress, pingRefused),
+		pre: "    meta l4proto icmp ip daddr != $INNER_IP icmp type != echo-request reject with icmp type admin-prohibited\n" +
+			"    meta l4proto icmp ip daddr != $INNER_IP ip daddr $PING_REFUSED reject with icmp type admin-prohibited\n",
+		forward: "    iifname $LAN_IF oifname $EG_IF ip saddr $WORK_IP icmp type echo-request accept\n" +
+			"    iifname $EG_IF oifname $LAN_IF ip daddr $WORK_IP meta l4proto icmp ct state established,related accept\n",
+		post: "  chain post_nat {\n    type nat hook postrouting priority srcnat; policy accept;\n" +
+			"    oifname $EG_IF ip saddr $WORK_IP meta l4proto icmp masquerade\n  }\n",
+	}
 }
 
 type obj = map[string]any

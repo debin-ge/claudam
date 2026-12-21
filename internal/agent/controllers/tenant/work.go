@@ -324,8 +324,9 @@ var errProbeOutput = errors.New("probe output")
 // WorkVerified and again after the install (op names the fault points).
 // A failed call is returned as is; an unreadable answer is errProbeOutput.
 func (c *Controller) probeWork(ctx context.Context, t *tn, inf *info, op string, delivered bool) (guest.WorkProbeResult, bool, error) {
+	pingAllowed := c.icmpEgress(ctx, t)
 	script, err := guest.WorkProbe(guest.WorkProbeParams{ExpectIP: inf.EgressIP, GwoutGW: core.GwoutGateway(t.host),
-		PlatGW: core.PlatGateway(t.host), RelayPort: t.spec.Gateway.Relay.Port})
+		PlatGW: core.PlatGateway(t.host), RelayPort: t.spec.Gateway.Relay.Port, PingAllowed: pingAllowed})
 	if err != nil {
 		return guest.WorkProbeResult{}, false, reconcile.Final("ProbeFailed", "%v", err)
 	}
@@ -339,7 +340,7 @@ func (c *Controller) probeWork(ctx context.Context, t *tn, inf *info, op string,
 	if res.Truncated {
 		return guest.WorkProbeResult{}, false, fmt.Errorf("%w over the limit", errProbeOutput)
 	}
-	r, ok, perr := guest.ParseWorkProbe(res.Stdout)
+	r, ok, perr := guest.ParseWorkProbe(res.Stdout, pingAllowed)
 	if perr != nil {
 		return r, false, fmt.Errorf("%w: %v", errProbeOutput, perr)
 	}
@@ -349,7 +350,7 @@ func (c *Controller) probeWork(ctx context.Context, t *tn, inf *info, op string,
 // probeFailures names the probe checks that did not pass.
 func probeFailures(r guest.WorkProbeResult) []string {
 	var failed []string
-	for _, ch := range guest.WorkProbeChecks {
+	for _, ch := range r.Required {
 		if !r.Checks[ch].OK {
 			failed = append(failed, ch)
 		}

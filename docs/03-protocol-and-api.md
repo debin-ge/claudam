@@ -174,7 +174,7 @@ PUT /v1/resources/Tenant/aB3xQ9      generation=1
 
 ### 3.2a 下发平台接入点
 
-和下发一组一样：先发它引用的密钥（每个账号的 `platkey-<编号>` 和 `aphost-<编号>`），再发 `PUT /v1/resources/AccessPoint/ap-<序号>`。agent 的 `schemaRevision` 不认识 `AccessPoint`（或模板角色 `Access`）时不发，宿主机照常工作，只是没有接入点；这是 `resources.min_schema_revision` 的用途（05 第 2.2 节）。`SSHPrivateKey` 类型的密钥同样只发给认识它的 agent。认识这三样的修订号是 2；`HostConfig`、`Template`（`Gateway`、`Work`）、`Tenant` 和另外两种密钥只要 1。改名之后（01 第 7.6 节）：新名字家族的 `HostConfig`（`sdn.zone` 不是 `cczone`）和配方版本 2 的 `Gateway`、`Access` 模板要 4；旧家族的 `HostConfig`、配方 1 的模板仍按上面的要求。调度只要求 agent 认识组用到的那些（修订号 1），不拿 agent 的修订号和控制面自己的比。因修订号不够而没发的资源列在宿主机详情的 `agent.tooOldFor` 里（第 4.3 节，即 01 第 7.6 节说的「宿主机显示 `AgentTooOld`」）。
+和下发一组一样：先发它引用的密钥（每个账号的 `platkey-<编号>` 和 `aphost-<编号>`），再发 `PUT /v1/resources/AccessPoint/ap-<序号>`。agent 的 `schemaRevision` 不认识 `AccessPoint`（或模板角色 `Access`）时不发，宿主机照常工作，只是没有接入点；这是 `resources.min_schema_revision` 的用途（05 第 2.2 节）。`SSHPrivateKey` 类型的密钥同样只发给认识它的 agent。认识这三样的修订号是 2；`HostConfig`、`Template`（`Gateway`、`Work`）、`Tenant` 和另外两种密钥只要 1。改名之后（01 第 7.6 节）：新名字家族的 `HostConfig`（`sdn.zone` 不是 `cczone`）和配方版本 2 的 `Gateway`、`Access` 模板要 4；配方版本 3 的 `Gateway` 模板要 6（工作 VM 能 ping 外网，08 第 5.19 条）；旧家族的 `HostConfig`、配方 1 的模板仍按上面的要求。调度只要求 agent 认识组用到的那些（修订号 1），不拿 agent 的修订号和控制面自己的比。因修订号不够而没发的资源列在宿主机详情的 `agent.tooOldFor` 里（第 4.3 节，即 01 第 7.6 节说的「宿主机显示 `AgentTooOld`」）。
 
 控制面在下面几种时候重算账号列表，有变化就把接入点的版本加一下发：登记、撤销一组的公钥；一组（这一代）第一次 `Ready`、存下工作 VM 的主机公钥时；一组进入待删除或被声明为 `Absent`、撤销删除、重装工作 VM（代次加一）时。重算的规则：这台宿主机上没有清除、不在待删除、`spec.state` 为 `Present`、`ever_ready` 为真、登记了公钥、`work_host_key_inc` 等于当前工作 VM 代次、控制面存着平台私钥（接管导回的组没有，第 3.7 节）的组，每组一个账号；账号带这一组的平台私钥和主机私钥的引用（`tenants.ap_host_key_ct`，08 第 5.14 条）。改账号列表和引起它的那个改动在同一个数据库事务里（05 第 2.6 节）。重算先取这台宿主机的接入点锁（事务级的咨询锁，第一次设置、重建、删除接入点也取它）再读各组，两个同时进行的改动不会互相盖掉对方加的账号；锁总在锁住组的那一行之后取，不会互相等死。接入点是 `Absent` 时不重算。
 
@@ -679,3 +679,5 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 2026-12-20：第 4.2 节备份上传的 `endpoint` 也收 `http://`（08 第 2.16 条）。
 
 2026-12-20：第 4.9 节一次性码可以关（08 第 8.11 条，方案 `proposals/login-otp-optional.md`）：登录的 `code` 关着时不要；加 `session/login-options`、`system/admin-credential/otp`、`system/admin-credential/otpauth`；`GET system/admin-credential` 对会话放开、加 `otpRequired`；关着时不检查重新验证，`session/reauth` 返回 409。
+
+2026-12-20：第 3.2a 节：配方 3 的网关模板要修订号 6（08 第 5.19 条）。

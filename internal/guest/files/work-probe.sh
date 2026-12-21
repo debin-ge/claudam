@@ -1,10 +1,16 @@
 # Work VM acceptance probe (04 section 7.3). Run as `/bin/sh -s` through the
-# Guest Agent; the agent puts the four parameters above this line. POSIX
+# Guest Agent; the agent puts the five parameters above this line. POSIX
 # shell for the system checks; DNS, UDP and TCP probes use the image's
 # python3. Prints one JSON object.
 set -u
 
-if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then PING_OK=0; else PING_OK=1; fi
+# Ping: refused past the gateway (pingBlocked), or, when the gateway lets it
+# out (PING_ALLOWED=1, 04 section 7.3), answered from outside while the
+# gwout and plat gateways stay refused (pingAllowed).
+if [ "$PING_ALLOWED" = 1 ]; then
+	if ping -c 3 -W 2 1.1.1.1 >/dev/null 2>&1 && ! ping -c 1 -W 2 "$GWOUT_GW" >/dev/null 2>&1 &&
+		! ping -c 1 -W 2 "$PLAT_GW" >/dev/null 2>&1; then PING_OK=1; else PING_OK=0; fi
+elif ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then PING_OK=0; else PING_OK=1; fi
 # sshd -G, not -T: Ubuntu 24.04 socket-activates sshd, so /run/sshd is
 # usually missing and -T refuses to run (07 section 2.1).
 if sshd -G 2>/dev/null | grep -qi '^passwordauthentication no$'; then SSHD_OK=1; else SSHD_OK=0; fi
@@ -15,7 +21,7 @@ for f in /etc/ssh/ssh_host_*_key.pub; do
 	KEYS="$KEYS$(awk '{print $1" "$2}' "$f") $fp
 "
 done
-export PING_OK SSHD_OK KEYS EXPECT_IP GWOUT_GW PLAT_GW RELAY_PORT
+export PING_OK PING_ALLOWED SSHD_OK KEYS EXPECT_IP GWOUT_GW PLAT_GW RELAY_PORT
 
 exec python3 - <<'PY'
 import json, os, random, socket, struct, urllib.request, ipaddress
@@ -143,7 +149,7 @@ def udp_ntp():
         s.close()
 checks["udp"] = check(udp_ntp)
 
-checks["pingBlocked"] = {"ok": os.environ["PING_OK"] == "1"}
+checks["pingAllowed" if os.environ["PING_ALLOWED"] == "1" else "pingBlocked"] = {"ok": os.environ["PING_OK"] == "1"}
 
 def private_blocked():
     gw, plat, relay = os.environ["GWOUT_GW"], os.environ["PLAT_GW"], int(os.environ["RELAY_PORT"])

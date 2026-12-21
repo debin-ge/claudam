@@ -65,6 +65,8 @@ type guests struct {
 	inst     *fakepve.InstallSim
 	probeN   int
 	probeMut func(n int, out map[string]any)
+	// probeIn is the last work probe script the agent sent.
+	probeIn string
 }
 
 var cloudInitR6 = func() string {
@@ -162,8 +164,14 @@ func (g *guests) handle(vmid int, cmd []string, input []byte) fakepve.GuestResul
 				}
 			}
 		}
+		g.probeIn = string(input)
+		// The probe checks ping the way its header says (04 §7.3).
+		ping := "pingBlocked"
+		if strings.Contains(g.probeIn, "\nPING_ALLOWED=1\n") {
+			ping = "pingAllowed"
+		}
 		checks := map[string]any{}
-		for _, c := range []string{"httpByIP", "dnsReal", "aaaaEmpty", "udp", "pingBlocked", "privateBlocked", "sshd"} {
+		for _, c := range []string{"httpByIP", "dnsReal", "aaaaEmpty", "udp", ping, "privateBlocked", "sshd"} {
 			checks[c] = map[string]any{"ok": true}
 		}
 		checks["httpsByName"] = map[string]any{"ok": g.probeIP == "", "ips": []string{ip, ip}}
@@ -216,6 +224,8 @@ type env struct {
 	// is everything the agent logged.
 	clock reconcile.Clock
 	logs  *lockedBuf
+	// gwRecipe, when set, is the fixture gateway template's recipe.
+	gwRecipe int
 }
 
 // lockedBuf is a buffer the agent's logger and the test share.
@@ -248,12 +258,19 @@ func (e *env) gwTemplate() resources.TemplateSpec {
 	if e.names.Legacy {
 		s.Recipe.Version = gwapi.LegacyRecipeVersion
 	}
+	if e.gwRecipe != 0 {
+		s.Recipe.Version = e.gwRecipe
+	}
 	return s
 }
 
 // newEnvIn builds an env on a host of naming family names: a host set up
 // before the rename has the cc names (08 rule 3.5).
-func newEnvIn(t *testing.T, names core.Names) *env {
+func newEnvIn(t *testing.T, names core.Names) *env { return newEnvRecipe(t, names, 0) }
+
+// newEnvRecipe is newEnvIn with the fixture gateway template of recipe
+// gwRecipe (0: the fixture's own).
+func newEnvRecipe(t *testing.T, names core.Names, gwRecipe int) *env {
 	t.Helper()
 	srv := fakepve.New(node, "claudam-agent@pve!agent=s3cret")
 	srv.TaskDuration = 5 * time.Millisecond
@@ -283,7 +300,7 @@ func newEnvIn(t *testing.T, names core.Names) *env {
 	if err := config.WriteController(config.Paths{Root: h.Root}.ControllerJSON(), config.Controller{ControllerID: "ctl-test", Epoch: 1, Pins: []string{"sha256:" + strings.Repeat("ab", 32)}}); err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, names: names, srv: srv, pc: pc, h: h, g: newGuests(), dials: map[string]error{}, spec: fixture.TenantSpec(), logs: &lockedBuf{}}
+	e := &env{t: t, names: names, srv: srv, pc: pc, h: h, g: newGuests(), dials: map[string]error{}, spec: fixture.TenantSpec(), logs: &lockedBuf{}, gwRecipe: gwRecipe}
 	srv.Guest = e.g.handle
 	e.start()
 	t.Cleanup(func() { _ = e.a.Close() })
@@ -593,6 +610,10 @@ func TestProvision(t *testing.T) {
 	if in.Egress.MAC == "" || !strings.Contains(gw.Config["net0"], in.Egress.MAC) || in.Proxy.SecretVersion != 2 || in.Relay.Target != "10.210.0.2:22" {
 		t.Fatalf("apply input %+v", in)
 	}
+	// A recipe 2 gateway keeps ping refused (08 rule 5.19).
+	if in.ICMP != nil || !strings.Contains(e.g.probeIn, "\nPING_ALLOWED=0\n") {
+		t.Fatalf("recipe 2 gateway: icmp %+v, probe %q", in.ICMP, e.g.probeIn[:120])
+	}
 	if !strings.Contains(strings.Join(e.srv.Bridges(), ","), "tnaB3xQ9") {
 		t.Fatalf("bridges %v", e.srv.Bridges())
 	}
@@ -604,6 +625,54 @@ func TestProvision(t *testing.T) {
 	}
 	if n := e.g.count("selfcheck"); n != 1 {
 		t.Fatalf("selfcheck ran %d times", n)
+	}
+}
+
+// 08 rule 5.19: a gateway cloned from a recipe 3 template lets the work
+// VM ping out: claudam-gw gets icmp with the host's public address, the
+// VM firewall carries rule 4, and the probe wants ping answered
+// (04 §5.5, §6.2, §7.3).
+func TestICMPEgressRecipe3(t *testing.T) {
+	e := newEnvRecipe(t, core.Claudam, 3)
+	e.declare()
+	e.converge(60)
+	e.wantPhase(resources.TenantReady)
+	in := e.g.applied[gwID]
+	if in.ICMP == nil || in.ICMP.HostAddress != e.hostSpec().Identity.PublicAddress {
+		t.Fatalf("apply input icmp %+v", in.ICMP)
+	}
+	_, rules, ok := e.srv.FirewallScope(fmt.Sprintf("vm:%d", gwID))
+	if !ok || len(rules) != 4 || !gatewayRuleOrder(rules[:3]) || rules[3]["type"] != "out" || rules[3]["proto"] != "icmp" ||
+		rules[3]["icmp-type"] != "echo-request" || rules[3]["iface"] != "net0" || rules[3]["dest"] != "" ||
+		rules[3]["comment"] != core.Claudam.Mark(tenant.CommentICMP) {
+		t.Fatalf("firewall rules %v", rules)
+	}
+	if !strings.Contains(e.g.probeIn, "\nPING_ALLOWED=1\n") {
+		t.Fatalf("probe header %q", e.g.probeIn[:120])
+	}
+	// Settled: the digests with icmp and rule 4 match what was written.
+	before := len(e.srv.Writes())
+	applies := e.g.count("claudam-gw apply")
+	e.converge(5)
+	if after := len(e.srv.Writes()); after != before || e.g.count("claudam-gw apply") != applies {
+		t.Fatalf("writes after Ready: %v", e.srv.Writes()[before:])
+	}
+	// A probe that only reports pingBlocked does not pass on this gateway.
+	e.g.set(func(g *guests) {
+		g.probeMut = func(_ int, out map[string]any) {
+			c := out["checks"].(map[string]any)
+			c["pingBlocked"] = c["pingAllowed"]
+			delete(c, "pingAllowed")
+		}
+	})
+	rec := e.action(resources.ActionVerify, resources.GenerationPre{Generation: e.gen}, resources.VerifyParams{IncludeWork: true})
+	var vr tenant.VerifyResult
+	_ = json.Unmarshal(rec.Status.Result, &vr)
+	if vr.Work == nil || vr.Work.OK || vr.Work.Checks["pingAllowed"] {
+		t.Fatalf("verify includeWork with pingBlocked only: %s", rec.Status.Result)
+	}
+	if _, ok := vr.Work.Checks["pingBlocked"]; ok {
+		t.Fatalf("pingBlocked listed for a recipe 3 gateway: %s", rec.Status.Result)
 	}
 }
 

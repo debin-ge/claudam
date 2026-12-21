@@ -22,6 +22,9 @@ func TestMinSchemaRevision(t *testing.T) {
 		{resources.KindTemplate, `{"role":"Gateway"}`, 1},
 		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":1}}`, 1},
 		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":2}}`, 4},
+		// Recipe 3 gateways let ping out (08 rule 5.19).
+		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":3}}`, 6},
+		{resources.KindTemplate, `{"role":"Access","recipe":{"version":3}}`, 4},
 		{resources.KindTemplate, `{"role":"Work"}`, 1},
 		{resources.KindTemplate, `{"role":"Access"}`, 2},
 		{resources.KindTemplate, `{"role":"Access","recipe":{"version":1}}`, 2},

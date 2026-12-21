@@ -213,7 +213,7 @@ spec:
 | `storage` | `local` | 模板都放在 `local` |
 | `buildAddress` | `gwout` 里的 `.2` 到 `.9` | 建模板时临时 VM 用的地址 |
 | `image.url`、`checksum`、`filename` | `checksum` 是 `sha256:` 或 `sha512:` 加十六进制；`filename` 必须以 `.qcow2` 结尾 | Ubuntu 的 `.img` 下载时改名为 `.qcow2`（PVE 的导入类型只认这几种后缀） |
-| `recipe.version` | 正整数 | 对应 agent 里嵌的配方版本；agent 不认识的版本拒收。各角色自己编号：`Work` 只有 1；`Gateway`、`Access` 现在是 2（模板里装的是 `claudam-gw`、`claudam-ap`），1 是改名前的（`ccgw`、`ccap`），已退役：收、照常用，不再建（第 7.3 节 `RecipeRetired`）。配方 2 的网关、接入点模板要修订号 4（01 第 7.6 节） |
+| `recipe.version` | 正整数 | 对应 agent 里嵌的配方版本；agent 不认识的版本拒收。各角色自己编号：`Work` 只有 1；`Gateway` 现在是 3（工作 VM 能 ping 外网，08 第 5.19 条），`Access` 现在是 2（模板里装的是 `claudam-gw`、`claudam-ap`）；1 是改名前的（`ccgw`、`ccap`），和网关的 2 一样已退役：收、照常用，不再建（第 7.3 节 `RecipeRetired`）。配方 2 的网关、接入点模板要修订号 4，配方 3 的网关模板要修订号 6（01 第 7.6 节） |
 | `recipe.singBox` | 地址与校验值 | 只有 `Gateway` 有；另两种角色不能带 |
 | `sizes` | 整数 | 模板自身的规格；一组的规格以 `Tenant` 为准，接入点的以 `AccessPoint` 为准。`Access` 模板的磁盘就是接入点的磁盘（4 GiB），克隆后不扩 |
 
@@ -557,7 +557,7 @@ force: false                      # 为真时忽略失败名单
 
 `ImageDownloaded`（`ChecksumMismatch`、`DownloadFailed`、`RecipeRetired`）、`BuildVMCreated`（`OwnershipConflict`、`ImportFailed`、`RecipeRetired`）、`Installed`（`GuestAgentTimeout`、`InstallFailed`、`ArtifactChecksumMismatch`、`SelfTestFailed`、`RecipeRetired`）、`Sealed`（`ConvertFailed`）。全部是步骤条件。
 
-`RecipeRetired`：模板的配方版本已退役（网关和访问点的配方 1，08 第 3.5 条）。已经建好的这种模板照常使用、照常核对，但 agent 不再建它：还没下载镜像时在 `ImageDownloaded` 报；镜像已经在（同名的镜像文件别的模板下过）、构建 VM 还没建好时在 `BuildVMCreated` 报，agent 重启后接手改名前建了一半的构建 VM 时，照常先把半成品清掉（04 第 8.6 节），然后也在这里报，不再重建；构建 VM 建好、还没装完时在 `Installed` 报；都是终态失败，不消耗重试次数，不下载、不建 VM、不跑安装。要用新模板，声明一个当前配方的新模板名。与阶段的对应：`ImageDownloaded` 没完成是 `Downloading`，`BuildVMCreated` 没完成是 `Building`，`Installed` 没完成是 `Installing`，`Sealed` 没完成是 `Sealing`。
+`RecipeRetired`：模板的配方版本已退役（网关和访问点的配方 1，08 第 3.5 条；网关的配方 2，08 第 5.19 条）。已经建好的这种模板照常使用、照常核对，但 agent 不再建它：还没下载镜像时在 `ImageDownloaded` 报；镜像已经在（同名的镜像文件别的模板下过）、构建 VM 还没建好时在 `BuildVMCreated` 报，agent 重启后接手改名前建了一半的构建 VM 时，照常先把半成品清掉（04 第 8.6 节），然后也在这里报，不再重建；构建 VM 建好、还没装完时在 `Installed` 报；都是终态失败，不消耗重试次数，不下载、不建 VM、不跑安装。要用新模板，声明一个当前配方的新模板名。与阶段的对应：`ImageDownloaded` 没完成是 `Downloading`，`BuildVMCreated` 没完成是 `Building`，`Installed` 没完成是 `Installing`，`Sealed` 没完成是 `Sealing`。
 
 ### 7.4 下发时的拒收原因
 
@@ -906,3 +906,5 @@ status:
 2026-12-18：新原因码 `BridgeNotRemoved`（删掉的 VNet 的网桥留在内核里，04 第 4.2 节最后，07 第 2.31 节）：第 7.1 节 `ObjectsMigrated` 加它和清理那次 SDN 事务的原因码；第 7.2 节一组的 `Blocked` 原因和删除失败的原因各加一条。
 
 2026-12-20：第 8 节加 `CP_LOGIN_OTP_CHANGED`（登录的一次性码可以关，08 第 8.11 条）。
+
+2026-12-20：第 3 节 `recipe.version`：网关的配方 3（工作 VM 能 ping 外网，08 第 5.19 条），要修订号 6；网关的配方 2 退役（第 7.3 节 `RecipeRetired`）。

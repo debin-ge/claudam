@@ -37,6 +37,7 @@ claudam 在 Proxmox VE 宿主机上为外部租户批量开通隔离的工作环
 | `proposals/control-plane-on-host.md` | 控制面从你的电脑搬到宿主机上的方案：systemd 而不是 Docker、Debian 的 PostgreSQL、GitHub Actions 编发布包、部署器、外部确认暂不做、先后和搬家；负责人已定，设计写进 01 到 03、05 到 11（08 第 1.16 到 1.18 条，M12） | 想知道为什么这么做时 |
 | `proposals/web-admin-public.md` | 界面对公网之前要做完的 8 件事的方案：密码加一次性码、有效期和重新验证、管理令牌不对公网、HTTPS、主机名、限速和来源、应急入口；负责人已定（08 第 8.11 条，M12） | 想知道为什么这么做时 |
 | `proposals/login-otp-optional.md` | 登录的一次性码做成开关、在界面上看验证器的二维码的方案：关掉的风险、开关在哪改、看二维码要过什么；负责人 2026-12-20 定（08 第 8.11 条，M12-12） | 想知道为什么这么做时 |
+| `proposals/work-icmp.md` | 工作 VM 能 ping 外网的方案：代理带不了 ICMP，三种做法和直接放行的风险；负责人 2026-12-20 定直接放行、所有组、不限速（08 第 5.19 条，M12-13） | 想知道为什么这么做时 |
 | `reference/agent-skeleton/` | 语言选型时做的 agent 最小骨架 | 参考，不是产品代码 |
 
 各文档互相引用时写的是「04 第 6 节」这种形式，指对应编号的文件。
@@ -121,3 +122,5 @@ claudam 在 Proxmox VE 宿主机上为外部租户批量开通隔离的工作环
 2026-12-18：文件表加两份方案 `proposals/control-plane-on-host.md`、`proposals/web-admin-public.md`（M12）；`TODO-owner.md` 只在本地。
 
 2026-12-20：文件表加 `proposals/login-otp-optional.md`。
+
+2026-12-20：文件表加 `proposals/work-icmp.md`。

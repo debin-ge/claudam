@@ -533,8 +533,9 @@ PVE 的防火墙要数据中心、VM、网卡三处都开才对这块网卡生�
 | 规则 1（出） | `ACCEPT`，`iface=net0`，`proto=tcp`，`dest=<代理地址>`，`dport=<代理端口>`，备注 `claudam:proxy-tcp` |
 | 规则 2（出） | `ACCEPT`，`iface=net0`，`proto=udp`，`dest=<代理地址>`，备注 `claudam:proxy-udp` |
 | 规则 3（入） | `ACCEPT`，`iface=net0`，`proto=tcp`，`source=<平台接入点地址>`，`dport=2222`，备注 `claudam:relay` |
+| 规则 4（出，只在配方 3 及以后的网关上） | `ACCEPT`，`iface=net0`，`proto=icmp`，`icmp-type=echo-request`，备注 `claudam:icmp`。工作 VM 的 ping 经网关转发、伪装成出口地址后从这里出去（08 第 5.19 条）；回应和相关的差错报文由 PVE 防火墙的连接跟踪放回。哪一版配方按网关克隆自的模板认，和 `claudam-gw` 的路径同一个办法（第 15.3 节）。配方 2 的网关没有这一条，规则摘要和以前一样 |
 
-VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `net0` 上；`net1` 没开防火墙，组内流量不经 PVE 防火墙。规则摘要的算法：选项、地址集合成员、按位置排序的规则（类型、动作、网卡、协议、源、目的、端口、是否启用），规范化后取 SHA-256。
+VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `net0` 上；`net1` 没开防火墙，组内流量不经 PVE 防火墙。规则摘要的算法：选项、地址集合成员、按位置排序的规则（类型、动作、网卡、协议、源、目的、端口、ICMP 类型、是否启用），规范化后取 SHA-256。ICMP 类型为空时不进摘要，所以没有规则 4 的网关和接入点，摘要和加这一项之前一样（02 第 1.2 节）。
 
 代理的 UDP 中继地址如果不在代理自己的 IP 上，规则 2 和网关内的规则都放不过去，自检会判为 `ProxyNoUDP` 并换代理。这是有意的：按 IP 放行是整个出口约束的基础。
 
@@ -558,7 +559,7 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
 | `/usr/local/sbin/claudam-gw` | 本节的命令 | 模板 | 新写 |
 | `/etc/init.d/sing-box` | 服务脚本：`supervise-daemon` 托管；启动前加策略路由 `fwmark 1 lookup 100` 和 `local 0.0.0.0/0 dev lo table 100`；排在 nftables 之后 | 模板 | 沙箱实测（`sing-box.initd`） |
 | `/etc/conf.d/sing-box` | `rc_ulimit="-n 65536"` | 模板 | 沙箱实测 |
-| `/etc/sysctl.d/90-claudam-gw.conf` | `ip_forward=0`；关 IPv6；`rp_filter=0` | 模板 | 沙箱实测 |
+| `/etc/sysctl.d/90-claudam-gw.conf` | `ip_forward=1`（配方 3 起；配方 2 是 0）；关 IPv6；`rp_filter=0` | 模板 | 沙箱实测；转发容器实测（07 第 2.33 节） |
 | `/etc/sysctl.d/91-claudam-gw-conntrack.conf` | `nf_conntrack_max=16384`；`tcp_max_syn_backlog=1024` | 模板 | 沙箱实测 |
 | `/etc/modules` | `af_packet`、`ipv6`、`nf_conntrack`；真机上加 `ptp_kvm` | 模板 | 前三个实测；`ptp_kvm` R6 真机实测（加载后有 `/dev/ptp0`） |
 | `/etc/logrotate.d/sing-box` | 按天轮转，过了 20 MiB 也转；压缩、保留 30 份；`nodateext`（第 6.8 节） | 模板 | 新写 |
@@ -581,13 +582,18 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
 
 | 链 | 要点 |
 |---|---|
-| `prerouting`（mangle 优先级） | 只处理从组内网卡进来的包：IPv6 丢弃；源地址不是工作 VM 的丢弃；发往网关以外的 ping 回「管理性禁止」；非 DNS 的 UDP 新建速率超限丢弃，其余经 tproxy 交给 `127.0.0.1:7891` 并打标记 1 |
+| `prerouting`（mangle 优先级） | 只处理从组内网卡进来的包：IPv6 丢弃；源地址不是工作 VM 的丢弃；发往网关以外的 ICMP：输入里没有 `icmp` 时一律回「管理性禁止」，有 `icmp` 时 echo 请求以外的类型、发往不能 ping 的目标（见下）的回「管理性禁止」，其余放过去走转发；非 DNS 的 UDP 新建速率超限丢弃，其余经 tproxy 交给 `127.0.0.1:7891` 并打标记 1 |
 | `prerouting`（nat） | 组内网卡进来的：53 端口（TCP 和 UDP）重定向到 5353；其余 TCP 重定向到 7890 |
 | `input` | 默认丢弃。放行回环、已建立的连接；组内网卡来的新 TCP 连接超过并发上限时回 RST，超过新建速率时丢弃；放行组内网卡到 7890、5353 和带标记的 UDP；放行出口网卡上来源为平台接入点、目的端口为中转端口的 TCP |
-| `forward` | 默认丢弃，没有任何放行 |
+| `forward` | 默认丢弃。输入里没有 `icmp` 时没有任何放行；有 `icmp` 时只放：组内网卡进、出口网卡出、源地址是工作 VM 的 echo 请求；出口网卡进、组内网卡出、发往工作 VM、属于已有连接或与之相关的 ICMP |
 | `output` | 默认丢弃。放行回环、已建立的连接、发往组内网卡的；发往代理地址的 TCP（代理端口）和 UDP |
+| `postrouting`（nat，只在有 `icmp` 时） | 从出口网卡出去、源地址是工作 VM 的 ICMP 伪装成出口地址 |
 
-网关不做 IP 转发（`ip_forward=0`）。工作 VM 的所有流量都是被网关在第四层接住再经代理发出去的。停掉 sing-box，TCP 立即被拒；再清空规则，仍然不通（沙箱实测）。
+不能 ping 的目标：`0.0.0.0/8`、`10.0.0.0/8`（`gwout`、`plat` 都在里面）、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.168.0.0/16`、`224.0.0.0/4`、`240.0.0.0/4`，和输入里的宿主机公网地址。网关自己（组内地址）照旧能 ping。不限速、不限包长（08 第 5.19 条）。输入里没有 `icmp` 时渲染出的规则和配方 2 的 `claudam-gw` 逐字节相同（测试数据 `cmd/claudam-gw/testdata/`）。
+
+配方 2 的网关不做 IP 转发（`ip_forward=0`）。工作 VM 的 TCP 和 UDP 都是被网关在第四层接住再经代理发出去的。停掉 sing-box，TCP 立即被拒；再清空规则，仍然不通（沙箱实测）。
+
+配方 3 的网关为 ping 打开了转发（08 第 5.19 条）：`forward` 链只放 ICMP，TCP 和 UDP 照旧在 `prerouting` 被接住，不经转发（容器实测，07 第 2.33 节）。代价是少了一层：网关里的规则被清空时，网关会把工作 VM 的任何包原样转发出去。这时挡住它们的是网关外面的 PVE 防火墙：`ipfilter` 只认出口地址，没伪装过的包源地址是 `10.210.0.2`，被丢掉；出方向只放代理的 TCP、UDP 和 echo 请求（第 5.5 节）。模板里没配置过的网关的初始规则照旧全拒绝，转发也拒。
 
 **sing-box 配置的结构**：
 
@@ -615,12 +621,14 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
              "username": "…", "password": "…", "secretVersion": 2},
   "relay":  {"port": 2222, "allowFrom": "10.221.1.2", "target": "10.210.0.2:22"},
   "limits": {"maxConnections": 2048, "newTcpPerSecond": 200, "newUdpPerSecond": 100},
-  "dns":    {"doh": "1.1.1.1"}
+  "dns":    {"doh": "1.1.1.1"},
+  "icmp":   {"hostAddress": "203.0.113.121"}
 }
 ```
 
 | 规则 | 说明 |
 |---|---|
+| `icmp` | 可选。有它时工作 VM 能 ping 外网（第 6.1 节），`hostAddress` 是宿主机的公网地址（agent 从 `agent.yaml` 取），ping 不到它。agent 只给配方 3 及以后的网关发；配方 2 的 `claudam-gw` 不认识这个字段，按严格校验拒绝。没有它时 `configDigest` 和加这个字段之前一样 |
 | 网卡按 MAC 认 | agent 从 VM 配置里读出 `net0`、`net1` 的 MAC 填进来；`claudam-gw` 按 MAC 找到网卡名，不假设 `eth0`、`eth1` 的顺序 |
 | 严格校验 | 不认识的字段、缺字段、地址格式不对，一律拒绝；`schema` 不认识返回专门的退出码 |
 | 先验后换 | 渲染到临时文件；用 `nft -c -f` 和 `sing-box check` 验过；把现有文件留一份副本；替换；按「网络（有变化才动）→ nftables → sing-box」的顺序重启 |
@@ -785,7 +793,7 @@ cloud-init 在这一步生成新的 SSH 主机密钥、把根分区扩到 40 GiB
 
 调用方式：`agent/exec`，`command` 为 `["/bin/sh","-s"]`，脚本走 `input-data`。脚本是 POSIX shell；其中 DNS、UDP、TCP 连接这几项在脚本里调用镜像自带的 `python3` 完成（cloud-init 依赖它，所以云镜像里一定有），不假设装了别的工具。脚本连同顶部填好的参数不超过 16 KiB。agent 的硬超时 120 秒，输出上限 64 KiB。
 
-脚本顶部由 agent 填入的参数：期望的出口 IP、本机的 `gwout` 网关地址、`plat` 网关地址、中转端口。
+脚本顶部由 agent 填入的参数：期望的出口 IP、本机的 `gwout` 网关地址、`plat` 网关地址、中转端口、ping 应不应该通（按网关克隆自的模板的配方，同第 5.5 节规则 4）。
 
 | 检查 | 做法 | 通过的标准 |
 |---|---|---|
@@ -794,7 +802,8 @@ cloud-init 在这一步生成新的 SSH 主机密钥、把根分区扩到 40 GiB
 | `dnsReal` | 用系统解析器、再直接向 `8.8.8.8` 发 UDP 查询，各查一个名字 | 都有应答，且是公网地址（不是伪造地址段） |
 | `aaaaEmpty` | 查一个 `AAAA` 记录 | 应答成功但没有记录 |
 | `udp` | 向一个公共 NTP 服务器发一个查询 | 收到应答 |
-| `pingBlocked` | `ping -c 1 -W 2 1.1.1.1` | 不通 |
+| `pingBlocked`（配方 2 的网关） | `ping -c 1 -W 2 1.1.1.1` | 不通 |
+| `pingAllowed`（配方 3 及以后的网关，代替 `pingBlocked`） | `ping -c 3 -W 2 1.1.1.1`；再各 ping 一次 `gwout` 网关和 `plat` 网关 | 1.1.1.1 至少回一次；两个网关地址都不通 |
 | `privateBlocked` | TCP 连接 `gwout` 网关的 8006 和 22、`plat` 网关的 8006、`10.210.0.1` 的中转端口、`192.168.0.1:80`、`172.16.0.1:80`；连上后不发数据，最多等 3 秒看对方 | 全部到不了。「到不了」指：连不上；或连上后 3 秒内对方没给任何数据就关闭或重置。网关把工作 VM 的所有 TCP 都重定向给 sing-box（第 6.1 节），握手总是由网关完成，私网目标由 sing-box 嗅探超时后按「私网目标拒绝」直接关闭，所以「连上」本身不说明到得了（R6 实测，07 第 2.11 节）。收到数据或 3 秒内一直不关，算到得了：拿不准的一律算到得了 |
 | `sshd` | `sshd -G`（只解析配置、打印生效值）。不用 `sshd -T`：Ubuntu 24.04 的 sshd 由 socket 按需拉起，平时没有 `/run/sshd`，`sshd -T` 会报「Missing privilege separation directory」退出（07 第 2.1 节） | 不允许密码登录 |
 | `sshHostKeys` | 读 `/etc/ssh/ssh_host_*_key.pub` | 至少有 ed25519 一把 |
@@ -809,7 +818,7 @@ cloud-init 在这一步生成新的 SSH 主机密钥、把根分区扩到 40 GiB
  "sshHostKeys":[{"type":"ssh-ed25519","key":"AAAA…","fingerprint":"SHA256:…"}]}
 ```
 
-全部为真才算 `WorkVerified`。主机公钥写进 `Tenant` 的状态，控制面另存其中 ed25519 的那把（02 第 4.2 节）。经中转核对主机公钥由平台接入点的控制器按账号做（第 14.6 节）：它不是一组的步骤，接入点有没有、通不通都不影响一组的阶段。
+表里这一组该有的检查全部为真才算 `WorkVerified`（`pingBlocked` 和 `pingAllowed` 只有一个）。主机公钥写进 `Tenant` 的状态，控制面另存其中 ed25519 的那把（02 第 4.2 节）。经中转核对主机公钥由平台接入点的控制器按账号做（第 14.6 节）：它不是一组的步骤，接入点有没有、通不通都不影响一组的阶段。
 
 ### 7.3a 安装（`WorkSoftwareInstalled`）
 
@@ -1628,10 +1637,11 @@ COMMIT
 
 | 模板的配方版本 | 网关 | 接入点 |
 |---|---|---|
-| 2（现在） | `/usr/local/sbin/claudam-gw` | `/usr/local/sbin/claudam-ap` |
+| 3（网关现在的，2026-12-20 起；接入点没有 3） | `/usr/local/sbin/claudam-gw`，工作 VM 能 ping 外网（第 6.1 节） | — |
+| 2（接入点现在的；网关的已退役） | `/usr/local/sbin/claudam-gw` | `/usr/local/sbin/claudam-ap` |
 | 1（改名前，已退役） | `/usr/local/sbin/ccgw` | `/usr/local/sbin/ccap` |
 
-agent 按这台 VM 克隆自的模板选路径：本地记录里的模板（克隆时记的）；没有记录时用声明里的模板；那个模板也不在本地库里时按配方 1。配方版本和名字的家族互不相干：旧家族的宿主机上可以建配方 2 的模板，反之亦然。配方 1 的模板照常用、照常核对，但不再建（02 第 7.3 节 `RecipeRetired`）。两个命令 `status` 输出里报版本的键从 `ccgw`、`ccap` 换成了 `claudam-gw`、`claudam-ap`，agent 不读这个键。
+agent 按这台 VM 克隆自的模板选路径：本地记录里的模板（克隆时记的）；没有记录时用声明里的模板；那个模板也不在本地库里时按配方 1。配方版本和名字的家族互不相干：旧家族的宿主机上可以建配方 2 的模板，反之亦然。配方 1 的模板、配方 2 的网关模板照常用、照常核对，但不再建（02 第 7.3 节 `RecipeRetired`）。两个命令 `status` 输出里报版本的键从 `ccgw`、`ccap` 换成了 `claudam-gw`、`claudam-ap`，agent 不读这个键。
 
 工作 VM 里的安装（第 7.3a 节）：安装的壳看到 `/var/lib/cc-install` 已经存在（改名前的 agent 开始装的）就接着用它和 `/var/log/cc-install`；安装项的脚本里 `CLAUDAM_ITEM_NAME`、`CLAUDAM_ITEM_REVISION` 和旧的 `CC_ITEM_NAME`、`CC_ITEM_REVISION` 都有。
 
@@ -1997,3 +2007,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags sdnrehearse -o sdnrehearse 
 2026-12-18：加第 15.5 节，布局的迁移（方案第 5.3 节，M11-06）：八步各自先看现状再做、令牌的秘密只在宿主机上写进文件、第 3 到 7 步失败时倒着退回和退回的前提、事件。和方案的不同：`/usr/local/lib/cc-agent` 不在第 4 步搬（旧单元要用它的脚本），旧单元和旧脚本在第 6 步挪到一边、第 8 步才删（失败时能退回）；删旧身份之前先用新令牌跑一次只读预检核权限；第 3 步一并停用旧单元（迁移途中重启时旧 agent 不起）；第 15 节开头指向它。和 M11-07 同时写成，那边先占了第 15.4 节，这一节排在它后面。
 
 2026-12-18：M11-07 按嵌套 PVE 的演练改（07 第 2.31 节）。应用之后 `ccplat` 留在内核里（ifupdown2 不删还挂着 VM 网卡的网桥），接入点换到 `plat` 之后要再重载一次才通：第 4.2 节第 9 步核网桥改看内核（`ip -j link show`），加「留在内核里的网桥」（「可以留下的」VNet、清理、原因 `BridgeNotRemoved`）；第 4.3 节 `ObjectsMigrated` 一行、第 4.6 节第 8 步补清理；第 15.4.1 节 `ccplat` 不在第 9 步核、改写「断网」；第 15.4.3 节加先后（接入点最后、换网卡后紧接着清理 `ccplat`）、清理失败的原因、应用之后换网卡之前重启的情形、完成判据加内核里没有 `ccplat`；第 15.4.7 节演练程序加 `-ap-vmid`、实验室里怎么跑，改正「`plat` 网段的 SNAT 只有一条」。
+
+2026-12-20：工作 VM 能 ping 外网（08 第 5.19 条，方案 `proposals/work-icmp.md`），网关模板配方 3：第 5.5 节加规则 4、规则摘要加 ICMP 类型（为空不进摘要）；第 6.1 节 `ip_forward=1`、规则表的 `prerouting`、`forward`、`postrouting` 和不能 ping 的目标、转发打开后少的一层；第 6.2 节输入加 `icmp`；第 7.3 节 `pingAllowed`。
+
+2026-12-20：第 15.3 节加网关的配方 3，网关的配方 2 退役。

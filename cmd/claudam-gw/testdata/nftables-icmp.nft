@@ -1,0 +1,61 @@
+#!/usr/sbin/nft -f
+# Written by claudam-gw apply. Do not edit.
+flush ruleset
+define EG_IF = "eth0"
+define LAN_IF = "eth1"
+define INNER_IP = 10.210.0.1
+define WORK_IP = 10.210.0.2
+define PROXY_IP = 1.2.3.161
+define PROXY_PORT = 17842
+define RELAY_FROM = 10.221.1.2
+define RELAY_PORT = 2222
+define HOST_IP = 203.0.113.121
+define PING_REFUSED = { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4, $HOST_IP }
+
+table inet claudam-gw {
+  chain pre_filter {
+    type filter hook prerouting priority mangle; policy accept;
+    iifname != $LAN_IF return
+    meta nfproto ipv6 drop
+    ip saddr != $WORK_IP drop
+    meta l4proto icmp ip daddr != $INNER_IP icmp type != echo-request reject with icmp type admin-prohibited
+    meta l4proto icmp ip daddr != $INNER_IP ip daddr $PING_REFUSED reject with icmp type admin-prohibited
+    meta l4proto udp udp dport != 53 ct state new limit rate over 100/second burst 200 packets counter drop
+    meta l4proto udp udp dport != 53 tproxy ip to 127.0.0.1:7891 meta mark set 1 accept
+  }
+  chain pre_nat {
+    type nat hook prerouting priority dstnat; policy accept;
+    iifname != $LAN_IF return
+    meta l4proto { tcp, udp } th dport 53 redirect to :5353
+    meta l4proto tcp redirect to :7890
+  }
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    iifname $LAN_IF meta l4proto tcp ct state new ct count over 2048 counter reject with tcp reset
+    iifname $LAN_IF meta l4proto tcp ct state new limit rate over 200/second burst 400 packets counter drop
+    iifname $LAN_IF tcp dport { 7890, 5353 } accept
+    iifname $LAN_IF udp dport 5353 accept
+    iifname $LAN_IF meta l4proto udp meta mark 1 accept
+    iifname $LAN_IF meta l4proto icmp accept
+    iifname $EG_IF ip saddr $RELAY_FROM tcp dport $RELAY_PORT accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    iifname $LAN_IF oifname $EG_IF ip saddr $WORK_IP icmp type echo-request accept
+    iifname $EG_IF oifname $LAN_IF ip daddr $WORK_IP meta l4proto icmp ct state established,related accept
+  }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oif "lo" accept
+    ct state established,related accept
+    oifname $LAN_IF accept
+    ip daddr $PROXY_IP tcp dport $PROXY_PORT accept
+    ip daddr $PROXY_IP meta l4proto udp accept
+  }
+  chain post_nat {
+    type nat hook postrouting priority srcnat; policy accept;
+    oifname $EG_IF ip saddr $WORK_IP meta l4proto icmp masquerade
+  }
+}
