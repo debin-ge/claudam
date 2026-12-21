@@ -632,7 +632,7 @@ func WorkProbe(p WorkProbeParams) ([]byte, error) {
 	if p.RelayPort < 1 || p.RelayPort > 65535 {
 		return nil, fmt.Errorf("work probe: bad relay port")
 	}
-	s := fmt.Sprintf("#!/bin/sh\nEXPECT_IP=%s\nGWOUT_GW=%s\nCCPLAT_GW=%s\nRELAY_PORT=%d\n", p.ExpectIP, p.GwoutGW, p.PlatGW, p.RelayPort) + workProbe
+	s := fmt.Sprintf("#!/bin/sh\nEXPECT_IP=%s\nGWOUT_GW=%s\nPLAT_GW=%s\nRELAY_PORT=%d\n", p.ExpectIP, p.GwoutGW, p.PlatGW, p.RelayPort) + workProbe
 	if len(s) > MaxWorkProbe {
 		return nil, fmt.Errorf("work probe is %d bytes, over %d", len(s), MaxWorkProbe)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -248,5 +249,48 @@ func TestParseInventory(t *testing.T) {
 	}
 	if inv := ParseInventory("#sing-box $(rm -rf /)\n", gatewayPackages); inv.SingBox != "" {
 		t.Fatalf("unsafe version accepted: %+v", inv)
+	}
+}
+
+// TestWorkProbeVariables guards the hand-off between the header WorkProbe
+// writes, the shell part and the Python part: every variable Python reads
+// is exported, and every exported variable is assigned. The M11 rename
+// left the header writing CCPLAT_GW while the script read PLAT_GW, so
+// privateBlocked failed with a KeyError on every new tenant.
+func TestWorkProbeVariables(t *testing.T) {
+	probe, err := WorkProbe(WorkProbeParams{ExpectIP: "1.2.3.161", GwoutGW: "10.200.1.1", PlatGW: "10.221.1.1", RelayPort: 2222})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(probe)
+	exported := map[string]bool{}
+	for _, line := range strings.Split(s, "\n") {
+		if rest, ok := strings.CutPrefix(line, "export "); ok {
+			for _, n := range strings.Fields(rest) {
+				exported[n] = true
+			}
+		}
+	}
+	if len(exported) == 0 {
+		t.Fatal("the probe exports nothing")
+	}
+	for n := range exported {
+		if !regexp.MustCompile(`(?m)(^|[\s;])` + n + `=`).MatchString(s) {
+			t.Errorf("%s is exported but never assigned", n)
+		}
+	}
+	reads := regexp.MustCompile(`os\.environ(?:\.get\(|\[)"([A-Z_]+)"`).FindAllStringSubmatch(s, -1)
+	if len(reads) == 0 {
+		t.Fatal("found no os.environ reads; the pattern is out of date")
+	}
+	for _, m := range reads {
+		if !exported[m[1]] {
+			t.Errorf("Python reads %s, which the shell does not export", m[1])
+		}
+	}
+	for _, want := range []string{"EXPECT_IP=1.2.3.161\n", "GWOUT_GW=10.200.1.1\n", "PLAT_GW=10.221.1.1\n", "RELAY_PORT=2222\n"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("header lacks %q", want)
+		}
 	}
 }
