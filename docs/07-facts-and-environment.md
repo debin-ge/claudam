@@ -932,7 +932,17 @@ M11 之后第一次开新组（`hsirYT`，号位 1）。前八步都过了，`Wo
 | 工作 VM 直连外网的 TCP、UDP | 不通（TCP 被重定向到 sing-box 的端口，没起 sing-box 时被拒） | 同左：TCP、UDP 不经转发 |
 | 清空网关规则后直连外网的 TCP | 不通 | 不通。这里是因为没伪装的源地址 `10.210.0.2` 没有回程路由；真机上挡它的是网关的 PVE 防火墙（`ipfilter` 和出方向规则，04 第 6.1 节），容器里没有这一层，没测 |
 
-**待核（真机）**：PVE 的 VM 防火墙规则带 `icmp-type=echo-request` 时读回的样子（宿主机级的规则已核，VM 级没核；读回不一致时 `GatewayFirewalled` 的摘要对不上，这一步失败，不会放开）；echo 回应能经 PVE 防火墙的连接跟踪回到网关；宿主机的 SNAT 对 ICMP 生效。第一组换到配方 3 的模板之后，`WorkVerified` 的 `pingAllowed` 就是这几项的验证。
+**真机（2026-12-21，agent `a043f65`）。** 控制面、agent 升到 `a043f65`（agent 升级 2 秒内确认）；之后两组照常 `Ready`、没有重新配置的事件，配方 2 网关的防火墙摘要没变。建配方 3 的模板 `gw-2026.12.6`（镜像、sing-box 同上一个网关模板，约 1 分钟 `Ready`，清单里配方 3、`claudam-gw` `a043f65`），设为默认；两组先后 `rebuild-gateway` 换到它，各约 1 分 45 秒、1 分 54 秒回到 `Ready`，出口 IP 不变，没有 Warning。原来待核的三项：
+
+| 项 | 结果 |
+|---|---|
+| VM 规则带 `icmp-type` | `host.fw` 里写成 `OUT ACCEPT -i net0 -p icmp -icmp-type echo-request # claudam:icmp`，读回的摘要对得上（`GatewayFirewalled` 通过） |
+| 回应经 PVE 防火墙的连接跟踪回来 | 宿主机上 `tcpdump -ni any icmp` 抓到完整的一趟：工作 VM 的 `tap` → 网关组内网卡 → 网关出口网卡（源地址已伪装成 `10.200.1.x`）→ `fwln`/`fwpr` → `gwout` → `vmbr0`（源地址换成宿主机公网地址）→ 外网网卡；回应原路回到工作 VM 的 `tap`，三次都回 |
+| 宿主机的 SNAT 对 ICMP 生效 | 同上，出 `vmbr0` 时源地址是宿主机公网地址 |
+
+网关里读到：`/proc/sys/net/ipv4/ip_forward` 是 1，`forward`、`post_nat` 两条链和渲染的一致。同一次抓包里，工作 VM ping `gwout`、`plat` 网关都由网关回「管理性禁止」。
+
+已交付的工作 VM 不再跑验收探测（01 第 6.8 节），重建网关之后核对靠 `verify` 动作带 `includeWork`（04 第 7.4 节）。第一组重建后 11 秒跑的那次，`pingAllowed` 为假、其余各项都过；3 分半后再跑通过，抓包就是这一次的。第二组重建后约 8 分钟跑，通过。第一次为什么不过**没查明**：推测是网关重建后组内网卡的 MAC 变了，工作 VM 的邻居缓存里还是旧网关的，最先跑的 ping 赶上了重新解析（TCP 的几项靠重传挺过去了）；没进工作 VM 看，不能当事实用。
 
 ## 3. 编号、地址与容量
 
@@ -1585,3 +1595,5 @@ echo "== smt: $(cat /sys/devices/system/cpu/smt/control 2>/dev/null)"
 2026-12-20：加第 2.32 节：改名之后第一次开组，验收探测因参数名没跟着改名（`CCPLAT_GW`）而不过，网关的拒绝按设计工作。
 
 2026-12-20：加第 2.33 节：网关为 ping 打开转发的容器实测（08 第 5.19 条），真机上待核的三项。
+
+2026-12-21：第 2.33 节补真机：三项都核过；重建后立即跑的一次探测 `pingAllowed` 不过，原因没查明。
