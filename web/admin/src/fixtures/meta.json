@@ -601,6 +601,7 @@
     "CP_HOST_ONLINE": "Info",
     "CP_HOST_TAKEN_OVER": "Info",
     "CP_LOGIN_FAILED": "Warning",
+    "CP_LOGIN_OTP_CHANGED": "Warning",
     "CP_LOGIN_PAUSED": "Critical",
     "CP_PROBE_TRIAL_DONE": "Info",
     "CP_PROBE_TRIAL_FAILED": "Warning",

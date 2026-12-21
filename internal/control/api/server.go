@@ -384,7 +384,7 @@ func (s *Server) handle(pattern string, fn func(w http.ResponseWriter, r *http.R
 		}
 		if p := ri.principal; p != nil && p.session != nil {
 			tier, err := s.allowSession(p.session, row, listed, readBody)
-			if err == nil && row.wantsReauth(tier) && !s.reauthFresh(p.session) {
+			if err == nil && row.wantsReauth(tier) && !s.reauthFresh(p.session) && s.otpRequired(r.Context()) {
 				err = sessionRefused("ReauthRequired", "enter a one-time code again: POST /api/v1/session/reauth")
 			}
 			if err != nil {

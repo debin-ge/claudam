@@ -6,6 +6,7 @@ import { ApiError, request } from "./client";
 import type {
   AccessPoint,
   ActionRecord,
+  AdminCredentialState,
   Artifacts,
   BackupRemote,
   EventList,
@@ -270,6 +271,15 @@ export function useEvents(filter: EventFilter, enabled = true) {
 
 export function useWhoAmI() {
   return useQuery({ queryKey: ["session"], queryFn: ({ signal }) => request<WhoAmI>("GET", "/api/v1/session", { signal }), ...polled });
+}
+
+/** The login credential's state: set, last change, whether the login wants a code (no secret). */
+export function useAdminCredential() {
+  return useQuery({
+    queryKey: ["system", "admin-credential"],
+    queryFn: ({ signal }) => request<AdminCredentialState>("GET", "/api/v1/system/admin-credential", { signal }),
+    ...polled,
+  });
 }
 
 export function useBackupRemote() {

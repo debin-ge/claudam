@@ -1,17 +1,20 @@
 // The system page (11 §5 "系统"): the controller, read-only, backups and
-// their upload with every backup's record, the control plane's SSH public
-// key, the agent versions it carries, this session and the others, and the
-// audit log (the lists are in SystemLists, the upload's configuration in
+// their upload, the login (LoginSection), the control plane's SSH public
+// key, the agent versions it carries, this session and the others. The
+// audit log and the backup records have their own pages since 2026-12-20
+// (Records; the lists are in SystemLists, the upload's configuration in
 // BackupRemote).
 import { useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
+import { Link } from "react-router";
 import { useSSHPublicKey, useStatus, useWhoAmI } from "../api/queries";
 import { Fields, Loaded, None, PageHeader, Section, Time } from "../components/status";
 import { Button } from "../components/ui/button";
 import { BackupNow } from "./BackupNow";
 import { BackupRemoteSection } from "./BackupRemote";
 import { BackupResult } from "./Overview";
-import { AgentVersions, AuditLog, BackupRecords, SessionList } from "./SystemLists";
+import { LoginSection } from "./LoginSection";
+import { AgentVersions, SessionList } from "./SystemLists";
 
 export function SystemPage() {
   const status = useStatus();
@@ -30,7 +33,7 @@ export function SystemPage() {
 
   return (
     <>
-      <PageHeader title="系统" description="控制面自己：版本和只读、备份和上传、SSH 公钥、带的 agent 版本、登录的会话、审计日志。" />
+      <PageHeader title="系统" description="控制面自己：版本和只读、备份和上传、登录、SSH 公钥、带的 agent 版本、登录的会话。审计日志和备份记录在「记录」下各有一页。" />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="控制面">
@@ -111,13 +114,18 @@ export function SystemPage() {
           )}
         </Loaded>
         <BackupNow />
-      </Section>
-
-      <Section title="备份记录" description="每一份备份和它的上传结果，新的在上">
-        <BackupRecords />
+        <p className="mt-3 text-xs text-muted-foreground">
+          每一份的记录和上传结果在{" "}
+          <Link to="/backups" className="underline underline-offset-2 hover:text-foreground">
+            备份记录
+          </Link>{" "}
+          页
+        </p>
       </Section>
 
       <BackupRemoteSection />
+
+      <LoginSection />
 
       <Section title="控制面的 SSH 公钥" description="重新接入宿主机时，要手动加到宿主机的 /etc/pve/priv/authorized_keys（09 第 3.3 节）">
         <Loaded q={key}>
@@ -143,10 +151,6 @@ export function SystemPage() {
 
       <Section title="控制面带的 agent 版本" description="登记在控制面的 agent 程序；接入宿主机和升级 agent 时从这里选">
         <AgentVersions />
-      </Section>
-
-      <Section title="审计日志" description="谁在什么时候改了什么，新的在上">
-        <AuditLog />
       </Section>
     </>
   );

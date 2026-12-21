@@ -302,6 +302,7 @@
 | `pending_password_hash`、`pending_totp_secret_ct`、`pending_totp_secret_nonce`、`pending_key_id` | text、bytea、bytea、text，可空 | `PUT /api/v1/system/admin-credential` 存的待确认的那一份；确认时搬到上面几列并清空，再 `PUT` 一次就换掉。两份密文加密时绑定的是同一个名字（表、行、`totp_secret`），所以搬过去照样解得开 |
 | `pending_at` | timestamptz，可空 | 待确认的那一份是什么时候存的 |
 | `updated_at` | timestamptz，可空 | 最近一次确认的时间 |
+| `otp_required` | boolean，默认真 | 2026-12-20 加（迁移 14）。登录要不要一次性码（08 第 8.11 条）；为假时登录只看密码、不再重新验证。只经 `PUT /api/v1/system/admin-credential/otp` 改，关掉时验证器密钥留着，再打开沿用（03 第 4.9 节） |
 
 这张表进备份：密钥本身用 `master.key` 加密，备份文件整体再用恢复密钥加密。从备份恢复出来不用重新设（09 第 8 节）。接管时不清。
 
@@ -553,3 +554,5 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-18：控制面搬到宿主机并对公网（08 第 8.11 条）：迁移 13 加 `admin_credential`、`sessions.auth`、`sessions.reauth_at`、`audit_log.source`；`auth` 为 `password` 的会话不记管理令牌指纹。
 
 2026-12-18：实现 M12-03 时补：`admin_credential` 加 `key_id`、`pending_key_id`（主密钥编号，第 1 节「密文」要求密文旁边存它，原表里漏了）；写明待确认的密文和正式的绑定同一个名字，确认时原样搬过去。
+
+2026-12-20：迁移 14 加 `admin_credential.otp_required`（登录的一次性码可以关，08 第 8.11 条）。

@@ -1,12 +1,14 @@
 // The login page inside the app (08 §8.11, 11 §3.2, §5 item 12): the
 // password and a one-time code are exchanged for a session token and then
 // forgotten. There is no form submission, so the browser has nothing to
-// offer to save.
+// offer to save. Since 2026-12-20 the one-time code can be off (11 §3.8):
+// the page asks login-options first, and asks for the code unless it is
+// told it is off.
 import { useState, type KeyboardEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "../api/client";
-import { login } from "../api/session";
+import { login, loginOptions } from "../api/session";
 import { CircleAlertIcon } from "lucide-react";
 import { Alert, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -16,12 +18,12 @@ import { Input } from "../components/ui/input";
 import { Spinner } from "../components/ui/spinner";
 import { codeInput, codePattern, waitText } from "../lib/otp";
 
-export function loginErrorText(err: unknown): string {
+export function loginErrorText(err: unknown, askCode = true): string {
   if (!(err instanceof ApiError)) return "登录失败";
   switch (err.code) {
     case "Unauthorized":
       // Never which of the two (03 §4.9).
-      return "密码或一次性码不对";
+      return askCode ? "密码或一次性码不对" : "密码不对";
     case "RateLimited":
       return waitText(err);
     case "Forbidden":
@@ -47,15 +49,18 @@ export function LoginPage() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const from = (location.state as { from?: string } | null)?.from ?? "/";
+  const options = useQuery({ queryKey: ["login-options"], queryFn: ({ signal }) => loginOptions(signal), retry: false, staleTime: 0 });
+  // Asked for unless the control plane said it is off.
+  const askCode = options.data?.otpRequired !== false;
 
-  const ready = password !== "" && codePattern.test(code);
+  const ready = password !== "" && (!askCode || codePattern.test(code));
 
   async function submit() {
     if (busy || !ready) return;
     setBusy(true);
     setError(null);
     try {
-      await login(password, code, label.trim());
+      await login(password, askCode ? code : null, label.trim());
       setPassword("");
       setCode("");
       queryClient.clear();
@@ -63,7 +68,7 @@ export function LoginPage() {
     } catch (err) {
       // A code is used once: the next try needs the next one.
       setCode("");
-      setError(loginErrorText(err));
+      setError(loginErrorText(err, askCode));
     } finally {
       setBusy(false);
     }
@@ -90,7 +95,9 @@ export function LoginPage() {
             登录
           </CardTitle>
           <CardDescription>
-            用密码和验证器上的一次性码换一个登录会话。两样都只用这一次，不存在浏览器里；关掉浏览器就要重新登录。
+            {askCode
+              ? "用密码和验证器上的一次性码换一个登录会话。两样都只用这一次，不存在浏览器里；关掉浏览器就要重新登录。"
+              : "用密码换一个登录会话（登录的一次性码关着）。密码只用这一次，不存在浏览器里；关掉浏览器就要重新登录。"}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
@@ -108,6 +115,7 @@ export function LoginPage() {
               disabled={busy}
             />
           </Field>
+          {askCode && (
           <Field className="gap-1.5">
             <FieldLabel htmlFor="login-code">一次性码</FieldLabel>
             <Input
@@ -125,6 +133,7 @@ export function LoginPage() {
             />
             <FieldDescription className="text-xs">验证器上现在显示的那 6 位，每个码只能用一次</FieldDescription>
           </Field>
+          )}
           <Field className="gap-1.5">
             <FieldLabel htmlFor="session-label">这个会话的名字（可省）</FieldLabel>
             <Input

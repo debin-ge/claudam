@@ -91,6 +91,8 @@ export const tier3: Record<string, Reply | Reply[]> = {
   "POST /api/v1/hosts/metal-test01/actions/upgrade-packages": { status: 202, body: { actionId: "act-pk01" } },
   "POST /api/v1/hosts/metal-test01/actions/reboot": { status: 202, body: { actionId: "act-rb01" } },
   "PUT /api/v1/hosts/metal-test01/agent-release": { status: 202, body: { version: "b2c3d4e", sha256: "b".repeat(64) } },
+  // The login's one-time code (11 §3.8).
+  "PUT /api/v1/system/admin-credential/otp": ok({ otpRequired: false, revokedSessions: 2 }),
   "POST /api/v1/hosts/metal-test01/actions/reinstall-agent": { status: 202, body: { name: "metal-test01", reinstall: "started", version: "a1b2c3d" } },
   "POST /api/v1/hosts/metal-test02/actions/reinstall-agent": { status: 202, body: { name: "metal-test02", reinstall: "started", version: "a1b2c3d" } },
   "POST /api/v1/hosts/metal-test01/migrate-layout": { status: 202, body: { name: "metal-test01", migrateLayout: "started" } },

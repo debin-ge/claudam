@@ -59,7 +59,10 @@ export function StatusBar({ brief, failed, uiVersion, now = new Date(), children
             </span>
           )}
         </span>
-        <span className={cn(chip, "text-muted-foreground", mismatch && "border-warning-line bg-warning-soft text-warning-text")} title="两个镜像用同一个版本号构建、一起换（09 第 10 节）">
+        <span
+          className={cn(chip, "text-muted-foreground", mismatch && "border-warning-line bg-warning-soft text-warning-text")}
+          title="界面和控制面出自同一个发布包、一起换（09 第 13.7 节）；不一致多半是这一页是升级之前打开的"
+        >
           界面 <code className="font-mono">{uiVersion ?? "工作区"}</code>
           <span aria-hidden>·</span>
           控制面 <code className="font-mono">{controller?.version ?? "—"}</code>
@@ -68,7 +71,10 @@ export function StatusBar({ brief, failed, uiVersion, now = new Date(), children
           {mismatch && (
             <span className="inline-flex items-center gap-1 font-medium">
               <CircleAlertIcon className="size-3.5" />
-              版本不一致：两个镜像要一起换（09 第 10 节）
+              版本不一致：这一页是旧的，刷新一下；刷新后还不一致，两边要按同一个版本升级（09 第 13.7 节）
+              <button type="button" className="ml-1 rounded-full border border-warning-line px-2 py-0.5 hover:bg-background" onClick={() => window.location.reload()}>
+                刷新
+              </button>
             </span>
           )}
         </span>

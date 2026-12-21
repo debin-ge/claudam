@@ -91,3 +91,30 @@ describe("outside the dev server", () => {
     expect(await result).toMatchObject({ details: { reason: "ReauthRequired" } });
   });
 });
+
+// 2026-12-20 (11 §5): the audit log and the backup records left the system
+// page for 记录; the system page is a group of its own.
+describe("the record pages", () => {
+  it("lists the audit log and the backup records under 记录, and the system page alone", async () => {
+    open("/audit", "read");
+    expect(await screen.findByRole("heading", { name: "审计日志", level: 1 })).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "导航" });
+    const links = [...nav.querySelectorAll("a")].map((a) => a.textContent?.trim().split(/\s/)[0]);
+    expect(links).toEqual(["总览", "组", "宿主机", "代理池", "模板", "安装项", "事件", "审计日志", "备份记录", "系统"]);
+    expect(await screen.findByTestId("audit-log")).toBeTruthy();
+  });
+
+  it("shows the backup records on their own page", async () => {
+    open("/backups", "read");
+    expect(await screen.findByRole("heading", { name: "备份记录", level: 1 })).toBeTruthy();
+  });
+
+  it("no longer puts the audit log or the backup records on the system page", async () => {
+    open("/system", "read");
+    expect(await screen.findByRole("heading", { name: "系统", level: 1 })).toBeTruthy();
+    expect(await screen.findByText("登录")).toBeTruthy();
+    expect(screen.queryByTestId("audit-log")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "审计日志" })).toBeNull();
+  });
+});
+

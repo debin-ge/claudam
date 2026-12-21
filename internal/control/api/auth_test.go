@@ -490,7 +490,7 @@ func TestAdminCredential(t *testing.T) {
 		return x.do("POST", path+"/confirm", admin, `{"code":"`+code+`"}`, jsonCT)
 	}
 	codeOf := func(secret []byte) string { return credential.Code(secret, credential.Step(x.now())) }
-	if g := get(); g["set"] != false || g["pending"] != false || g["updatedAt"] != nil || len(g) != 3 {
+	if g := get(); g["set"] != false || g["pending"] != false || g["updatedAt"] != nil || g["otpRequired"] != true || len(g) != 4 {
 		t.Fatalf("nothing set %v", g)
 	}
 	if r := confirm("123456"); r.code != 409 || r.errCode() != resources.CodeConflict {
@@ -594,9 +594,10 @@ func TestAdminCredential(t *testing.T) {
 	x.password, x.secret = pw3, secret3
 	tok = x.loginOK("")
 
-	// Sessions get 403 on all three; the admin token on the public name 401.
+	// Sessions get 403 on setting and confirming (the state is a read
+	// since 2026-12-20); the admin token on the public name 401.
 	for _, c := range []struct{ method, path, body string }{
-		{"GET", path, ""}, {"PUT", path, `{"password":"pw-0123456789"}`}, {"POST", path + "/confirm", `{"code":"000000"}`},
+		{"PUT", path, `{"password":"pw-0123456789"}`}, {"POST", path + "/confirm", `{"code":"000000"}`},
 	} {
 		if r := x.do(c.method, c.path, tok, c.body, jsonCT); r.code != 403 || r.reason() != "NotOpenToSessions" {
 			t.Fatalf("session %s %s: %d %v", c.method, c.path, r.code, r.body)

@@ -87,6 +87,16 @@ func RevokeAllSessions(ctx context.Context, tx pgx.Tx, at time.Time) ([]string, 
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// RevokeSessionsExcept revokes every unrevoked session but keep (an
+// empty keep revokes them all) and returns their ids.
+func RevokeSessionsExcept(ctx context.Context, tx pgx.Tx, keep string, at time.Time) ([]string, error) {
+	rows, err := tx.Query(ctx, `UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL AND id <> $2 RETURNING id`, at, keep)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // TouchSession moves last_used_at to at, at most once per
 // SessionTouchEvery. It reports whether the row was written.
 func (db *DB) TouchSession(ctx context.Context, id string, at time.Time) (bool, error) {

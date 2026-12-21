@@ -70,7 +70,8 @@ func reauth(t Tier) allowRow { return allowRow{Tier: t, Min: t, Reauth: true} }
 
 // wantsReauth reports whether a request of this tier on this row needs a
 // fresh one-time code (11 §6: the root password, the login private key
-// and the whole of tier 3).
+// and the whole of tier 3). The middleware skips it while the one-time
+// code is off (03 §4.9 step 4).
 func (r allowRow) wantsReauth(tier Tier) bool { return r.Reauth || tier == Tier3 }
 
 // byScope is the retry routes of tenants, hosts and access points: scope
@@ -83,13 +84,18 @@ var allowList = map[string]allowRow{
 	// Sessions. The read session and the login credential take the admin
 	// token only (M12, 03 §4.9).
 	"POST /api/v1/session":                         fixed(TierSession),
+	"GET /api/v1/session/login-options":            fixed(TierSession),
 	"POST /api/v1/session/reauth":                  fixed(TierSession),
 	"GET /api/v1/session":                          fixed(TierSession),
 	"DELETE /api/v1/session":                       fixed(TierSession),
 	"POST /api/v1/session/read":                    fixed(TierAdminOnly),
-	"GET /api/v1/system/admin-credential":          fixed(TierAdminOnly),
 	"PUT /api/v1/system/admin-credential":          fixed(TierAdminOnly),
 	"POST /api/v1/system/admin-credential/confirm": fixed(TierAdminOnly),
+	// 2026-12-20 (08 rule 8.11): the state is a read; the authenticator
+	// link is a secret like the root password; the switch is tier 3.
+	"GET /api/v1/system/admin-credential":         fixed(TierRead),
+	"GET /api/v1/system/admin-credential/otpauth": reauth(Tier2),
+	"PUT /api/v1/system/admin-credential/otp":     fixed(Tier3),
 
 	// Reads.
 	"GET /api/v1/status":                   fixed(TierRead),

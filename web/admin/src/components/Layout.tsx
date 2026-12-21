@@ -1,8 +1,11 @@
-// The frame of every page (11 §5, M9-10): a sidebar with the eight items in
-// three groups and the session at its foot; a bar on top with where you are
+// The frame of every page (11 §5, M9-10): a sidebar with the ten items in
+// four groups (2026-12-20: the audit log and the backup records left the
+// system page for 记录, and the system page is a group of its own) and the
+// session at its foot; a bar on top with where you are
 // and the status (StatusBar); then the page.
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArchiveIcon,
   BellIcon,
   ChevronRightIcon,
   GlobeIcon,
@@ -10,6 +13,7 @@ import {
   LayoutDashboardIcon,
   LogOutIcon,
   PackageIcon,
+  ScrollTextIcon,
   ServerIcon,
   SettingsIcon,
   UsersIcon,
@@ -47,12 +51,17 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     label: "记录",
     items: [
       { to: "/events", label: "事件", icon: BellIcon, hint: "发生过什么，按级别和对象筛" },
-      { to: "/system", label: "系统", icon: SettingsIcon, hint: "控制面自己：备份、会话、审计" },
+      { to: "/audit", label: "审计日志", icon: ScrollTextIcon, hint: "谁在什么时候改了什么" },
+      { to: "/backups", label: "备份记录", icon: ArchiveIcon, hint: "每一份备份和它的上传结果" },
     ],
+  },
+  {
+    label: "设置",
+    items: [{ to: "/system", label: "系统", icon: SettingsIcon, hint: "控制面自己：备份和上传、登录、会话、SSH 公钥" }],
   },
 ];
 
-/** The eight items of 11 §5, in order. */
+/** The ten items of 11 §5, in order. */
 export const navItems = groups.flatMap((g) => g.items.map(({ to, label }) => ({ to, label })));
 
 /** Where the page is: the nav item, and the object of a detail page. */

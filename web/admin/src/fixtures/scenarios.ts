@@ -10,7 +10,21 @@ import { accessPoint, host1, host2, hosts, templates } from "./hosts";
 import { actionAt, actionRef, second, tier1, tier2, tier3 } from "./operations";
 import { proxies } from "./proxies";
 import { softwareFull, softwareList } from "./software";
-import { artifacts, backupRemote, backupRemoteNew, brief, events, operator, remoteTestOK, remoteTestRefused, status, whoami } from "./system";
+import {
+  adminCredential,
+  adminCredentialOff,
+  artifacts,
+  backupRemote,
+  backupRemoteNew,
+  brief,
+  events,
+  operator,
+  otpauthExample,
+  remoteTestOK,
+  remoteTestRefused,
+  status,
+  whoami,
+} from "./system";
 import { allTenants, longHistoryEntries, readyWithKey, tenantList } from "./tenants";
 
 // Imported from here by the tests and e2e/.
@@ -42,6 +56,8 @@ const reads: Record<string, Reply | Reply[]> = {
   "GET /api/v1/events?level=Info&order=desc&limit=100&cursor=c-older": ok({ items: [events.items![4]!], nextCursor: null }),
   "GET /api/v1/system/ssh-public-key": { status: 200, text: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIControlPlaneExampleExampleExampleExample claudam-control\n" },
   "GET /api/v1/system/backup-remote": ok(backupRemote),
+  "GET /api/v1/system/admin-credential": ok(adminCredential),
+  "GET /api/v1/session/login-options": ok({ otpRequired: true }),
   "GET /api/v1/artifacts?host=metal-test01": ok(artifacts),
   // The history route, newest first, 50 at a time; all 45 fit in one page.
   "GET /api/v1/tenants/aB3xQ9/history?limit=50": ok({ items: [...longHistoryEntries].reverse(), total: longHistoryEntries.length }),
@@ -213,6 +229,28 @@ export const scenarios = {
         ok(backupRemoteNew),
       ],
       "POST /api/v1/session/reauth": ok({ session: { ...operator.session, reauthUntil: ago(-5) } }),
+    },
+  },
+  otpOff: {
+    title: "登录的一次性码关着：登录页只问密码，系统页能打开它（11 第 3.8 节）",
+    routes: {
+      ...operateReads,
+      "GET /api/v1/session/login-options": ok({ otpRequired: false }),
+      "GET /api/v1/system/admin-credential": ok(adminCredentialOff),
+      "POST /api/v1/session": ok({ sessionToken: "cls_" + "F".repeat(43), session: operator.session }),
+      "PUT /api/v1/system/admin-credential/otp": ok({ otpRequired: true, revokedSessions: 1 }),
+    },
+  },
+  otpLink: {
+    title: "看验证器的二维码：先要重新验证，再显示；关掉一次性码（11 第 3.8 节）",
+    routes: {
+      ...operateReads,
+      "GET /api/v1/system/admin-credential/otpauth": [
+        err(403, "Forbidden", "enter a one-time code again: POST /api/v1/session/reauth", { reason: "ReauthRequired" }),
+        ok({ otpauthUri: otpauthExample }),
+      ],
+      "POST /api/v1/session/reauth": ok({ session: { ...operator.session, reauthUntil: ago(-5) } }),
+      "PUT /api/v1/system/admin-credential/otp": ok({ otpRequired: false, revokedSessions: 2 }),
     },
   },
   reauth: {

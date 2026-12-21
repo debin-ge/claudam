@@ -32,6 +32,7 @@ const usage = `usage: claudam-deploy [--config .local/deploy.env] <command> [fla
   stop                                   stop and disable claudam-control and claudam-web (09 §3.1)
   restart                                restart both (09 §13.3)
   credential --save F                    set the web admin's password and authenticator (09 §13.2)
+  credential --otp on|off                turn the login's one-time code on or off (09 §13.2)
   rotate-admin-token                     new admin token on the host and in KEYS (09 §11)
   fetch-backup [--dir D]                 copy the host's backups here (09 §8; default deploy/backups)
 `
@@ -59,6 +60,7 @@ func run() int {
 	backupFile := fs.String("backup", "", "backup file (restore)")
 	recovery := fs.String("recovery-key", "", "recovery key file (restore); never printed")
 	save := fs.String("save", "", "file for the authenticator link (credential)")
+	otp := fs.String("otp", "", "on or off: whether the login wants a one-time code (credential)")
 	dir := fs.String("dir", "deploy/backups", "where fetch-backup puts the backups")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return 2
@@ -101,6 +103,14 @@ func run() int {
 	case "restart":
 		do = func(ctx context.Context, d *deploy.Deployer) error { return d.Restart(ctx) }
 	case "credential":
+		if *otp != "" {
+			if *save != "" || (*otp != "on" && *otp != "off") {
+				fmt.Fprintln(os.Stderr, "claudam-deploy credential: --otp takes on or off, and not with --save")
+				return 2
+			}
+			do = func(ctx context.Context, d *deploy.Deployer) error { return d.SetOTP(ctx, *otp == "on") }
+			break
+		}
 		if !need("save", *save) {
 			return 2
 		}

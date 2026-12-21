@@ -276,7 +276,7 @@ export interface paths {
         put?: never;
         /**
          * Log in to the web admin with the password and a one-time code (03 §4.9)
-         * @description No authentication; only on a public name (on a local name 403 Forbidden with details.reason PublicHostOnly). Only Content-Type application/json, body at most 4 KiB (else 400 SchemaInvalidValue, details.field Content-Type). The old body with token or scope answers 400 SchemaInvalidValue. A wrong password, a wrong code, a code already used and no password set yet all answer the same 401 Unauthorized. A valid session token in the Authorization header is revoked. Rate limits per source (5 failures in a row lock it for 60 s, doubling up to 15 min; IPv6 by /64) and for everyone (50 failures in an hour pause all logins and reauthentications for 15 min): 429 RateLimited with Retry-After, and nothing is compared. Works while read-only. The audit record holds only result and label.
+         * @description While the one-time code is off (PUT /api/v1/system/admin-credential/otp) only the password is compared and code is not looked at; while it is on, a missing code is a wrong one. No authentication; only on a public name (on a local name 403 Forbidden with details.reason PublicHostOnly). Only Content-Type application/json, body at most 4 KiB (else 400 SchemaInvalidValue, details.field Content-Type). The old body with token or scope answers 400 SchemaInvalidValue. A wrong password, a wrong code, a code already used and no password set yet all answer the same 401 Unauthorized. A valid session token in the Authorization header is revoked. Rate limits per source (5 failures in a row lock it for 60 s, doubling up to 15 min; IPv6 by /64) and for everyone (50 failures in an hour pause all logins and reauthentications for 15 min): 429 RateLimited with Retry-After, and nothing is compared. Works while read-only. The audit record holds only result and label.
          */
         post: {
             parameters: {
@@ -289,8 +289,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         password: string;
-                        /** @description The authenticator's 6-digit one-time code */
-                        code: string;
+                        /** @description The authenticator's 6-digit one-time code; not needed while the code is off */
+                        code?: string;
                         /** @description No control characters */
                         label?: string;
                     };
@@ -348,6 +348,47 @@ export interface paths {
                 401: components["responses"]["Error"];
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/login-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the login asks for a one-time code (03 §4.9)
+         * @description No authentication, not audited. On before anything is set.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            otpRequired: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -417,7 +458,7 @@ export interface paths {
         put?: never;
         /**
          * Enter a one-time code again (03 §4.9 step 4)
-         * @description Only a session from the password login (else 403 Forbidden, details.reason SessionOnly). Body rules as the login. A right code moves reauthUntil to now + 5 minutes; a wrong one answers 401 Unauthorized and the session stays. Shares the login's rate limits (429 RateLimited with Retry-After). Works while read-only.
+         * @description Only a session from the password login (else 403 Forbidden, details.reason SessionOnly). Body rules as the login. A right code moves reauthUntil to now + 5 minutes; a wrong one answers 401 Unauthorized and the session stays. Shares the login's rate limits (429 RateLimited with Retry-After). Works while read-only. While the one-time code is off nothing wants reauthentication and this answers 409 Conflict.
          */
         post: {
             parameters: {
@@ -449,6 +490,7 @@ export interface paths {
                 400: components["responses"]["Error"];
                 401: components["responses"]["Error"];
                 403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
                 /** @description RateLimited */
                 429: {
                     headers: {
@@ -475,7 +517,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether the web admin's password and authenticator are set (admin token only) */
+        /**
+         * Whether the web admin's password and authenticator are set, and whether the login wants a one-time code
+         * @description A read; open to sessions since 2026-12-20 (no secret in it).
+         */
         get: {
             parameters: {
                 query?: never;
@@ -501,6 +546,8 @@ export interface paths {
                             updatedAt?: string | null;
                             /** @description A new pair waits for its confirmation */
                             pending?: boolean;
+                            /** @description The login and the reauthentication want a one-time code */
+                            otpRequired?: boolean;
                         };
                     };
                 };
@@ -596,6 +643,104 @@ export interface paths {
                 409: components["responses"]["Error"];
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/admin-credential/otp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn the login's one-time code on or off (03 §4.9, tier 3)
+         * @description Tier 3 for sessions (reauthentication while the code is on); the admin token too. confirm must be "otp" (else 400 ConfirmationRequired). No credential set yet answers 409 Conflict. The same value changes nothing. A change revokes every session but the one asking (all of them with the admin token) and records CP_LOGIN_OTP_CHANGED (Warning). The authenticator secret stays. Works while read-only. The audit record holds result and required.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        required: boolean;
+                        /** @constant */
+                        confirm: "otp";
+                    };
+                };
+            };
+            responses: {
+                /** @description In force */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            otpRequired?: boolean;
+                            /** @description Sessions this change ended */
+                            revokedSessions?: number;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/admin-credential/otpauth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The otpauth:// link of the authenticator in use (03 §4.9, tier 2 with reauthentication)
+         * @description For a new phone or a second device. The link is a secret: never in a log, an event or an error. Audited with the summary {"otpauth":"read"}. While the one-time code is off, or before anything is set, 409 Conflict.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description otpauth://totp/claudam:admin?secret=<base32>&issuer=claudam&algorithm=SHA1&digits=6&period=30 */
+                            otpauthUri: string;
+                        };
+                    };
+                };
+                403: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

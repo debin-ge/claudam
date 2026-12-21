@@ -130,6 +130,34 @@ func (d *Deployer) Credential(ctx context.Context, save string) error {
 	return nil
 }
 
+// SetOTP turns the login's one-time code on or off (09 §13.2, 03 §4.9)
+// through the SSH forward with the admin token. A change ends every
+// session; the authenticator stays.
+func (d *Deployer) SetOTP(ctx context.Context, on bool) error {
+	token, err := d.localToken()
+	if err != nil {
+		return err
+	}
+	d.section("web admin login: one-time code (through the SSH forward, admin token)")
+	var out struct {
+		OTPRequired     bool `json:"otpRequired"`
+		RevokedSessions int  `json:"revokedSessions"`
+	}
+	if err := d.api(token).do(ctx, "PUT", "/api/v1/system/admin-credential/otp", map[string]any{"required": on, "confirm": "otp"}, &out); err != nil {
+		return fmt.Errorf("PUT /api/v1/system/admin-credential/otp: %w", err)
+	}
+	if out.OTPRequired != on {
+		return errors.New("claudam-control answered a different setting")
+	}
+	if on {
+		d.printf("  + in force: the login wants the password and a one-time code\n")
+	} else {
+		d.printf("  + in force: the login takes the password alone, and nothing asks for a code again (09 §13.2)\n")
+	}
+	d.printf("    %d sessions ended by this change (none when it was already so)\n", out.RevokedSessions)
+	return nil
+}
+
 // writePrivate writes a file only the owner can read, through a temporary
 // file in the same directory.
 func writePrivate(name string, data []byte) error {

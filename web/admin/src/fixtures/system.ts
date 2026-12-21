@@ -66,6 +66,12 @@ export const backupRemoteNew: BackupRemote = {
   lastResult: null,
   lastObject: null,
 };
+/** The login credential (11 §3.8): set, one-time code on; and the same with it off. */
+export const adminCredential = { set: true, updatedAt: ago(2 * 24 * 60), pending: false, otpRequired: true };
+export const adminCredentialOff = { ...adminCredential, otpRequired: false };
+/** An example authenticator link: RFC 4648's test secret, not a real one. */
+export const otpauthExample = "otpauth://totp/claudam:admin?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=claudam&algorithm=SHA1&digits=6&period=30";
+
 /** POST …/backup-remote/test: the storage took the object, or refused it (written like an upload result). */
 export const remoteTestOK = { object: "claudam/claudam-connection-test", result: "ok" };
 export const remoteTestRefused = { object: "claudam/claudam-connection-test", result: `403 AccessDenied ${hostile}` };

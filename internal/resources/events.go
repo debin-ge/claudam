@@ -121,6 +121,9 @@ const (
 	// EvCPFirewallConfirmedLocally: with CLAUDAM_EXTERNAL_CHECKS=off a
 	// firewall transaction was confirmed from the host itself (03 §3.3).
 	EvCPFirewallConfirmedLocally = "CP_FIREWALL_CONFIRMED_LOCALLY"
+	// EvCPLoginOTPChanged: whether the login wants a one-time code was
+	// turned on or off (03 §4.9, 08 rule 8.11).
+	EvCPLoginOTPChanged = "CP_LOGIN_OTP_CHANGED"
 )
 
 // The end of a layout migration (04 §15.5, 02 §8).
@@ -166,6 +169,7 @@ var EventLevels = map[string]string{
 	EvCPProbeTrialDone: LevelInfo, EvCPProbeTrialFailed: LevelWarning,
 	EvCPAccessUnreachable: LevelWarning, EvCPAccessReachable: LevelInfo,
 	EvCPLoginFailed: LevelWarning, EvCPLoginPaused: LevelCritical, EvCPFirewallConfirmedLocally: LevelWarning,
+	EvCPLoginOTPChanged: LevelWarning,
 }
 
 // EventResource identifies the subject of an event.

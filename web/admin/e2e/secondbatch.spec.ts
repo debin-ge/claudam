@@ -30,12 +30,17 @@ test.beforeEach(async ({ api }) => {
   await api.loggedIn();
 });
 
-test("system: backups, agent versions, sessions and the audit log", async ({ page, api }) => {
+test("system: agent versions and sessions; the backup records and the audit log on their own pages", async ({ page, api }) => {
   const seen = await api.use("overview");
-  await page.goto("/system");
+  // Since 2026-12-20 (11 §5) both lists have their own page under 记录.
+  await page.goto("/backups");
   const backups = section(page, "备份记录");
   await expect(backups.getByRole("row")).toHaveCount(4);
   await expect(backups).toContainText("pg_dump: connection refused");
+
+  await page.goto("/system");
+  await expect(main(page).getByRole("heading", { name: "审计日志" })).toHaveCount(0);
+  await expect(section(page, "登录")).toContainText("开着：登录要密码和验证器上的码");
   await expect(section(page, "控制面带的 agent 版本")).toContainText("接入和重装时装：b2c3d4e");
   await expect(section(page, "控制面带的 agent 版本")).toContainText("metal-test02");
 
@@ -45,6 +50,8 @@ test("system: backups, agent versions, sessions and the audit log", async ({ pag
   // A read session revokes nothing.
   for (const b of await sessions.getByRole("button", { name: "撤销" }).all()) await expect(b).toBeDisabled();
 
+  await page.getByRole("navigation", { name: "导航" }).getByRole("link", { name: "审计日志" }).click();
+  await expect(page).toHaveURL(/\/audit$/);
   const audit = section(page, "审计日志");
   await expect(audit.getByRole("row")).toHaveCount(51);
   await audit.getByRole("button", { name: "更早的" }).click();

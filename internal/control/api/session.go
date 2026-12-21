@@ -278,6 +278,7 @@ func (s *Server) PruneSessions(ctx context.Context) error {
 
 func (s *Server) routesSession() {
 	s.handle("POST /api/v1/session", s.login, readOnlyOK, public, ownBody, publicHostOnly)
+	s.handle("GET /api/v1/session/login-options", s.loginOptions, public)
 	s.handle("POST /api/v1/session/read", s.loginRead, readOnlyOK)
 	s.handle("POST /api/v1/session/reauth", s.reauth, readOnlyOK, ownBody)
 	s.handle("GET /api/v1/session", s.whoami)
@@ -333,9 +334,17 @@ func (s *Server) rateLimited(w http.ResponseWriter, key string) error {
 }
 
 type loginReq struct {
-	Password string  `json:"password"`
-	Code     string  `json:"code"`
-	Label    *string `json:"label" claudam:"optional"`
+	Password string `json:"password"`
+	// Code is left out when the one-time code is off (03 §4.9); when it
+	// is on, a missing code is a wrong one.
+	Code  *string `json:"code" claudam:"optional"`
+	Label *string `json:"label" claudam:"optional"`
+}
+
+// loginOptions is GET /api/v1/session/login-options (03 §4.9): whether the
+// login page asks for a one-time code. No authentication, not audited.
+func (s *Server) loginOptions(w http.ResponseWriter, r *http.Request) error {
+	return OK(w, map[string]any{"otpRequired": s.otpRequired(r.Context())})
 }
 
 var errWrongCredential = Errorf(http.StatusUnauthorized, resources.CodeUnauthorized, "wrong password or one-time code")
@@ -381,7 +390,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ri.summary = map[string]any{"result": "error", "label": label}
-	ok, err := s.checkCredential(r.Context(), req.Password, req.Code)
+	code := ""
+	if req.Code != nil {
+		code = *req.Code
+	}
+	ok, err := s.checkCredential(r.Context(), req.Password, code)
 	if err != nil {
 		return err
 	}
@@ -409,7 +422,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 // checkCredential compares the password and the one-time code with the
 // credential in use, and on a match takes the code's time step so it
 // never works again. Whatever is wrong, or when nothing is set yet, it
-// still computes one argon2 hash and one set of codes (03 §4.9).
+// still computes one argon2 hash and one set of codes (03 §4.9). With the
+// one-time code off (08 rule 8.11) only the password counts and code is
+// not looked at.
 func (s *Server) checkCredential(ctx context.Context, password, code string) (bool, error) {
 	c, err := s.DB.GetAdminCredential(ctx)
 	if err != nil && !errors.Is(err, pg.ErrNotFound) {
@@ -430,6 +445,9 @@ func (s *Server) checkCredential(ctx context.Context, password, code string) (bo
 	pwOK, err := s.verifyPassword(hash, password)
 	if err != nil {
 		return false, err
+	}
+	if set && !c.OTPRequired {
+		return pwOK, nil
 	}
 	step, codeOK := credential.Match(secret, code, s.Now(), c.TOTPLastStep)
 	if !set || !pwOK || !codeOK {
@@ -546,6 +564,10 @@ func (s *Server) reauth(w http.ResponseWriter, r *http.Request) error {
 	body, err := readLoginBody(r)
 	if err != nil {
 		return err
+	}
+	if !s.otpRequired(r.Context()) {
+		ri.summary = map[string]any{"result": "otpOff"}
+		return Errorf(http.StatusConflict, resources.CodeConflict, "the login does not use one-time codes now: nothing to reauthenticate")
 	}
 	var req reauthReq
 	if err := resources.DecodeStrict(body, &req); err != nil {

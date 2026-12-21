@@ -258,3 +258,15 @@ export type MigrateObjectsAnswer = JSONAnswer<"/api/v1/hosts/{h}/migrate-objects
 /** The next HostConfig generation in the new naming family (03 §4.3, 04 §15.4). */
 export const migrateObjects = (host: string, confirm: string) =>
   request<MigrateObjectsAnswer>("POST", `/api/v1/hosts/${e(host)}/migrate-objects`, { body: { confirm } });
+
+// ---------- the login's one-time code (2026-12-20, 11 §3.8) ----------
+
+export type OTPSwitchBody = JSONBody<"/api/v1/system/admin-credential/otp", "put">;
+export type OTPSwitchAnswer = JSONAnswer<"/api/v1/system/admin-credential/otp", "put", 200>;
+
+/** Turns the one-time code on or off (tier 3; ends every other session). */
+export const setOTPRequired = (required: boolean, confirm: string) =>
+  request<OTPSwitchAnswer>("PUT", "/api/v1/system/admin-credential/otp", { body: { required, confirm: confirm as OTPSwitchBody["confirm"] } });
+
+/** The authenticator's otpauth:// link (tier 2, reauthenticated); a secret, never cached. */
+export const otpAuthLink = () => request<{ otpauthUri: string }>("GET", "/api/v1/system/admin-credential/otpauth");

@@ -24,6 +24,9 @@ type AdminCredential struct {
 	PendingAt           *time.Time
 
 	UpdatedAt *time.Time
+
+	// OTPRequired: the login wants a one-time code (migration 14).
+	OTPRequired bool
 }
 
 // Set reports whether a confirmed password and secret are in use.
@@ -37,12 +40,12 @@ func (c AdminCredential) Pending() bool {
 }
 
 const adminCredentialCols = `password_hash, totp_secret_ct, totp_secret_nonce, key_id, totp_last_step,
-	pending_password_hash, pending_totp_secret_ct, pending_totp_secret_nonce, pending_key_id, pending_at, updated_at`
+	pending_password_hash, pending_totp_secret_ct, pending_totp_secret_nonce, pending_key_id, pending_at, updated_at, otp_required`
 
 func scanAdminCredential(row pgx.Row) (AdminCredential, error) {
 	var c AdminCredential
 	err := row.Scan(&c.PasswordHash, &c.TOTPCT, &c.TOTPNonce, &c.KeyID, &c.TOTPLastStep,
-		&c.PendingPasswordHash, &c.PendingTOTPCT, &c.PendingTOTPNonce, &c.PendingKeyID, &c.PendingAt, &c.UpdatedAt)
+		&c.PendingPasswordHash, &c.PendingTOTPCT, &c.PendingTOTPNonce, &c.PendingKeyID, &c.PendingAt, &c.UpdatedAt, &c.OTPRequired)
 	return c, notFound(err)
 }
 
@@ -86,4 +89,10 @@ func UseTOTPStep(ctx context.Context, tx pgx.Tx, step int64) (bool, error) {
 		return false, err
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// SetOTPRequired turns the login's one-time code on or off (03 §4.9).
+func SetOTPRequired(ctx context.Context, tx pgx.Tx, required bool) error {
+	_, err := tx.Exec(ctx, `UPDATE admin_credential SET otp_required = $1 WHERE singleton`, required)
+	return err
 }

@@ -381,6 +381,7 @@ export const eventLabels: Record<string, string> = {
   CP_ACCESS_REACHABLE: "从外面连得上接入点上的组",
   CP_LOGIN_FAILED: "管理界面登录连续失败，限速生效",
   CP_LOGIN_PAUSED: "登录失败太多，全部暂停 15 分钟",
+  CP_LOGIN_OTP_CHANGED: "登录要不要一次性码改了",
   CP_FIREWALL_CONFIRMED_LOCALLY: "防火墙事务只在本机确认，没从外面验证",
 };
 

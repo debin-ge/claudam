@@ -157,6 +157,8 @@ describe("devProxy", () => {
       ["GET", "/api/v1/tenants/aB3xQ9/x/../credentials"],
       ["GET", "/api/v1/tenants/aB3xQ9/credentials/access-key?confirm=aB3xQ9"],
       ["DELETE", "/api/v1/tenants/aB3xQ9/credentials/access-key?confirm=aB3xQ9"],
+      ["GET", "/api/v1/system/admin-credential/otpauth"],
+      ["GET", "/api/v1/system/admin-credential/%6ftpauth"],
       ["POST", "/api/v1/session"],
       ["DELETE", "/api/v1/session"],
       ["POST", "/api/v1/session/read"],

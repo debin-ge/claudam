@@ -205,6 +205,7 @@ test("proxies, templates, events and system read what they should", async ({ pag
   await expect(main).toContainText("已设（不显示）");
   await expect(main).toContainText("只能看");
   await expect(main).not.toContainText("M9-09");
+  await page.goto("/backups");
   await expect(main).toContainText("claudam-backup-20261216T090000Z-e6.tar.age");
 });
 

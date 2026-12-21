@@ -6,7 +6,8 @@
 // layers keep the dev environment read-only: the session has the read
 // scope (claudam-control refuses the rest), and this module forwards only GET
 // unless WRITES=1. Some paths are never forwarded, writes or not: the
-// root password (credentials) and the session routes, so the page cannot
+// root password (credentials), the authenticator link (otpauth) and the
+// session routes, so the page cannot
 // end or replace the session of `make web-dev`.
 import http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -45,6 +46,8 @@ export function refusal(method: string, url: string, writes: boolean): string | 
   }
   if (!path.startsWith("/api/v1/") || path.includes("..") || path.includes("//")) return "开发环境不转发这个地址";
   if (path.includes("credentials")) return "开发环境不转发看 root 密码的请求";
+  // The authenticator link (11 §3.8): a read session is refused anyway.
+  if (path.includes("otpauth")) return "开发环境不转发看验证器二维码的请求";
   // Log in, log out, a read session, reauthentication: the session is
   // make web-dev's (11 §8.1), also with WRITES=1. /api/v1/sessions (the
   // list on the system page) is another route.

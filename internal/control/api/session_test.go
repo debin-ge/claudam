@@ -449,7 +449,8 @@ func TestLoginAndSessionAuth(t *testing.T) {
 			t.Fatalf("%s %s: %s", c.method, c.path, rec.Body.String())
 		}
 	}
-	if r := x.do("GET", "/api/v1/system/admin-credential", tok, "", nil); r.code != 403 || r.reason() != "NotOpenToSessions" {
+	// Since 2026-12-20 the credential state is a read (no secret in it).
+	if r := x.do("GET", "/api/v1/system/admin-credential", tok, "", nil); r.code != 200 || r.body["otpRequired"] != true || r.body["set"] != true {
 		t.Fatalf("session reads the credential state: %d %v", r.code, r.body)
 	}
 	// Tier 2 routes, the root password among them, reach their handlers
@@ -845,7 +846,7 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 		},
 		Tier2: {
 			"DELETE /tenants/{id}", "POST /tenants/{id}/actions/reset-work", "POST /tenants/{id}/actions/rebuild-gateway",
-			"DELETE /tenants/{id}/access-key", "GET /tenants/{id}/credentials",
+			"DELETE /tenants/{id}/access-key", "GET /tenants/{id}/credentials", "GET /system/admin-credential/otpauth",
 			"GET /tenants/{id}/credentials/access-key", "DELETE /tenants/{id}/credentials/access-key",
 			"POST /tenants/{id}/actions/generate-access-key",
 			"DELETE /templates/{name}", "PATCH /hosts/{h}/access-point", "POST /hosts/{h}/access-point/actions/rebuild",
@@ -856,19 +857,20 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 		Tier3: {
 			"PATCH /hosts/{h}/config", "POST /hosts/{h}/actions/firewall-apply", "POST /hosts/{h}/actions/upgrade-packages",
 			"POST /hosts/{h}/actions/reboot", "PUT /hosts/{h}/agent-release", "POST /hosts/{h}/actions/reinstall-agent",
-			"POST /hosts/{h}/migrate-layout", "POST /hosts/{h}/migrate-objects",
+			"POST /hosts/{h}/migrate-layout", "POST /hosts/{h}/migrate-objects", "PUT /system/admin-credential/otp",
 		},
 		TierAdminOnly: {
 			"POST /hosts", "POST /hosts/{h}/enroll", "POST /hosts/{h}/actions/probe-trial", "POST /system/takeover",
 			"POST /hosts/{h}/resources/{kind}/{name}/held",
-			"POST /session/read", "GET /system/admin-credential", "PUT /system/admin-credential", "POST /system/admin-credential/confirm",
+			"POST /session/read", "PUT /system/admin-credential", "POST /system/admin-credential/confirm",
 		},
-		TierSession: {"POST /session", "POST /session/reauth", "GET /session", "DELETE /session"},
+		TierSession: {"POST /session", "GET /session/login-options", "POST /session/reauth", "GET /session", "DELETE /session"},
 	}
 	// Reauthentication (11 §6, 03 §4.9 step 4): the root password, the
 	// login private key, the backup upload settings and every tier 3 route.
 	reauthRoutes := []string{"GET /tenants/{id}/credentials", "GET /tenants/{id}/credentials/access-key",
-		"PUT /system/backup-remote", "DELETE /system/backup-remote", "POST /system/backup-remote/test"}
+		"PUT /system/backup-remote", "DELETE /system/backup-remote", "POST /system/backup-remote/test",
+		"GET /system/admin-credential/otpauth"}
 	// Tier 1 or 2 by the body: PATCH tenant (proxy is tier 2) and the
 	// retries of tenants, hosts and access points (Flapping, DeleteQuota
 	// are tier 2).
@@ -926,9 +928,9 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// login key routes (generate, drop the stored private key), M11-06's
 	// migrate-layout, M11-07's migrate-objects, M12's three admin-token
 	// routes (read session, set and confirm the credential) and M12-11's
-	// connection test.
-	if mutating != 55 {
-		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three and M12-11's one", mutating)
+	// connection test and M12-12's one-time code switch.
+	if mutating != 56 {
+		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one and M12-12's one", mutating)
 	}
 	// M9-06 opened tier 1, M9-07 tier 2, M9-08 tier 3 (10 M9-06 to M9-08);
 	// admin-only routes never open.

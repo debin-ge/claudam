@@ -28,6 +28,24 @@ function answer(status: number, body: unknown, headers: Record<string, string> =
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 }
 
+/**
+ * Stubs fetch: login-options says whether the code is asked for (11 §3.8),
+ * every other request gets `reply`. Returns the mock; `posts` are the calls
+ * that were not login-options.
+ */
+function stub(reply: () => Response, otpRequired: boolean | null = true) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    if (String(input) === "/api/v1/session/login-options") {
+      if (otpRequired === null) throw new TypeError("Failed to fetch");
+      return answer(200, { otpRequired });
+    }
+    return reply();
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+const posts = (f: ReturnType<typeof stub>) => f.mock.calls.filter(([url]) => String(url) !== "/api/v1/session/login-options");
+
 function fill(pw: string, code: string) {
   fireEvent.change(screen.getByLabelText("密码"), { target: { value: pw } });
   fireEvent.change(screen.getByLabelText("一次性码"), { target: { value: code } });
@@ -49,10 +67,10 @@ describe("LoginPage", () => {
     expect(document.querySelector("form")).toBeNull();
   });
 
-  it("sends nothing until there is a password and six digits", () => {
-    const fetch = vi.fn<typeof globalThis.fetch>();
-    vi.stubGlobal("fetch", fetch);
+  it("sends nothing until there is a password and six digits", async () => {
+    const fetch = stub(() => answer(500, {}));
     renderLogin();
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
     const button = screen.getByRole<HTMLButtonElement>("button", { name: "登录" });
     expect(button.disabled).toBe(true);
     fill(password(), "12345");
@@ -60,7 +78,7 @@ describe("LoginPage", () => {
     fireEvent.keyDown(screen.getByLabelText("一次性码"), { key: "Enter" });
     fill("", "123456");
     expect(button.disabled).toBe(true);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(posts(fetch)).toHaveLength(0);
   });
 
   it("keeps only the digits of the code", () => {
@@ -71,15 +89,14 @@ describe("LoginPage", () => {
 
   it("logs in with both, stores only the session token, and opens the app", async () => {
     const pw = password();
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(answer(200, { sessionToken, session: { id: "s", scope: "operate", auth: "password" } }));
-    vi.stubGlobal("fetch", fetch);
+    const fetch = stub(() => answer(200, { sessionToken, session: { id: "s", scope: "operate", auth: "password" } }));
     renderLogin();
     fill(pw, "123 456");
     fireEvent.change(screen.getByLabelText("这个会话的名字（可省）"), { target: { value: " laptop " } });
     fireEvent.keyDown(screen.getByLabelText("一次性码"), { key: "Enter" });
     await screen.findByText("总览页");
-    expect(fetch).toHaveBeenCalledOnce();
-    const [url, init] = fetch.mock.calls[0]!;
+    expect(posts(fetch)).toHaveLength(1);
+    const [url, init] = posts(fetch)[0]!;
     expect(url).toBe("/api/v1/session");
     expect(init?.method).toBe("POST");
     expect(JSON.parse(init?.body as string)).toEqual({ password: pw, code: "123456", label: "laptop" });
@@ -88,7 +105,7 @@ describe("LoginPage", () => {
   });
 
   it("says only that one of the two is wrong, and empties the used code", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockResolvedValue(answer(401, { error: { code: "Unauthorized", message: "wrong" } })));
+    stub(() => answer(401, { error: { code: "Unauthorized", message: "wrong" } }));
     renderLogin();
     fill(password(), "654321");
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
@@ -98,14 +115,44 @@ describe("LoginPage", () => {
   });
 
   it("shows how long to wait when rate-limited", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof globalThis.fetch>().mockResolvedValue(answer(429, { error: { code: "RateLimited", message: "later" } }, { "Retry-After": "900" })),
-    );
+    stub(() => answer(429, { error: { code: "RateLimited", message: "later" } }, { "Retry-After": "900" }));
     renderLogin();
     fill(password(), "111111");
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("错得太多，900 秒后再试"));
+  });
+});
+
+describe("LoginPage with the one-time code off (11 §3.8)", () => {
+  it("asks only for the password and sends no code", async () => {
+    const pw = password();
+    const fetch = stub(() => answer(200, { sessionToken, session: { id: "s", scope: "operate", auth: "password" } }), false);
+    renderLogin();
+    await waitFor(() => expect(screen.queryByLabelText("一次性码")).toBeNull());
+    expect(screen.getByText(/登录的一次性码关着/)).toBeTruthy();
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "登录" });
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: pw } });
+    expect(button.disabled).toBe(false);
+    fireEvent.keyDown(screen.getByLabelText("密码"), { key: "Enter" });
+    await screen.findByText("总览页");
+    expect(JSON.parse(posts(fetch)[0]![1]?.body as string)).toEqual({ password: pw });
+  });
+
+  it("says the password is wrong, not the code", async () => {
+    stub(() => answer(401, { error: { code: "Unauthorized", message: "wrong" } }), false);
+    renderLogin();
+    await waitFor(() => expect(screen.queryByLabelText("一次性码")).toBeNull());
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: password() } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("密码不对"));
+  });
+
+  it("asks for the code when it cannot tell", async () => {
+    const fetch = stub(() => answer(500, {}), null);
+    renderLogin();
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.getByLabelText("一次性码")).toBeTruthy();
   });
 });
 
