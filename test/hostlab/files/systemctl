@@ -1,12 +1,14 @@
 #!/bin/sh
 # hostlab: with /run/hostlab/fault-pg-restart, restarting postgresql@17-main
 # fails once; with /run/hostlab/fault-web-start, enabling or starting
-# claudam-web fails once.
+# claudam-web fails once, with /run/hostlab/fault-web-restart restarting it.
 d=/run/hostlab
 case " $* " in
 *" restart "*postgresql@17-main*)
 	if [ -e "$d/fault-pg-restart" ]; then rm -f "$d/fault-pg-restart"; echo "hostlab: restart of postgresql@17-main refused" >&2; exit 1; fi ;;
 *" enable "*claudam-web* | *" start "*claudam-web*)
 	if [ -e "$d/fault-web-start" ]; then rm -f "$d/fault-web-start"; echo "hostlab: claudam-web refused" >&2; exit 1; fi ;;
+*" restart claudam-web "*)
+	if [ -e "$d/fault-web-restart" ]; then rm -f "$d/fault-web-restart"; echo "hostlab: restart of claudam-web refused" >&2; exit 1; fi ;;
 esac
 exec /usr/bin/systemctl "$@"

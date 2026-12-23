@@ -1,0 +1,4 @@
+01:56:42 true WebSocket, silent for 31m0s, then one message: "still here" <nil>
+01:56:42 false SSE, silent: 2 of 2 events, ended after 31m0s: local error: tls: bad record MAC
+01:56:44 true SSE, one event every 15s: 124 of 124 events, ended after 31m2s: <nil>
+== hold: 1 streams of each kind for 31m0s, 1 bad

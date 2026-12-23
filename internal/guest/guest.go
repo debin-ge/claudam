@@ -172,7 +172,7 @@ type Recipe struct {
 
 // SupportedRecipe reports whether this agent carries recipe version v of
 // a role. Each role numbers its recipes from 1 (04 §14.9). The gateway's
-// recipes 1 and 2 and the access point's recipe 1 are retired
+// recipes 1 to 3 and the access point's recipe 1 are retired
 // (Recipe.Retired).
 func SupportedRecipe(role string, v int) bool {
 	switch role {

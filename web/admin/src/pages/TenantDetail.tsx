@@ -1,7 +1,8 @@
 // One tenant (11 §5 "组详情"): phase, the two rows of conditions, what it
-// waits on, proxy and egress, the way in, history, its events, and the raw
-// spec and status; the first tier in the 操作 card and the second in the
-// 危险操作 card at the foot (TenantOps).
+// waits on, proxy and egress, the way in, the services reachable from
+// outside, history, its events, and the raw spec and status; the first tier
+// in the 操作 card and the second in the 危险操作 card at the foot
+// (TenantOps).
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { BanIcon, XIcon } from "lucide-react";
@@ -16,6 +17,7 @@ import { Table, TableBody, TableCell, TableRow } from "../components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { AccessOps, TenantActions, TenantLimits, TenantTier2 } from "./TenantOps";
 import { TenantNote } from "./TenantNote";
+import { TenantServices } from "./TenantServices";
 import { TenantSoftware } from "./TenantSoftware";
 
 export function TenantDetailPage() {
@@ -155,6 +157,10 @@ function Tenant({ t, meta }: { t: TenantDetail; meta: Meta | undefined }) {
           <AccessOps t={t} />
         </Section>
       </div>
+
+      <Section title="服务" description="从外面经 https:// 的网址用工作 VM 里的服务；网址经 Cloudflare 和这台宿主机转到网关">
+        <TenantServices t={t} />
+      </Section>
 
       <Section title="安装项" description="交付之前在工作 VM 里装；交付后不再进工作 VM">
         <TenantSoftware t={t} />

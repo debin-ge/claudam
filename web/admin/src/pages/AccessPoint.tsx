@@ -282,7 +282,7 @@ function ExportTexts({ host, tenants }: { host: string; tenants: string[] }) {
           items.push({ tenant: id, text: null, why: `could not read the tenant: ${err instanceof ApiError ? err.code : String(err)}` });
           continue;
         }
-        const text = tenantMessage(t.access, t.id);
+        const text = tenantMessage(t.access, t.id, t.services?.ports);
         const why = t.access?.state !== "Active" ? `access is ${t.access?.state ?? "unknown"}` : undefined;
         items.push({ tenant: id, text: why ? null : text, why: why ?? "no login yet" });
       }
@@ -296,7 +296,7 @@ function ExportTexts({ host, tenants }: { host: string; tenants: string[] }) {
   return (
     <OpLine
       title="导出发给各组的内容"
-      hint="把每组的登录方式和 known_hosts 一行按组写进一个文本文件，下载到这台电脑，发给各组用；只读，不改任何东西"
+      hint="把每组的登录方式、known_hosts 一行和开着的服务网址按组写进一个文本文件，下载到这台电脑，发给各组用；只读，不改任何东西"
       warn={state.note}
       why={tenants.length === 0 ? "这个接入点上还没有组的账号" : undefined}
     >

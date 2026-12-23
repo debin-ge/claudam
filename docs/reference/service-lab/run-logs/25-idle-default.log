@@ -1,0 +1,8 @@
+FAIL upload with a silence in it, HTTP/1.1: "" <nil>
+FAIL upload with a silence in it, HTTP/2: "{\"error\":{\"type\":\"claudam\",\"code\":\"upstr" <nil>
+FAIL gRPC, both sides silent in between: EOF
+ok   SSE that ends after a silence, HTTP/2: 1 events, <nil>
+FAIL SSE that ends after a silence, HTTP/1.1: 1 events, local error: tls: bad record MAC
+ok   the next request, HTTP/2: same connection: true, <nil>
+FAIL the next request, HTTP/1.1: same connection: false, <nil>
+== idle: 2 ok, 5 failed

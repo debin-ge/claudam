@@ -1,0 +1,4 @@
+04:13:55 true SSE, silent: 2 of 2 events, ended after 2h0m0s: <nil>
+04:13:55 true WebSocket, silent for 2h0m0s, then one message: "still here" <nil>
+04:14:05 true SSE, one event every 20s: 360 of 360 events, ended after 2h0m10s: <nil>
+== hold: 1 streams of each kind for 2h0m0s, 0 bad

@@ -274,6 +274,26 @@ type GatewaySpec struct {
 	Limits        LimitsSpec `json:"limits"`
 	Relay         RelaySpec  `json:"relay"`
 	DNS           DNSSpec    `json:"dns"`
+	// Services lists the work VM ports open to the outside (02 §4.4). The
+	// field is left out when there are none, so the declaration bytes, step
+	// inputs and digests of such a tenant are what they were before the
+	// field existed; an explicit empty list is rejected.
+	Services *TenantServicesSpec `json:"services,omitempty" claudam:"optional"`
+}
+
+// ServicePorts returns the open service ports, nil when there are none.
+func (g GatewaySpec) ServicePorts() []int {
+	if g.Services == nil {
+		return nil
+	}
+	return g.Services.Ports
+}
+
+// TenantServicesSpec is gateway.services (02 §4.4): only the port numbers. The
+// target is always work.address on the same port and the allowed source
+// always the host's gwout address (invariant 15), so neither is declared.
+type TenantServicesSpec struct {
+	Ports []int `json:"ports"` // ascending, no duplicates
 }
 
 type ProxySpec struct {

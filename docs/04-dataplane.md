@@ -534,8 +534,9 @@ PVE 的防火墙要数据中心、VM、网卡三处都开才对这块网卡生�
 | 规则 2（出） | `ACCEPT`，`iface=net0`，`proto=udp`，`dest=<代理地址>`，备注 `claudam:proxy-udp` |
 | 规则 3（入） | `ACCEPT`，`iface=net0`，`proto=tcp`，`source=<平台接入点地址>`，`dport=2222`，备注 `claudam:relay` |
 | 规则 4（出，只在配方 3 及以后的网关上） | `ACCEPT`，`iface=net0`，`proto=icmp`，`icmp-type=echo-request`，备注 `claudam:icmp`。工作 VM 的 ping 经网关转发、伪装成出口地址后从这里出去（08 第 5.19 条）；回应和相关的差错报文由 PVE 防火墙的连接跟踪放回。哪一版配方按网关克隆自的模板认，和 `claudam-gw` 的路径同一个办法（第 15.3 节）。配方 2 的网关没有这一条，规则摘要和以前一样 |
+| 规则 5（入，只在开了服务端口的组上，M13） | `ACCEPT`，`iface=net0`，`proto=tcp`，`source=<本机的 gwout 地址，10.200.<机器号>.1>`，`dport=<开放的端口，从小到大，逗号分隔>`，备注 `claudam:svc`。给宿主机上的 Caddy 连网关用（08 第 5.20 条）。来源按 `agent.yaml` 的机器号算，不取声明（底线 15）。只在配方 4 及以后的网关上。端口全关之后删掉这一条 |
 
-VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `net0` 上；`net1` 没开防火墙，组内流量不经 PVE 防火墙。规则摘要的算法：选项、地址集合成员、按位置排序的规则（类型、动作、网卡、协议、源、目的、端口、ICMP 类型、是否启用），规范化后取 SHA-256。ICMP 类型为空时不进摘要，所以没有规则 4 的网关和接入点，摘要和加这一项之前一样（02 第 1.2 节）。
+VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `net0` 上；`net1` 没开防火墙，组内流量不经 PVE 防火墙。规则摘要的算法：选项、地址集合成员、按位置排序的规则（类型、动作、网卡、协议、源、目的、端口、ICMP 类型、是否启用），规范化后取 SHA-256。ICMP 类型为空时不进摘要，所以没有规则 4 的网关和接入点，摘要和加这一项之前一样（02 第 1.2 节）。没开服务端口的组没有规则 5，摘要也不变。
 
 代理的 UDP 中继地址如果不在代理自己的 IP 上，规则 2 和网关内的规则都放不过去，自检会判为 `ProxyNoUDP` 并换代理。这是有意的：按 IP 放行是整个出口约束的基础。
 
@@ -560,7 +561,7 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
 | `/etc/init.d/sing-box` | 服务脚本：`supervise-daemon` 托管；启动前加策略路由 `fwmark 1 lookup 100` 和 `local 0.0.0.0/0 dev lo table 100`；排在 nftables 之后 | 模板 | 沙箱实测（`sing-box.initd`） |
 | `/etc/conf.d/sing-box` | `rc_ulimit="-n 65536"` | 模板 | 沙箱实测 |
 | `/etc/sysctl.d/90-claudam-gw.conf` | `ip_forward=1`（配方 3 起；配方 2 是 0）；关 IPv6；`rp_filter=0` | 模板 | 沙箱实测；转发容器实测（07 第 2.33 节） |
-| `/etc/sysctl.d/91-claudam-gw-conntrack.conf` | `nf_conntrack_max=16384`；`tcp_max_syn_backlog=1024` | 模板 | 沙箱实测 |
+| `/etc/sysctl.d/91-claudam-gw-conntrack.conf` | `nf_conntrack_max=16384`；`tcp_max_syn_backlog=1024`。配方 4 起：`nf_conntrack_max=65536`、`nf_conntrack_buckets=16384`、`nf_conntrack_tcp_timeout_time_wait=30`（`/etc/init.d/sing-box` 启动前设的那一遍跟着改） | 模板 | 沙箱实测；配方 4 的数值在同一版内核的 VM 里实测（07 第 2.35 节） |
 | `/etc/modules` | `af_packet`、`ipv6`、`nf_conntrack`；真机上加 `ptp_kvm` | 模板 | 前三个实测；`ptp_kvm` R6 真机实测（加载后有 `/dev/ptp0`） |
 | `/etc/logrotate.d/sing-box` | 按天轮转，过了 20 MiB 也转；压缩、保留 30 份；`nodateext`（第 6.8 节） | 模板 | 新写 |
 | `/etc/periodic/15min/logrotate` | 每 15 分钟跑一次 logrotate，`maxsize` 才能在两次按天轮转之间起作用 | 模板 | 新写 |
@@ -583,13 +584,13 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
 | 链 | 要点 |
 |---|---|
 | `prerouting`（mangle 优先级） | 只处理从组内网卡进来的包：IPv6 丢弃；源地址不是工作 VM 的丢弃；发往网关以外的 ICMP：输入里没有 `icmp` 时一律回「管理性禁止」，有 `icmp` 时 echo 请求以外的类型、发往不能 ping 的目标（见下）的回「管理性禁止」，其余放过去走转发；非 DNS 的 UDP 新建速率超限丢弃，其余经 tproxy 交给 `127.0.0.1:7891` 并打标记 1 |
-| `prerouting`（nat） | 组内网卡进来的：53 端口（TCP 和 UDP）重定向到 5353；其余 TCP 重定向到 7890 |
-| `input` | 默认丢弃。放行回环、已建立的连接；组内网卡来的新 TCP 连接超过并发上限时回 RST，超过新建速率时丢弃；放行组内网卡到 7890、5353 和带标记的 UDP；放行出口网卡上来源为平台接入点、目的端口为中转端口的 TCP |
+| `prerouting`（nat） | 组内网卡进来的：53 端口（TCP 和 UDP）重定向到 5353；其余 TCP 重定向到 7890。输入里有 `services` 时（M13）另有一条排在最前面：出口网卡进来、来源为 `allowFrom`、目的端口在列表里的 TCP 重定向到 7892 |
+| `input` | 默认丢弃。放行回环、已建立的连接；组内网卡来的新 TCP 连接超过并发上限时回 RST，超过新建速率时丢弃；放行组内网卡到 7890、5353 和带标记的 UDP；放行出口网卡上来源为平台接入点、目的端口为中转端口的 TCP。输入里有 `services` 时（M13）另放行出口网卡上来源为 `allowFrom`、目的端口为 7892 的 TCP（重定向过来的）：所有服务端口合计至多 256 个并发连接，每秒至多 500 个新建、突发 1000，超过的都回 RST（数值的依据在 07 第 2.35 节）。没有重定向、直接连 7892 的也只有 `allowFrom` 能到，由 sing-box 转到工作 VM 的 7892，那个端口没开放时 PVE 的规则 5 先挡掉。这一条的计数和组内网卡上工作 VM 往外的连接分开 |
 | `forward` | 默认丢弃。输入里没有 `icmp` 时没有任何放行；有 `icmp` 时只放：组内网卡进、出口网卡出、源地址是工作 VM 的 echo 请求；出口网卡进、组内网卡出、发往工作 VM、属于已有连接或与之相关的 ICMP |
 | `output` | 默认丢弃。放行回环、已建立的连接、发往组内网卡的；发往代理地址的 TCP（代理端口）和 UDP |
 | `postrouting`（nat，只在有 `icmp` 时） | 从出口网卡出去、源地址是工作 VM 的 ICMP 伪装成出口地址 |
 
-不能 ping 的目标：`0.0.0.0/8`、`10.0.0.0/8`（`gwout`、`plat` 都在里面）、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.168.0.0/16`、`224.0.0.0/4`、`240.0.0.0/4`，和输入里的宿主机公网地址。网关自己（组内地址）照旧能 ping。不限速、不限包长（08 第 5.19 条）。输入里没有 `icmp` 时渲染出的规则和配方 2 的 `claudam-gw` 逐字节相同（测试数据 `cmd/claudam-gw/testdata/`）。
+不能 ping 的目标：`0.0.0.0/8`、`10.0.0.0/8`（`gwout`、`plat` 都在里面）、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.168.0.0/16`、`224.0.0.0/4`、`240.0.0.0/4`，和输入里的宿主机公网地址。网关自己（组内地址）照旧能 ping。不限速、不限包长（08 第 5.19 条）。输入里没有 `icmp` 时渲染出的规则和配方 2 的 `claudam-gw` 逐字节相同（测试数据 `cmd/claudam-gw/testdata/`）。输入里没有 `services` 时渲染出的规则和 sing-box 配置同样和配方 3 的逐字节相同。
 
 配方 2 的网关不做 IP 转发（`ip_forward=0`）。工作 VM 的 TCP 和 UDP 都是被网关在第四层接住再经代理发出去的。停掉 sing-box，TCP 立即被拒；再清空规则，仍然不通（沙箱实测）。
 
@@ -600,11 +601,11 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
 | 部分 | 要点 |
 |---|---|
 | DNS | 一个加密 DNS 服务器（`1.1.1.1`，经出站 `exit`）；`AAAA` 查询直接回空结果；只用 IPv4 |
-| 入站 | `tcp-in`（redirect，7890）、`udp-in`（tproxy，7891，UDP）、`dns-in`（direct，5353）、`self`（mixed，只听 `127.0.0.1:1080`，给自检用）、`mgmt-in`（direct，中转端口，TCP） |
+| 入站 | `tcp-in`（redirect，7890）、`udp-in`（tproxy，7891，UDP）、`dns-in`（direct，5353）、`self`（mixed，只听 `127.0.0.1:1080`，给自检用）、`mgmt-in`（direct，中转端口，TCP）；输入里有 `services` 时一个 `svc-in`（redirect，TCP，只听出口地址的 7892，M13）。所有服务端口共用它，所以端口有增减时 sing-box 的配置不变 |
 | 出站 | `exit`（SOCKS5，代理地址、端口、账号、密码）；`to-work`（direct） |
-| 路由规则（按顺序） | `mgmt-in` 进来的改写目标为 `10.210.0.2:22`；`mgmt-in` 进来的走 `to-work`；`dns-in` 进来的做 DNS 劫持；嗅探；BT 拒绝；私网目标拒绝；其余走 `exit` |
+| 路由规则（按顺序） | `mgmt-in` 进来的改写目标为 `10.210.0.2:22`；`mgmt-in` 进来的走 `to-work`；`svc-in` 进来的把目标地址改写成 `10.210.0.2`、端口不动、走 `to-work`（M13）；`dns-in` 进来的做 DNS 劫持；嗅探；BT 拒绝；私网目标拒绝；其余走 `exit` |
 
-返回真实地址，不用伪造地址（FakeIP）。中转的两条规则必须排在私网拒绝之前。
+返回真实地址，不用伪造地址（FakeIP）。中转和服务端口的规则必须排在私网拒绝之前，也排在嗅探之前：这些连接只转字节，不看内容。
 
 ### 6.2 `claudam-gw apply`
 
@@ -622,17 +623,20 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
   "relay":  {"port": 2222, "allowFrom": "10.221.1.2", "target": "10.210.0.2:22"},
   "limits": {"maxConnections": 2048, "newTcpPerSecond": 200, "newUdpPerSecond": 100},
   "dns":    {"doh": "1.1.1.1"},
-  "icmp":   {"hostAddress": "203.0.113.121"}
+  "icmp":   {"hostAddress": "203.0.113.121"},
+  "services": {"allowFrom": "10.200.1.1", "ports": [3456]}
 }
 ```
 
 | 规则 | 说明 |
 |---|---|
 | `icmp` | 可选。有它时工作 VM 能 ping 外网（第 6.1 节），`hostAddress` 是宿主机的公网地址（agent 从 `agent.yaml` 取），ping 不到它。agent 只给配方 3 及以后的网关发；配方 2 的 `claudam-gw` 不认识这个字段，按严格校验拒绝。没有它时 `configDigest` 和加这个字段之前一样 |
+| `services` | 可选（M13，配方 4）。从外面能连的服务端口：`ports` 是 1 到 8 个整数，从小到大、不重复，每个 1024 到 65535，不能是 1080、2222、5353、7890、7891；`allowFrom` 是一个 IPv4 地址，必须是 `egress.gateway`（宿主机的 `gwout` 地址）。目标不在输入里：总是 `inner.workAddress` 的同一个端口号。`claudam-gw` 自己把这几条都校验一遍（和 agent 的底线 15 各查各的）。没有开放的端口时不带这个字段，`configDigest` 和以前一样。agent 只给配方 4 及以后的网关发；声明里有端口而网关的配方不够时，不调 `claudam-gw`，`GatewayConfigured` 按 `ApplyRejected` 报，不重试（控制面在收请求时已经挡住，正常走不到这里） |
 | 网卡按 MAC 认 | agent 从 VM 配置里读出 `net0`、`net1` 的 MAC 填进来；`claudam-gw` 按 MAC 找到网卡名，不假设 `eth0`、`eth1` 的顺序 |
 | 严格校验 | 不认识的字段、缺字段、地址格式不对，一律拒绝；`schema` 不认识返回专门的退出码 |
 | 先验后换 | 渲染到临时文件；用 `nft -c -f` 和 `sing-box check` 验过；把现有文件留一份副本；替换；按「网络（有变化才动）→ nftables → sing-box」的顺序重启 |
-| 失败还原 | 任一服务起不来，把三个文件换回副本并重启，报告失败。「起来了」指：重启后最长 20 秒内，nftables 和 sing-box 的 OpenRC 状态是 `started`，并且第 6.3 节的五个端口都由 sing-box 进程在听（按 `/proc/net/{tcp,udp}` 的 socket 编号对到 sing-box 进程打开的 socket）。只看 OpenRC 状态不够：服务脚本让 `supervise-daemon` 无限次重拉，sing-box 反复崩溃时状态仍是 `started`（网关实验实测，07 第 4.4 节） |
+| 失败还原 | 任一服务起不来，把三个文件换回副本并重启，报告失败。「起来了」指：重启后最长 20 秒内，nftables 和 sing-box 的 OpenRC 状态是 `started`，并且第 6.3 节的五个端口、输入里有 `services` 时加上 7892，都由 sing-box 进程在听（按 `/proc/net/{tcp,udp}` 的 socket 编号对到 sing-box 进程打开的 socket）。只看 OpenRC 状态不够：服务脚本让 `supervise-daemon` 无限次重拉，sing-box 反复崩溃时状态仍是 `started`（网关实验实测，07 第 4.4 节） |
+| 加端口不断连接（配方 4） | sing-box 只在这几种情况下重启：它的配置或网络的配置变了；这次的 `services.ports` 比上次成功应用的少了端口（`applied.json` 记着上次的列表）；它没在跑，或者该听的端口没听全；上次的 `apply` 没走完（现有的文件不是最近一次成功应用的那一份，看不出服务在用哪一份）。别的改动（比如并发上限）只重新装规则。所以已经开着端口时再加，已有的连接都不断。少了端口时必须重启：已经建立的连接不再看规则，不重启就一直能用。重启时这一组经网关的 TCP 连接全断一次，工作 VM 往外的也在内 |
 | 幂等 | 输入的 `configDigest` 等于已记录的，且文件完好：什么都不做，`changed` 为空 |
 | 超时 | agent 等 120 秒 |
 
@@ -669,7 +673,7 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
  "versions":{"claudam-gw":"0.4.0","recipe":1,"singBox":"1.14.8","alpine":"3.24.1"}}
 ```
 
-`listeners` 里的端口只有由 sing-box 进程在听才算（别的程序占着同一个端口不算）。没应用过时 `configDigest` 为 `null`。能输出 JSON 就退出 0；输出不了退出 40。agent 等 15 秒。
+`listeners` 里的端口只有由 sing-box 进程在听才算（别的程序占着同一个端口不算）。配方 4 起，最近一次成功应用的输入里有 `services` 时多一个 7892；它没在听，agent 按网关不健康处理，和那五个端口一样。服务端口本身不列：网关上没有程序听它们。`conntrack.max` 配方 4 起是 65536。没应用过时 `configDigest` 为 `null`。能输出 JSON 就退出 0；输出不了退出 40。agent 等 15 秒。
 
 ### 6.4 配置摘要
 
@@ -696,7 +700,7 @@ VM 规则里的网卡要写配置键名 `net0`（已核）。规则只挂在 `ne
 | 检查 | 怎么测 | 目标 A | 目标 B |
 |---|---|---|---|
 | `gatewayReach` | 出口网卡上对默认网关做 ARP 探测 | `egress.gateway` | — |
-| `services` | sing-box、nftables 在跑；五个端口在听 | — | — |
+| `services` | sing-box、nftables 在跑；五个端口在听（开了服务端口的加上 7892） | — | — |
 | `directBlocked` | 网关不经代理直接连外面，必须不通 | `1.1.1.1:443` | — |
 | `proxyHandshake` | 直接对代理做 SOCKS5 握手和认证 | 代理地址端口 | — |
 | `tcp` | 经代理建立 TCP 连接 | `1.1.1.1:443` | `8.8.8.8:443` |
@@ -1305,6 +1309,10 @@ LoginGraceTime 30
 | 28 | 第 7.3a 节的安装经 PVE 的接口：后台启动后 `exec-status` 很快显示已结束；同一个进程号的结果取第二次时 PVE 返回什么（agent 不依赖第二次，但要认得这个错）；查进度的短调用连着发几百次不出问题。沙箱里直接连 Guest Agent 的套接字核过（07 第 2.25 节），没有经过 PVE 这一层（R14：经 PVE 的接口跑通了，`work-install-start` 都在硬超时之内显示已结束，07 第 2.26 节；第二次取同一个进程号在真机上没有触发，对照源码，PVE 把 qemu-ga 的错包成 `Agent error: …` 原样报错，07 第 2.21 节，agent 不取第二次也不按这句话判断；pveproxy 的日志里对这台 VM 的 `exec` 17 次、`exec-status` 50 次（含之前用过同一个 VMID 的一组），全是 200；两项都在 20 秒上下装完，「几百次」没有走到，等装得久的项再看） | 开通第一组带安装项的 |
 | 29 | 经网关的透明代理装 `nodejs`、`meridian`：用时、流量。amd64 的工作 VM 里没有 `libatomic1`，已由负责人在 `ag3HVE` 上读到（07 第 2.24 节），脚本里装它的那一步在真机上会走到。沙箱是 arm64、直接出网（07 第 2.25 节）；负责人在 `ag3HVE` 里手动装成过（07 第 2.24 节）（R14：经代理 `nodejs` 20 秒、`meridian` 22 秒，一次装成，`libatomic1` 那一步走到了并装上；这一组在代理上下行约 511 MB、上行约 4.6 MB，其中工作 VM 收的 509 MB，比沙箱量的 343 MB 多，07 第 2.26 节） | 开通第一组带安装项的 |
 | 30 | agent 升级后在试用期里被回滚到不认识 `work.software` 的版本，而本地库里已经收下了带安装项的声明：旧版本读这份声明时怎么表现。**已核（2026-12-17，对着代码）：会出错，而且不报错。** M10 之前的版本调和时用宽松解析读本地库里的声明（`internal/agent/controllers/tenant/tenant.go` 的 `Reconcile`），`work.software` 被直接忽略，九步做完就交付；交付之后不再进 VM，这一组就再也装不上了。所以控制面在宿主机的 agent 升级确认之前不给它发带安装项的组（03 第 3.2 节「带安装项的组」，M10-06 实现） | 实现 M10-03、M10-05 时，模拟 |
+| 31 | 宿主机从自己的 `gwout` 地址（`10.200.<机器号>.1`）连网关的服务端口：源地址确实是它，PVE 防火墙的规则 5 放得进，回包认得回原连接（和第 14.2 节末尾同一类的连接跟踪分区问题）。Caddy 是宿主机上的普通进程，不是转发来的包，和第 24 项走的不是同一条链。沙箱里先核（方案 V5） | 服务端口（M13） |
+| 32 | `gwout` 是隔离的 VNet：开了规则 5 之后，别组的网关、接入点都连不到这一组的服务端口，只有宿主机自己能连 | 服务端口（M13） |
+| 33 | 加、关服务端口时只动网关里的规则和服务，工作 VM 不动；再加端口时已有的连接不断，关端口时断一次；重做从下发到 `live` 的用时；关掉之后网关不再听、规则 5 没了 | 服务端口（M13） |
+| 34 | 经 Cloudflare 的边缘到工作 VM 里的服务：07 第 2.34 节里标了待核的各条（方案第 12 节的 C1 到 C12） | 服务端口（M13） |
 
 ---
 
@@ -1637,11 +1645,12 @@ COMMIT
 
 | 模板的配方版本 | 网关 | 接入点 |
 |---|---|---|
-| 3（网关现在的，2026-12-20 起；接入点没有 3） | `/usr/local/sbin/claudam-gw`，工作 VM 能 ping 外网（第 6.1 节） | — |
+| 4（网关现在的，M13 起；接入点没有 4） | `/usr/local/sbin/claudam-gw`，认识 `services`，能开放服务端口（第 6.1、6.2 节）；连接跟踪表加大（第 6.1 节） | — |
+| 3（网关的，2026-12-20 起，M13 起已退役；接入点没有 3） | `/usr/local/sbin/claudam-gw`，工作 VM 能 ping 外网（第 6.1 节） | — |
 | 2（接入点现在的；网关的已退役） | `/usr/local/sbin/claudam-gw` | `/usr/local/sbin/claudam-ap` |
 | 1（改名前，已退役） | `/usr/local/sbin/ccgw` | `/usr/local/sbin/ccap` |
 
-agent 按这台 VM 克隆自的模板选路径：本地记录里的模板（克隆时记的）；没有记录时用声明里的模板；那个模板也不在本地库里时按配方 1。配方版本和名字的家族互不相干：旧家族的宿主机上可以建配方 2 的模板，反之亦然。配方 1 的模板、配方 2 的网关模板照常用、照常核对，但不再建（02 第 7.3 节 `RecipeRetired`）。两个命令 `status` 输出里报版本的键从 `ccgw`、`ccap` 换成了 `claudam-gw`、`claudam-ap`，agent 不读这个键。
+agent 按这台 VM 克隆自的模板选路径：本地记录里的模板（克隆时记的）；没有记录时用声明里的模板；那个模板也不在本地库里时按配方 1。配方版本和名字的家族互不相干：旧家族的宿主机上可以建配方 2 的模板，反之亦然。配方 1 的模板、配方 2 和 3 的网关模板照常用、照常核对，但不再建（02 第 7.3 节 `RecipeRetired`）。两个命令 `status` 输出里报版本的键从 `ccgw`、`ccap` 换成了 `claudam-gw`、`claudam-ap`，agent 不读这个键。
 
 工作 VM 里的安装（第 7.3a 节）：安装的壳看到 `/var/lib/cc-install` 已经存在（改名前的 agent 开始装的）就接着用它和 `/var/log/cc-install`；安装项的脚本里 `CLAUDAM_ITEM_NAME`、`CLAUDAM_ITEM_REVISION` 和旧的 `CC_ITEM_NAME`、`CC_ITEM_REVISION` 都有。
 
@@ -2011,3 +2020,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags sdnrehearse -o sdnrehearse 
 2026-12-20：工作 VM 能 ping 外网（08 第 5.19 条，方案 `proposals/work-icmp.md`），网关模板配方 3：第 5.5 节加规则 4、规则摘要加 ICMP 类型（为空不进摘要）；第 6.1 节 `ip_forward=1`、规则表的 `prerouting`、`forward`、`postrouting` 和不能 ping 的目标、转发打开后少的一层；第 6.2 节输入加 `icmp`；第 7.3 节 `pingAllowed`。
 
 2026-12-20：第 15.3 节加网关的配方 3，网关的配方 2 退役。
+
+2026-12-21：从外面用工作 VM 里的服务（08 第 5.20 条，方案 `proposals/work-service-access.md`，M13）：第 5.5 节加规则 5；第 6.1 节 `input`、sing-box 的入站和路由规则；第 6.2 节输入加 `services`；第 6.3、6.5 节的端口；第 13 节加第 31 到 34 项；第 15.3 节加网关的配方 4。没开服务端口的组渲染出的文件和各个摘要都不变。还没实现。
+
+2026-12-22：按 M13 的沙箱核对改（07 第 2.35 节）：第 6.1 节服务端口改成 nftables 重定向到 sing-box 的一个入站 7892（原来每个端口一个入站，高位端口会撞上自己用过的本地端口）；新建速率 50 改 500、超过的回 RST；配方 4 加大连接跟踪表、缩短 `TIME_WAIT`；第 6.2 节什么时候重启 sing-box；第 6.3、6.5 节 `listeners` 只加 7892；第 13 节第 33 项、第 15.3 节跟着改。
+
+2026-12-22：M13 的 `claudam-gw`、配方 4 和 agent 写完，第 15.3 节跟着改；2026-12-21 那一条的「还没实现」作废。第 13 节第 31 到 34 项仍等真机（R15）。

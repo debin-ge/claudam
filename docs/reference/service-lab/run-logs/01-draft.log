@@ -1,0 +1,73 @@
+issuer=CN=Pebble Intermediate CA 7b2b49
+X509v3 Subject Alternative Name: critical
+    DNS:claudam.example
+admin api
+### basic
+ok   service answers: 200 client HTTP/2.0, service saw HTTP/1.1 /echo?a=1&b=%2F from 10.210.0.1:38430 <nil>
+ok   no such group: 404 "not_found" application/json <nil>
+ok   not a service name: 404 "not_found" application/json <nil>
+ok   port not opened: 404 "not_found" application/json <nil>
+ok   method POST: 200 service saw "POST"
+ok   method PUT: 200 service saw "PUT"
+ok   method DELETE: 200 service saw "DELETE"
+ok   method OPTIONS: 200 service saw "OPTIONS"
+ok   method PATCH: 200 service saw "PATCH"
+ok   method HEAD: 200 service saw ""
+ok   service's own status: 201 to 504 pass through, no X-Claudam-Error
+ok   nobody listens in the VM: 502 "upstream_unreachable" after 0.0s {"error":{"type":"claudam","code":"x","message":"x"}} <nil>
+ok   the gateway drops: 502 "upstream_unreachable" after 3.0s {"error":{"type":"claudam","code":"x","message":"x"}} <nil>
+ok   service dies mid-response: 200, client gets: unexpected EOF
+ok   443 with no client certificate: Get "https://ab3xq93456.claudam.example/echo": remote error: tls: certificate required
+ok   443 with a foreign CA's certificate: Get "https://ab3xq93456.claudam.example/echo": remote error: tls: unknown certificate authority
+ok   SNI of a service, Host of the web admin: 421 <nil>
+FAIL SNI of one service, Host of another: 502 <nil>
+ok   SNI "": remote error: tls: internal error 
+ok   SNI "a.b.claudam.example": remote error: tls: internal error 
+ok   SNI "other.example": remote error: tls: internal error 
+== basic: 20 ok, 1 failed
+### headers
+ok   to the service: Authorization: "Bearer sk-lab-1"
+ok   to the service: Cookie: "a=1; b=2"
+ok   to the service: X-Api-Key: "k-1"
+ok   to the service: Origin: "https://app.example"
+ok   to the service: Referer: "https://app.example/x"
+ok   to the service: Accept-Encoding: "br"
+ok   to the service: User-Agent: "lab/1"
+ok   X-Forwarded-For: ["192.0.2.77"]
+ok   X-Forwarded-Proto: "https"
+ok   X-Forwarded-Host: "ab3xq93456.claudam.example"
+ok   Host: "ab3xq93456.claudam.example"
+ok   X-Claudam-* to the service: []
+     all headers the service saw: map[Accept-Encoding:[br] Authorization:[Bearer sk-lab-1] Cf-Connecting-Ip:[192.0.2.77] Cookie:[a=1; b=2] Origin:[https://app.example] Referer:[https://app.example/x] User-Agent:[lab/1] Via:[1.1 Caddy] X-Api-Key:[k-1] X-Forwarded-For:[192.0.2.77] X-Forwarded-Host:[ab3xq93456.claudam.example] X-Forwarded-Proto:[https] X-Real-Ip:[192.0.2.66]]
+ok   X-Claudam-* from the service: 418 map[Cache-Control:[public, max-age=60] Cloudflare-Cdn-Cache-Control:[no-store] Content-Length:[16] Content-Type:[text/plain; charset=utf-8] Date:[Wed, 23 Dec 2026 01:24:43 GMT] Set-Cookie:[s=1; Path=/] Via:[1.1 Caddy]]
+ok   Cloudflare-CDN-Cache-Control: ["no-store"]
+ok   the service's own Cache-Control, Set-Cookie: "public, max-age=60"
+     response Strict-Transport-Security: []
+     response Content-Security-Policy: []
+     response Server: []
+     response Via: ["1.1 Caddy"]
+     response Alt-Svc: []
+ok   preflight: service saw OPTIONS
+ok   platform error is not cached: "no-store"
+== headers: 17 ok, 0 failed
+### port80
+ok   http:// where it is taken: 200 X-Forwarded-Proto "http" X-Forwarded-For ["192.0.2.77"] <nil>
+ok   ws://: 50 of 50 echoed (last one 4 MiB), subprotocol "lab", Authorization "Bearer ws", X-Forwarded-For "192.0.2.77"
+     http://…3459/a/b?x=1&y=%2Fz -> 308 https://ab3xq93459.claudam.example/a/b?x=1&y=%2Fz
+ok   308 for an https-only port: /a/b?x=1&y=%2Fz
+     http://…3459/ -> 308 https://ab3xq93459.claudam.example/
+ok   308 for an https-only port: /
+     http://…3459//evil.example/x -> 308 https://ab3xq93459.claudam.example/
+ok   308 for an https-only port: //evil.example/x
+     http://…3459/%2F%2Fevil.example?q -> 308 https://ab3xq93459.claudam.example/%2F%2Fevil.example?q
+ok   308 for an https-only port: /%2F%2Fevil.example?q
+ok   port not opened: 404 <nil>
+ok   80, apex: 0 bytes came back "" (<nil>)
+ok   80, address: 0 bytes came back "" (<nil>)
+ok   80, two labels: 0 bytes came back "" (<nil>)
+ok   80, another domain: 0 bytes came back "" (<nil>)
+FAIL 80, empty Host: 99 bytes came back "HTTP/1.1 400 Bad Request\r\nServer: Caddy\r\nDate: Wed, 23 Dec 2" (read tcp 198.51.100.10:37033->203.0.113.121:80: i/o timeout)
+FAIL 80, a service's name from outside the ranges: 495 bytes came back "HTTP/1.1 200 OK\r\nCloudflare-Cdn-Cache-Control: no-store\r\nCon" (read tcp 192.0.2.50:42113->203.0.113.121:80: i/o timeout)
+FAIL 80, an https-only port from outside the ranges: 198 bytes came back "HTTP/1.1 308 Permanent Redirect\r\nCloudflare-Cdn-Cache-Contro" (read tcp 192.0.2.50:45055->203.0.113.121:80: i/o timeout)
+ok   80, apex from outside the ranges: 0 bytes came back "" (<nil>)
+== port80: 12 ok, 3 failed

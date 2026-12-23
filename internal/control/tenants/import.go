@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -29,8 +30,8 @@ type ProxyChange struct {
 }
 
 // Import records the control-plane side of a Tenant the agent holds at a
-// newer generation (03 §3.7): the id, the slot, the tenants row and the
-// proxy the spec uses. The resources row is written by the caller. It
+// newer generation (03 §3.7): the id, the slot, the tenants row, the proxy
+// the spec uses and the service ports it opens. The resources row is written by the caller. It
 // returns the proxy changes; ErrImportConflict leaves tx unchanged for the
 // caller to roll back.
 func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) ([]ProxyChange, error) {
@@ -41,6 +42,9 @@ func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) (
 				Address string `json:"address"`
 				Port    int    `json:"port"`
 			} `json:"proxy"`
+			Services struct {
+				Ports []int `json:"ports"`
+			} `json:"services"`
 		} `json:"gateway"`
 	}
 	if err := json.Unmarshal(specBytes, &spec); err != nil {
@@ -112,6 +116,12 @@ func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) (
 			if err := SetPhase(ctx, tx, &t, Declared, ReasonImported, 0); err != nil {
 				return nil, err
 			}
+		}
+	}
+	// The agent holds the port numbers only (03 §3.7).
+	if want := mergeServices(t.Services, spec.Gateway.Services.Ports); !slices.Equal(want, t.Services) {
+		if err := setServices(ctx, tx, id, want); err != nil {
+			return nil, err
 		}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE slots SET tenant_id = $3, released_at = NULL WHERE host = $1 AND slot = $2`, host, spec.Slot, id); err != nil {

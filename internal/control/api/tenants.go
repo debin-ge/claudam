@@ -247,6 +247,9 @@ func (s *Server) getTenant(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v["access"] = acc
+	if v["services"], err = s.Tenants.ServicesView(ctx, s.DB.Pool, t); err != nil {
+		return err
+	}
 	// The latest 20, oldest first; older ones through the history route
 	// (03 §4.9).
 	h, total, err := tenants.HistoryPage(ctx, s.DB.Pool, t.ID, 0, detailHistory)

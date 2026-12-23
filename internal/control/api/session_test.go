@@ -846,7 +846,7 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 		},
 		Tier2: {
 			"DELETE /tenants/{id}", "POST /tenants/{id}/actions/reset-work", "POST /tenants/{id}/actions/rebuild-gateway",
-			"DELETE /tenants/{id}/access-key", "GET /tenants/{id}/credentials", "GET /system/admin-credential/otpauth",
+			"DELETE /tenants/{id}/access-key", "PUT /tenants/{id}/services", "GET /tenants/{id}/credentials", "GET /system/admin-credential/otpauth",
 			"GET /tenants/{id}/credentials/access-key", "DELETE /tenants/{id}/credentials/access-key",
 			"POST /tenants/{id}/actions/generate-access-key",
 			"DELETE /templates/{name}", "PATCH /hosts/{h}/access-point", "POST /hosts/{h}/access-point/actions/rebuild",
@@ -928,9 +928,10 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// login key routes (generate, drop the stored private key), M11-06's
 	// migrate-layout, M11-07's migrate-objects, M12's three admin-token
 	// routes (read session, set and confirm the credential) and M12-11's
-	// connection test and M12-12's one-time code switch.
-	if mutating != 56 {
-		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one and M12-12's one", mutating)
+	// connection test, M12-12's one-time code switch and M13-06's service
+	// ports.
+	if mutating != 57 {
+		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one and M13-06's one", mutating)
 	}
 	// M9-06 opened tier 1, M9-07 tier 2, M9-08 tier 3 (10 M9-06 to M9-08);
 	// admin-only routes never open.

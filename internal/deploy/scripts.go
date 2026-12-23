@@ -14,6 +14,7 @@ const (
 	hostKeysDir = "/var/lib/claudam/keys"
 	backupsDir  = "/var/lib/claudam/backups"
 	controlEnv  = "/etc/claudam/control.env"
+	hostWebDir  = "/etc/claudam-web"
 	controlUnit = "claudam-control.service"
 	webUnit     = "claudam-web.service"
 	pgUnit      = "postgresql@17-main.service"
@@ -170,6 +171,7 @@ if [ "$(cat x/VERSION 2>/dev/null)" != "$ver" ]; then
   exit 3
 fi
 for f in bin/claudam-control bin/caddy "agents/$ver/claudam-agent" web/index.html host/Caddyfile host/site.caddy \
+    host/services.caddy host/cloudflare-ips.caddy \
     host/claudam-control.service host/claudam-web.service host/control.env host/postgresql-memory.conf \
     host/postgresql/claudam.conf host/postgresql/pg_hba.conf host/postgresql/pg_ident.conf; do
   [ -e "x/$f" ] || { echo "the package lacks $f: not installed" >&2; exit 3; }
@@ -235,9 +237,12 @@ fi
 echo "= claudam-control logs in to claudam over /var/run/postgresql as the role claudam; nothing listens on TCP"
 `
 
-// scriptEnv writes /etc/claudam/control.env from the release's template.
+// scriptEnv writes /etc/claudam/control.env from the release's template,
+// with the line services-on added kept (scriptServicesOn): an upgrade does
+// not turn the work VM services off.
 const scriptEnv = `new=/etc/claudam/control.env.claudam-new
 sed "s/@DOMAIN@/$domain/g" "/opt/claudam/releases/$ver/host/control.env" >"$new"
+grep '^CLAUDAM_SERVICE_DOMAIN=' /etc/claudam/control.env >>"$new" 2>/dev/null || true
 if cmp -s "$new" /etc/claudam/control.env && [ "$(stat -c '%U:%G %a' /etc/claudam/control.env)" = "root:root 644" ]; then
   rm -f "$new"
   echo "= /etc/claudam/control.env"
@@ -409,4 +414,143 @@ done
 `
 
 const scriptCat = `cat -- "/var/lib/claudam/backups/$name"
+`
+
+// webListens waits until claudam-web's process listens on every port
+// given: a Caddy that cannot start exits only after systemctl returned.
+const webListens = `web_listens() {
+  i=0
+  while [ $i -lt 60 ]; do
+    pid=$(systemctl show -p MainPID --value claudam-web)
+    up=1
+    for p in "$@"; do ss -Hltnp "sport = :$p" | grep -q "pid=$pid," || up=0; done
+    [ $up = 0 ] || return 0
+    sleep 0.25
+    i=$((i + 1))
+  done
+  return 1
+}
+restart_marked() {
+  for u in claudam-control claudam-web; do
+    if [ -e "$m/restart-$u" ]; then
+      systemctl restart "$u"
+      echo "+ restarted $u"
+      rm -f "$m/restart-$u"
+    fi
+  done
+}
+`
+
+// scriptServicesOn turns the work VM services on (09 §15.3 step 5) from a
+// tar stream of the origin certificate, its key and the CA of the pull
+// certificate. Everything is prepared next to its place, and Caddy checks
+// it as claudam-web with the prepared directory mounted over the real one
+// in a mount namespace of its own: until that passed nothing is changed.
+// The markers in /run carry a restart that did not happen over to a rerun
+// (as in scriptActivate).
+const scriptServicesOn = webListens + `cur=/opt/claudam/current
+for f in services.caddy cloudflare-ips.caddy; do
+  [ -f "$cur/host/$f" ] || { echo "release $(basename "$(readlink "$cur")") has no host/$f: upgrade first (09 §13.7)" >&2; exit 3; }
+done
+for u in claudam-control claudam-web; do
+  systemctl is-enabled -q "$u" 2>/dev/null || { echo "$u is not enabled (stopped by claudam-deploy stop?)" >&2; exit 3; }
+done
+pid=$(systemctl show -p MainPID --value claudam-web)
+other=$(ss -Hltnp 'sport = :80' | grep -v "pid=$pid," || true)
+if [ -n "$other" ]; then
+  echo "port 80 is taken; with the services on claudam-web listens there and would not start: $other" >&2
+  exit 3
+fi
+w=/etc/claudam-web
+n=$w.claudam-new
+e=/etc/claudam/control.env
+rm -rf "$n" "$e.claudam-new"
+trap 'rm -rf "$n" "$e.claudam-new"; rmdir "$w" 2>/dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM PIPE
+install -d -o root -g claudam-web -m 750 "$n"
+tar -x -C "$n" --no-same-owner -f -
+echo 'import /opt/claudam/current/host/services.caddy' >"$n/services.caddy"
+for f in service-origin-pull-ca.crt service-origin.crt service-origin.key services.caddy; do
+  chown root:claudam-web "$n/$f"
+  chmod 644 "$n/$f"
+done
+chmod 640 "$n/service-origin.key"
+{ grep -v '^CLAUDAM_SERVICE_DOMAIN=' "$e"; echo "CLAUDAM_SERVICE_DOMAIN=$domain"; } >"$e.claudam-new"
+chmod 644 "$e.claudam-new"
+[ -d "$w" ] || install -d -o root -g claudam-web -m 750 "$w"
+set -f
+if ! said=$(unshare -m --propagation private sh -c 'mount --bind "$1" "$2" && shift 2 && exec runuser -u claudam-web -- "$@"' sh "$n" "$w" \
+    env -i HOME=/var/lib/claudam-web XDG_DATA_HOME=/var/lib/claudam-web XDG_CONFIG_HOME=/var/lib/claudam-web \
+    $(grep -E '^CLAUDAM_(PUBLIC_HOSTS|SERVICE_DOMAIN)=' "$e.claudam-new") \
+    "$cur/bin/caddy" validate --config "$cur/host/Caddyfile" --adapter caddyfile 2>&1 </dev/null); then
+  echo "caddy validate refused the configuration; nothing changed, nothing restarted: $(echo "$said" | tail -n 1)" >&2
+  exit 3
+fi
+set +f
+echo "= caddy validate accepts the configuration with the services on"
+m=/run/claudam-deploy
+mkdir -p "$m"
+if [ "$(stat -c '%U:%G %a' "$w")" != "root:claudam-web 750" ]; then
+  chown root:claudam-web "$w"
+  chmod 750 "$w"
+  echo "+ $w (root:claudam-web, 750)"
+fi
+for f in service-origin-pull-ca.crt service-origin.crt service-origin.key services.caddy; do
+  if cmp -s "$n/$f" "$w/$f" && [ "$(stat -c '%U:%G %a' "$n/$f")" = "$(stat -c '%U:%G %a' "$w/$f")" ]; then continue; fi
+  : >"$m/restart-claudam-web"
+  mv -f "$n/$f" "$w/$f"
+  echo "+ $w/$f"
+done
+if ! cmp -s "$e.claudam-new" "$e"; then
+  : >"$m/restart-claudam-control"
+  : >"$m/restart-claudam-web"
+  mv -f "$e.claudam-new" "$e"
+  echo "+ $e: CLAUDAM_SERVICE_DOMAIN=$domain"
+fi
+restart_marked
+web_listens 443 80 || { echo "claudam-web does not listen on 443 and 80 (journalctl -u claudam-web on the host); claudam-deploy services-off undoes this" >&2; exit 1; }
+echo "= claudam-web listens on 443 and 80"
+`
+
+// scriptServicesOff turns them off again (09 §15.6): the host is as it was
+// before scriptServicesOn.
+const scriptServicesOff = webListens + `w=/etc/claudam-web
+e=/etc/claudam/control.env
+m=/run/claudam-deploy
+mkdir -p "$m"
+rm -rf "$w.claudam-new" "$e.claudam-new"
+for f in services.caddy service-origin.key service-origin.crt service-origin-pull-ca.crt; do
+  [ -e "$w/$f" ] || continue
+  : >"$m/restart-claudam-web"
+  rm -f "$w/$f"
+  echo "+ removed $w/$f"
+done
+rmdir "$w" 2>/dev/null || true
+if grep -q '^CLAUDAM_SERVICE_DOMAIN=' "$e"; then
+  : >"$m/restart-claudam-control"
+  : >"$m/restart-claudam-web"
+  grep -v '^CLAUDAM_SERVICE_DOMAIN=' "$e" >"$e.claudam-new"
+  chmod 644 "$e.claudam-new"
+  mv -f "$e.claudam-new" "$e"
+  echo "+ $e: CLAUDAM_SERVICE_DOMAIN removed"
+fi
+for u in claudam-control claudam-web; do
+  systemctl is-enabled -q "$u" 2>/dev/null || { rm -f "$m/restart-$u"; echo "= $u is stopped: not restarted"; }
+done
+restart_marked
+systemctl is-enabled -q claudam-web 2>/dev/null || exit 0
+web_listens 443 || { echo "claudam-web does not listen on 443 (journalctl -u claudam-web on the host)" >&2; exit 1; }
+echo "= the work VM services are off; claudam-web listens on 443"
+`
+
+// scriptServicesState is what services-check reads on the host: the files,
+// the variable, and the address ranges Caddy takes for Cloudflare's.
+const scriptServicesState = `w=/etc/claudam-web
+echo "dir=$(stat -c '%U:%G %a' "$w" 2>/dev/null || true)"
+for f in services.caddy service-origin.crt service-origin.key service-origin-pull-ca.crt; do
+  echo "file=$f $(stat -c '%U:%G %a' "$w/$f" 2>/dev/null || echo missing)"
+done
+echo "domain=$(sed -n 's/^CLAUDAM_SERVICE_DOMAIN=//p' /etc/claudam/control.env)"
+for u in claudam-control claudam-web; do echo "unit=$u $(systemctl is-active "$u" || true)"; done
+grep -v '^#' /opt/claudam/current/host/cloudflare-ips.caddy 2>/dev/null | grep -oE '[0-9a-f.:]+/[0-9]+' | sed 's/^/range=/' || true
 `

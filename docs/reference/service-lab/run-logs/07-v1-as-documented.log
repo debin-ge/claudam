@@ -1,0 +1,5 @@
+KEEP=32 MAXC=0 CT_MAX=256 NEW_RATE=50 OVER=drop
+idle: caddy 51 MiB, sing-box 59 MiB
+--- as fast as possible, 200 in flight
+22523 requests in 8.1s = 2783/s, map[200:22325 502 upstream_unreachable:198], p50 17.9ms p95 595.94ms p99 685.28ms max 809.13ms
+    CPU s (1/100): caddy 2645 sing-box 100 route 105; RSS MiB: caddy 222 sing-box 64; refused by count/rate: before 0 0  after 12013 35433 

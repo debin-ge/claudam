@@ -27,6 +27,10 @@ type Service struct {
 	// Now is the wall clock (delete grace is shown to the operator as a
 	// time; tests override it).
 	Now func() time.Time
+	// ServiceDomain is CLAUDAM_SERVICE_DOMAIN; empty: work VM ports cannot
+	// be opened. Routes is told of every change to what can be reached.
+	ServiceDomain string
+	Routes        *Routes
 }
 
 func (s *Service) now() time.Time {
@@ -275,12 +279,22 @@ func templateOK(ctx context.Context, tx pgx.Tx, host, name, role string) error {
 }
 
 // RebuildGateway raises the gateway incarnation (03 §4.6), optionally with
-// another template.
+// another template: with ports open, one that can serve them.
 func (s *Service) RebuildGateway(ctx context.Context, id, template string) (int64, error) {
 	return s.update(ctx, id, false, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
 		if template != "" {
 			if err := templateOK(ctx, tx, t.HostName(), template, resources.RoleGateway); err != nil {
 				return err
+			}
+			if len(t.Services) > 0 {
+				ok, err := templateServesPorts(ctx, tx, t.HostName(), template)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return resources.Errf(resources.CodeConflict, "tenant %s has ports open and gateways from %s cannot serve them; close the ports first or use a newer template", id, template).
+						WithDetail("reason", ReasonGatewayTemplateTooOld).WithDetail("template", template)
+				}
 			}
 			spec.Templates.Gateway = template
 		}
@@ -406,6 +420,7 @@ func (s *Service) Destroy(ctx context.Context, id string, grace time.Duration) (
 		return nil
 	})
 	if err == nil {
+		s.Routes.Refresh(ctx, id)
 		s.kick(host)
 	}
 	return out, err
@@ -459,6 +474,7 @@ func (s *Service) Undelete(ctx context.Context, id string) (Tenant, error) {
 		return nil
 	})
 	if err == nil {
+		s.Routes.Refresh(ctx, id)
 		s.kick(host)
 	}
 	return out, err
@@ -500,13 +516,15 @@ func (s *Service) ExpireDeletions(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		s.Routes.Refresh(ctx, id)
 		s.kick(host)
 	}
 	return nil
 }
 
 // Purged finishes a tenant the agent removed (Deleted → Purged): the slot
-// is released, the proxy is marked Used and the key material is dropped.
+// is released, the proxy is marked Used, the key material and the open
+// service ports are dropped.
 // It runs after the sync's DELETE succeeded; it is idempotent.
 func Purge(ctx context.Context, tx pgx.Tx, host, id string) error {
 	t, err := Lock(ctx, tx, id)
@@ -529,7 +547,7 @@ func Purge(ctx context.Context, tx pgx.Tx, host, id string) error {
 	}
 	if _, err := tx.Exec(ctx, `UPDATE tenants SET purged_at = now(), work_password_ct = NULL, work_password_nonce = NULL,
 		platform_key_ct = NULL, platform_key_nonce = NULL, ap_host_key_ct = NULL, ap_host_key_nonce = NULL, ap_host_pub = NULL,
-		access_key_priv_ct = NULL, access_key_priv_nonce = NULL, updated_at = now() WHERE id = $1`, id); err != nil {
+		access_key_priv_ct = NULL, access_key_priv_nonce = NULL, service_ports = '[]', updated_at = now() WHERE id = $1`, id); err != nil {
 		return err
 	}
 	return SetPhase(ctx, tx, &t, Purged, "", 0)

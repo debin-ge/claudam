@@ -1,0 +1,107 @@
+{
+  "dns": {
+    "final": "doh",
+    "rules": [
+      {
+        "action": "predefined",
+        "query_type": [
+          "AAAA"
+        ],
+        "rcode": "NOERROR"
+      }
+    ],
+    "servers": [
+      {
+        "detour": "exit",
+        "server": "1.1.1.1",
+        "tag": "doh",
+        "type": "https"
+      }
+    ],
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "listen_port": 7890,
+      "tag": "tcp-in",
+      "type": "redirect"
+    },
+    {
+      "listen": "0.0.0.0",
+      "listen_port": 7891,
+      "network": "udp",
+      "tag": "udp-in",
+      "type": "tproxy"
+    },
+    {
+      "listen": "0.0.0.0",
+      "listen_port": 5353,
+      "tag": "dns-in",
+      "type": "direct"
+    },
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 1080,
+      "tag": "self",
+      "type": "mixed"
+    },
+    {
+      "listen": "0.0.0.0",
+      "listen_port": 2222,
+      "network": "tcp",
+      "tag": "mgmt-in",
+      "type": "direct"
+    }
+  ],
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "password": "p",
+      "server": "1.2.3.161",
+      "server_port": 17842,
+      "tag": "exit",
+      "type": "socks",
+      "username": "u",
+      "version": "5"
+    },
+    {
+      "tag": "to-work",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "final": "exit",
+    "rules": [
+      {
+        "action": "route-options",
+        "inbound": "mgmt-in",
+        "override_address": "10.210.0.2",
+        "override_port": 22
+      },
+      {
+        "action": "route",
+        "inbound": "mgmt-in",
+        "outbound": "to-work"
+      },
+      {
+        "action": "hijack-dns",
+        "inbound": "dns-in"
+      },
+      {
+        "action": "sniff"
+      },
+      {
+        "action": "reject",
+        "protocol": "bittorrent"
+      },
+      {
+        "action": "reject",
+        "ip_is_private": true
+      }
+    ]
+  }
+}

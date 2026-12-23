@@ -1,0 +1,14 @@
+=== kernel 6.18.70-0-virt, 300 new connections/s for 60 s, table 65536, TIME_WAIT 10 s, work VM 190/s
+start: 0 entries, early_drop/drop/insert_failed summed: 0 0 0
+after 12 s: 9319 entries, early_drop/drop/insert_failed summed: 0 0 0
+after 24 s: 15293 entries, early_drop/drop/insert_failed summed: 0 0 0
+after 36 s: 17991 entries, early_drop/drop/insert_failed summed: 0 0 0
+after 48 s: 19385 entries, early_drop/drop/insert_failed summed: 0 0 0
+probe {'ok': 10816}
+churn {'ok': 16627}
+hold {'ok': 20}
+end: 19569 entries, early_drop/drop/insert_failed summed: 0 0 0
+CLOSE 1482  TIME_WAIT 3943  
+slab: 19360 objects of 256 bytes = 4.7 MiB
+buckets 65536
+=== done

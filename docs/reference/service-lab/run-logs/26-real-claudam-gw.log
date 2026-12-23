@@ -1,0 +1,58 @@
+== apply []
+{"schema":1,"ok":true,"configDigest":"sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b","changed":["network","nftables","sing-box"],"services":{"networking":"started","nftables":"started","sing-box":"started"},"durationMs":2503}
+02:32:54 networking restart
+02:32:54 nftables restart
+02:32:54 sing-box restart
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true} 
+== apply [3456]
+{"schema":1,"ok":true,"configDigest":"sha256:018238e1f5092c66d896906bfbcf9abf5abe978975a8852eb3a78871e16b4268","changed":["nftables","sing-box"],"services":{"networking":"started","nftables":"started","sing-box":"started"},"durationMs":3661}
+02:33:00 nftables restart
+02:33:00 sing-box restart
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true "7892":true} 
+3456: 200   3459 not open: 502 upstream_unreachable
+== apply [3456,3459,40000]
+{"schema":1,"ok":true,"configDigest":"sha256:cc23f62e5816c29b811a9e045a5d93d7016e8e699985fb1b71c6088cd92e3fd5","changed":["nftables"],"services":{"networking":"started","nftables":"started","sing-box":"started"},"durationMs":2633}
+02:33:13 nftables restart
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true "7892":true} 
+3459: 200   40000: 200 
+== apply [3456,3459,40000]
+{"schema":1,"ok":true,"configDigest":"sha256:cc23f62e5816c29b811a9e045a5d93d7016e8e699985fb1b71c6088cd92e3fd5","services":{"networking":"started","nftables":"started","sing-box":"started"},"durationMs":12}
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true "7892":true} 
+== streams of 3456, open while ports were added:
+02:33:32 true SSE, silent: 2 of 2 events, ended after 24s: <nil>
+02:33:32 true WebSocket, silent for 24s, then one message: "still here" <nil>
+02:33:32 true SSE, one event every 500ms: 48 of 48 events, ended after 24s: <nil>
+== hold: 1 streams of each kind for 24s, 0 bad
+== apply [3459,40000]
+{"schema":1,"ok":true,"configDigest":"sha256:00bc63687b2b6f0b4d5b0c72f5dd137bdd3cefbe79fbf8a375d917d4826f8737","changed":["nftables"],"services":{"networking":"started","nftables":"started","sing-box":"started"},"durationMs":2515}
+02:33:35 nftables restart
+02:33:35 sing-box restart
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true "7892":true} 
+3456 closed: 502 upstream_unreachable  3459: 200 
+== streams of 3456 after it was closed (they must break):
+02:33:35 false SSE, silent: 1 of 2 events, ended after 2s: unexpected EOF
+02:33:35 false SSE, one event every 500ms: 5 of 60 events, ended after 2s: unexpected EOF
+02:34:02 false WebSocket, silent for 30s, then one message: "" failed to get reader: failed to read frame header: EOF
+== hold: 1 streams of each kind for 30s, 3 bad
+== only the host reaches a port:
+10.200.1.1 -> 3459: 200 
+10.200.1.1 -> 7892: 200 
+10.200.1.1 -> 9000: 000 Connection timed out after 2003 milliseconds
+10.200.1.18 -> 3459: 000 Connection timed out after 2005 milliseconds
+10.200.1.18 -> 7892: 000 Connection timed out after 2005 milliseconds
+10.200.1.18 -> 9000: 000 Connection timed out after 2002 milliseconds
+work VM -> 10.200.1.17:3459: 000 Recv failure: Connection reset by peer
+== apply []
+{"schema":1,"ok":true,"configDigest":"sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b","changed":["nftables","sing-box"],"services":{"networking":"started","nftables":"started","sing-box":"started"},"durationMs":2612}
+02:34:12 nftables restart
+02:34:12 sing-box restart
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true} 
+== 7892 taken by another program:
+== apply [3456]
+{"schema":1,"ok":false,"stage":"sing-box","error":"sing-box is sto\u003credacted\u003e\u003credacted\u003eed; the previous files were restored"}
+02:34:16 nftables restart
+02:34:16 sing-box restart
+02:34:38 nftables restart
+02:34:38 sing-box restart
+"filesIntact":true "listeners":{"1080":true "2222":true "5353":true "7890":true "7891":true} 
+timeout 200 bash docs/reference/service-lab/openclose-real.sh  0.45s user 0.56s system 0% cpu 1:50.53 total

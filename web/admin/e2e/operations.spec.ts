@@ -163,7 +163,7 @@ test("the text for a tenant is copied as 09 §9.3, and exported for all", async 
   await api.use("followUp");
   const t = fixtureTenants.find((x) => x.id === "aB3xQ9")!;
   // aB3xQ9's key is generated (08 rule 5.18): the version with -i.
-  const text = tenantMessage(t.access, t.id)!;
+  const text = tenantMessage(t.access, t.id, t.services?.ports)!;
   expect(text).toContain("ssh -i ~/.ssh/claudam-aB3xQ9 -p");
   await page.goto("/tenants/aB3xQ9");
   await button(page, "复制发给租户的内容").click();

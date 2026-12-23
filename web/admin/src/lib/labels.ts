@@ -225,6 +225,10 @@ export const reasonLabels: Record<string, string> = {
   WaitingForHostKey: "等工作 VM 的主机公钥",
   NoPlatformKey: "接入点还没有平台公钥",
   AgentTooOld: "agent 太旧",
+  // work VM services (02 §7.4)
+  ServicesDisabled: "这个功能没打开",
+  GatewayTemplateTooOld: "网关的模板太旧",
+  PlainHttpUnavailable: "宿主机没放行 80",
 };
 
 /** States that are not phases: proxies, access, firewall, actions, checks. */

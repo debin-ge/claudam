@@ -392,7 +392,8 @@ func TestTakeoverOfflineHost(t *testing.T) {
 // resource "holds" the slot VMIDs[0] through the hooks, as a tenant holds
 // its slot. The restored instance's read-only session records the
 // tombstone first (as on pve01); the takeover must still release
-// the slot before importing.
+// the slot before importing. Once it is committed the service routes are
+// read again (03 §4.11): a tenant that appears just then can be reached.
 func TestTakeoverReusesReleasedSlot(t *testing.T) {
 	ctx := context.Background()
 	e := harness.New(t)
@@ -425,6 +426,8 @@ func TestTakeoverReusesReleasedSlot(t *testing.T) {
 		}
 		return s.VMIDs[0]
 	}
+	var c2 *harness.Control
+	routed := []bool{}
 	tune := func(cfg *app.Config) {
 		prev := cfg.TuneSync
 		cfg.TuneSync = func(sc *ccsync.Config) {
@@ -446,6 +449,21 @@ func TestTakeoverReusesReleasedSlot(t *testing.T) {
 				}
 				return onImport(ctx, tx, host, kind, name, spec)
 			}
+			after := sc.Hooks.AfterTakeover
+			sc.Hooks.AfterTakeover = func(ctx context.Context, host string) {
+				if _, err := c2.DB.Pool.Exec(ctx, `WITH r AS (INSERT INTO resources (host, kind, name, generation, spec, spec_bytes, spec_digest, delivered_generation)
+					VALUES ($1, 'Tenant', 'aB3xQ9', 1, '{"state":"Present","gateway":{"egressAddress":"10.200.1.17/24"}}', '{}', 'sha256:x', 1))
+					INSERT INTO tenants (id, host, phase, delivered_at, service_ports)
+					VALUES ('aB3xQ9', $1, 'Ready', now(), '[{"port":3456,"protocol":"http","plainHttp":false,"note":""}]')`, host); err != nil {
+					t.Error(err)
+				}
+				_, _, before := c2.App.Routes.Lookup("ab3xq9", 3456)
+				after(ctx, host)
+				up, _, ok := c2.App.Routes.Lookup("ab3xq9", 3456)
+				mu.Lock()
+				routed = append(routed, !before && ok && up.String() == "10.200.1.17:3456")
+				mu.Unlock()
+			}
 			sc.Hooks.OnPurged = func(ctx context.Context, host, kind, name string) error {
 				if kind == fake {
 					mu.Lock()
@@ -463,7 +481,7 @@ func TestTakeoverReusesReleasedSlot(t *testing.T) {
 			}
 		}
 	}
-	c2 := e.StartControl(pgtest.Restore(t, sql), keysDir, tune)
+	c2 = e.StartControl(pgtest.Restore(t, sql), keysDir, tune)
 	// The read-only session records f1's tombstone before the takeover.
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -491,6 +509,9 @@ func TestTakeoverReusesReleasedSlot(t *testing.T) {
 	defer mu.Unlock()
 	if owner[401] != "f2" {
 		t.Fatalf("slot owner %v", owner)
+	}
+	if len(routed) != 1 || !routed[0] {
+		t.Fatalf("service routes after the takeover: %v", routed)
 	}
 }
 

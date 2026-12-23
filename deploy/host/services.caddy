@@ -1,0 +1,125 @@
+# The sites of the work VM services (08 rule 5.20, 03 §4.11, 09 §15): what
+# https://<tenant><port>.<service domain> leads to. claudam-web reads this
+# file only when /etc/claudam-web/services.caddy imports it, which
+# `claudam-deploy services-on` installs together with the certificates and
+# CLAUDAM_SERVICE_DOMAIN. Checked in the lab of docs/reference/service-lab
+# (07 §2.35) and by test/weblab.
+#
+# Requests come from Cloudflare: on 443 they show the client certificate of
+# this zone's origin pull, on 80 their address is one of Cloudflare's. For
+# every request Caddy asks claudam-control where the name leads; the request
+# itself does not pass through claudam-control.
+import cloudflare-ips.caddy
+
+# Connections to one gateway port. Idle ones count against the tenant's 256
+# on the gateway, so at most half are kept, and for less than the 5 s after
+# which a Node.js service closes them itself.
+(service_pool) {
+	keepalive 4s
+	keepalive_idle_conns_per_host 128
+}
+
+(service_upstream) {
+	flush_interval -1
+	header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+	header_up -X-Claudam-*
+	header_down -X-Claudam-*
+}
+
+(service) {
+	# Caddy 2.11 gives every read and write 60 s by default. On HTTP/1.1 the
+	# write deadline of the last event also hits the end of the stream when
+	# that comes later, unless this handler re-arms it on return. The
+	# read one would cut a gRPC stream whose caller stays silent.
+	timeouts {
+		write_timeout 1m
+		read_timeout 24h
+	}
+	header >Cloudflare-CDN-Cache-Control no-store
+	route {
+		request_header -X-Claudam-*
+		forward_auth 127.0.0.1:7080 {
+			uri /internal/service-route
+			header_up -*
+			header_up Host 127.0.0.1:7080
+			header_up X-Claudam-Service-Host {host}
+			header_up X-Claudam-Service-Scheme {scheme}
+			copy_headers X-Claudam-Upstream X-Claudam-Proto
+			# claudam-control still loading (503) or failing: its answer
+			# does not go to the caller.
+			@failed status 5xx
+			handle_response @failed {
+				error 502
+			}
+		}
+		# A WebSocket upgrade is an HTTP/1.1 request; Go's HTTP/2 client
+		# refuses it, so on an h2c port it goes to the last reverse_proxy.
+		@h2c {
+			header X-Claudam-Proto h2c
+			not header Upgrade websocket
+		}
+		reverse_proxy @h2c {http.request.header.X-Claudam-Upstream} {
+			transport http {
+				versions h2c
+				import service_pool
+			}
+			import service_upstream
+		}
+		@tls header X-Claudam-Proto https
+		reverse_proxy @tls {http.request.header.X-Claudam-Upstream} {
+			transport http {
+				tls
+				tls_insecure_skip_verify
+				import service_pool
+			}
+			# For a TLS upstream Caddy 2.11 sends the upstream's own
+			# address as Host unless told otherwise.
+			header_up Host {hostport}
+			import service_upstream
+		}
+		reverse_proxy {http.request.header.X-Claudam-Upstream} {
+			transport http {
+				import service_pool
+			}
+			import service_upstream
+		}
+	}
+	handle_errors 502 503 504 {
+		header Cloudflare-CDN-Cache-Control no-store
+		header Content-Type application/json
+		# Set once claudam-control has answered.
+		@routed header X-Claudam-Upstream *
+		handle @routed {
+			header X-Claudam-Error upstream_unreachable
+			respond `{"error":{"type":"claudam","code":"upstream_unreachable","message":"The service did not answer."}}` 502
+		}
+		handle {
+			header X-Claudam-Error route_unavailable
+			respond `{"error":{"type":"claudam","code":"route_unavailable","message":"The platform cannot route this request right now."}}` 502
+		}
+	}
+	handle_errors {
+		respond "" {err.status_code}
+	}
+}
+
+*.{$CLAUDAM_SERVICE_DOMAIN} {
+	tls /etc/claudam-web/service-origin.crt /etc/claudam-web/service-origin.key {
+		protocols tls1.2 tls1.3
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/claudam-web/service-origin-pull-ca.crt
+		}
+	}
+	import service
+}
+
+http://*.{$CLAUDAM_SERVICE_DOMAIN} {
+	import cloudflare_only
+	import service
+}
+
+# Any other name on 80, the web admin's included: nothing is answered.
+http:// {
+	abort
+}

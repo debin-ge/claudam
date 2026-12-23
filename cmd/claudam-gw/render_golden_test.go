@@ -10,7 +10,7 @@ import (
 )
 
 // goldenInput is a fixed, valid apply input.
-func goldenInput(icmp bool) *gwapi.ApplyInput {
+func goldenInput(icmp bool, ports ...int) *gwapi.ApplyInput {
 	udp := true
 	in := &gwapi.ApplyInput{Schema: 1, Tenant: "aB3xQ9", ConfigDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
 		Egress: gwapi.Egress{MAC: "BC:24:11:AA:BB:01", Address: "10.200.1.17/24", Gateway: "10.200.1.1"},
@@ -22,28 +22,45 @@ func goldenInput(icmp bool) *gwapi.ApplyInput {
 	if icmp {
 		in.ICMP = &gwapi.ICMP{HostAddress: "203.0.113.121"}
 	}
+	if len(ports) > 0 {
+		in.Services = &gwapi.Services{AllowFrom: "10.200.1.1", Ports: ports}
+	}
 	return in
 }
 
 // The rules of a gateway without ping egress must not change from one
-// claudam-gw to the next (08 rule 5.19: recipe 2 behaviour is kept), and
-// the ping egress rules are reviewed as a whole. CLAUDAM_UPDATE_GOLDEN=1
-// rewrites the files.
+// claudam-gw to the next (08 rule 5.19: recipe 2 behaviour is kept), nor may
+// any file of a gateway without service ports (08 rule 5.20: sing-box.json
+// and interfaces were written by the claudam-gw of recipe 3). The rules with
+// each are reviewed as a whole. CLAUDAM_UPDATE_GOLDEN=1 rewrites the files.
 func TestRenderGolden(t *testing.T) {
+	nft := func(r rendered) []byte { return r.nftables }
+	singBox := func(r rendered) []byte { return r.singBox }
+	interfaces := func(r rendered) []byte { return r.interfaces }
 	for _, c := range []struct {
 		name string
-		icmp bool
-	}{{"nftables-noicmp.nft", false}, {"nftables-icmp.nft", true}} {
-		r, err := render(goldenInput(c.icmp), "eth0", "eth1")
+		in   *gwapi.ApplyInput
+		part func(rendered) []byte
+	}{
+		{"nftables-noicmp.nft", goldenInput(false), nft},
+		{"nftables-icmp.nft", goldenInput(true), nft},
+		{"nftables-services.nft", goldenInput(true, 3456, 8080, 40000), nft},
+		{"sing-box.json", goldenInput(true), singBox},
+		{"sing-box-services.json", goldenInput(true, 3456, 8080, 40000), singBox},
+		{"interfaces", goldenInput(true), interfaces},
+		{"interfaces", goldenInput(true, 3456, 8080, 40000), interfaces},
+	} {
+		r, err := render(c.in, "eth0", "eth1")
 		if err != nil {
 			t.Fatal(err)
 		}
+		got := c.part(r)
 		p := filepath.Join("testdata", c.name)
 		if os.Getenv("CLAUDAM_UPDATE_GOLDEN") == "1" {
 			if err := os.MkdirAll("testdata", 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(p, r.nftables, 0o644); err != nil {
+			if err := os.WriteFile(p, got, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			continue
@@ -52,8 +69,8 @@ func TestRenderGolden(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(want) != string(r.nftables) {
-			t.Fatalf("%s changed:\n%s", c.name, r.nftables)
+		if string(want) != string(got) {
+			t.Fatalf("%s changed:\n%s", c.name, got)
 		}
 	}
 }

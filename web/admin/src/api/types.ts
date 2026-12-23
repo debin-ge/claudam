@@ -50,3 +50,5 @@ export type TemplateStatus = components["schemas"]["TemplateStatus"];
 export type AccessPointStatus = components["schemas"]["AccessPointStatus"];
 export type WaitingInfo = components["schemas"]["WaitingInfo"];
 export type Access = components["schemas"]["Access"];
+export type TenantServices = components["schemas"]["TenantServices"];
+export type TenantServicePort = components["schemas"]["TenantServicePort"];

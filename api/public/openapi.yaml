@@ -350,6 +350,31 @@ components:
           properties:
             result: {type: string, enum: [Pass, Unreachable, HostKeyMismatch, Inconclusive]}
             at: {type: string, format: date-time}
+    TenantServices:
+      type: object
+      description: >-
+        The work VM ports a tenant has open to the outside (03 §4.6), by port. blocked is why no new port can be
+        opened now, as PUT would say in details; null when one can, and for a tenant that is PendingDeletion or
+        later. plainHttpAvailable: the host accepts port 80 from the outside, so plainHttp can be chosen.
+      properties:
+        ports: {type: array, items: {$ref: "#/components/schemas/TenantServicePort"}}
+        blocked:
+          oneOf: [{$ref: "#/components/schemas/TenantServicesBlocked"}, {type: "null"}]
+        plainHttpAvailable: {type: boolean}
+    TenantServicesBlocked:
+      type: object
+      properties:
+        reason: {type: string, enum: [ServicesDisabled, NotDelivered, AgentTooOld, GatewayTemplateTooOld]}
+        template: {type: string, description: "With GatewayTemplateTooOld: the template the gateway was cloned from"}
+    TenantServicePort:
+      type: object
+      properties:
+        port: {type: integer}
+        protocol: {type: string, enum: [http, h2c, https], description: How the platform talks to the work VM's port}
+        plainHttp: {type: boolean, description: "http:// and ws:// are served too, not only redirected to https"}
+        note: {type: string}
+        url: {type: string, description: "https://<id in lower case><port>.<service domain>; empty while CLAUDAM_SERVICE_DOMAIN is not set"}
+        live: {type: boolean, description: The gateway has the port open; whether anything listens in the work VM is not checked}
     AccessPointResult:
       type: object
       properties:
@@ -2193,6 +2218,7 @@ paths:
                       port: {type: integer}
                       state: {type: string}
                   access: {$ref: "#/components/schemas/Access"}
+                  services: {$ref: "#/components/schemas/TenantServices"}
                   history:
                     type: array
                     description: The latest 20 phase changes, oldest first; older ones from /history
@@ -2355,6 +2381,55 @@ paths:
       responses:
         "204": {description: Revoked (also when none was registered)}
         "404": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants/{id}/services:
+    put:
+      summary: Replace the work VM ports open to the outside (03 §4.6)
+      description: >-
+        The whole list; an empty one closes everything. A changed set of ports is a new generation of the
+        declaration; protocol, plainHttp and note alone are not and take effect at once; nothing changed writes
+        nothing. 400 SchemaInvalidValue with details.field (such as ports[1].port) for a port outside 1024-65535,
+        one of 1080, 2222, 5353, 7890, 7891, a duplicate, more than 8, an unknown protocol or a bad note. 409
+        Conflict with details.reason when a port cannot be opened, the first that holds of ServicesDisabled (no
+        CLAUDAM_SERVICE_DOMAIN), NotDelivered, AgentTooOld (schema revision below 7 or the upgrade not confirmed),
+        GatewayTemplateTooOld (details.template) and PlainHttpUnavailable (a port newly set to plainHttp while the
+        host does not accept port 80). Only the last one can stop a list that opens no new port. 409 from
+        PendingDeletion on.
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ports]
+              properties:
+                ports:
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [port]
+                    properties:
+                      port: {type: integer, minimum: 1024, maximum: 65535}
+                      protocol: {type: string, enum: [http, h2c, https], default: http}
+                      plainHttp: {type: boolean, default: false}
+                      note: {type: string, maxLength: 100, description: "At most 100 characters, no control characters"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  generation: {type: [integer, "null"], description: null when the tenant is not scheduled yet}
+                  services: {$ref: "#/components/schemas/TenantServices"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
   /api/v1/tenants/{id}/actions/{action}:
     post:
       summary: Tenant actions
@@ -2367,7 +2442,8 @@ paths:
       requestBody:
         description: >-
           verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota}
-          (default Steps); rebuild-gateway {template?}; reset-work {confirm: <id>, template?, software?: [name…]}
+          (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template
+          cannot serve them); reset-work {confirm: <id>, template?, software?: [name…]}
           (software left out keeps the tenant's list, given replaces it; either way the items' current content is
           copied in; a kept list naming a deleted item is 400 with details.unknown and nothing changes; a non-empty
           list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key

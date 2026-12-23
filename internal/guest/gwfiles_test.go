@@ -45,3 +45,31 @@ func TestGatewayFiles(t *testing.T) {
 		t.Fatal("chrony no longer reads the KVM PTP clock")
 	}
 }
+
+// The connection table of 04 §6.1 is set at boot and again right before
+// sing-box starts (the module may not be loaded when sysctl runs); the two
+// places hold the same values.
+func TestGatewayConntrack(t *testing.T) {
+	conf, err := gatewayFS.ReadFile("files/gateway/91-claudam-gw-conntrack.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initd, err := gatewayFS.ReadFile("files/gateway/sing-box.initd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := map[string]bool{}
+	for _, l := range strings.Split(strings.TrimSpace(string(conf)), "\n") {
+		k, v, _ := strings.Cut(l, " = ")
+		set[k+"="+v] = true
+		if !strings.Contains(string(initd), k+"="+v) {
+			t.Errorf("sing-box.initd does not set %s=%s", k, v)
+		}
+	}
+	for _, want := range []string{"net.netfilter.nf_conntrack_max=65536", "net.netfilter.nf_conntrack_buckets=16384",
+		"net.netfilter.nf_conntrack_tcp_timeout_time_wait=30", "net.ipv4.tcp_max_syn_backlog=1024"} {
+		if !set[want] {
+			t.Errorf("%s is not set", want)
+		}
+	}
+}

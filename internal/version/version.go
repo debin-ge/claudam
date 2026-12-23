@@ -12,5 +12,7 @@ var Version = "dev"
 // besides the legacy ones, HostConfig in either naming family, and the
 // gateway and access point recipes 2. 5: the HostConfig generation that
 // moves a host from the cc family to the claudam family, and the
-// migration of its PVE objects (04 §15.4).
-const SchemaRevision = 6
+// migration of its PVE objects (04 §15.4). 6: the gateway recipe 3 (08 rule
+// 5.19). 7: Tenant.spec.gateway.services and the gateway recipe 4 (08 rule
+// 5.20).
+const SchemaRevision = 7

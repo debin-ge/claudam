@@ -45,6 +45,9 @@ type Hooks struct {
 	// imported (03 §3.7), inside a savepoint. A non-empty conflict rolls
 	// the import of this resource back; notes go into the result.
 	OnImport func(ctx context.Context, tx pgx.Tx, host, kind, name string, spec []byte) (notes []any, conflict string, err error)
+	// AfterTakeover runs once what a takeover changed for a host is
+	// committed.
+	AfterTakeover func(ctx context.Context, host string)
 }
 
 // Config configures the syncer.

@@ -1,0 +1,8 @@
+ok   upload with a silence in it, HTTP/2: "11 da83f63e1a473003712c18f5afc5a79044221" <nil>
+ok   SSE that ends after a silence, HTTP/1.1: 1 events, <nil>
+ok   SSE that ends after a silence, HTTP/2: 1 events, <nil>
+ok   upload with a silence in it, HTTP/1.1: "11 da83f63e1a473003712c18f5afc5a79044221" <nil>
+ok   gRPC, both sides silent in between: <nil>
+ok   the next request, HTTP/2: same connection: true, <nil>
+ok   the next request, HTTP/1.1: same connection: true, <nil>
+== idle: 7 ok, 0 failed

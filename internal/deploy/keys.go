@@ -186,6 +186,9 @@ func tarKeys(files []keyFile) ([]byte, error) {
 // kept.
 func (d *Deployer) placeKeys(ctx context.Context, n, total int, files []keyFile) ([]string, error) {
 	d.section(fmt.Sprintf("[%d/%d] key directory /var/lib/claudam/keys", n, total))
+	// The certificates of the work VM services are claudam-web's; only
+	// services-on takes them to the host (09 §15.3).
+	files = slices.DeleteFunc(slices.Clone(files), func(f keyFile) bool { return strings.HasPrefix(f.name, servicesDir+"/") })
 	want := listing(files)
 	state, err := d.run(ctx, script{body: scriptKeysState}, runOpts{capture: true})
 	if err != nil {

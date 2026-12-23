@@ -42,6 +42,7 @@
 | 8006 的证书指纹（SHA-256） | `3A:91:5C:E2:07:B4:18:D6:6F:20:C9:85:4E:73:A1:0B:D2:58:E6:39:14:7C:AF:02:9B:C5:61:3E:D8:47:A0:9F` |
 | 上联 | 带宽 1G，月流量上限 100T |
 | 管理来源 | 你的公网 IP 不固定，所以对外的管理端口不能按来源地址限制 |
+| 80 端口 | 经平台放行（2026-12-22）：`HostConfig` 第 6 代的附加规则，`vmbr0` 进来、tcp 80、不限来源。80 上没有程序在听。之前是在 PVE 网页里手加的，防火墙状态因此是 `Drifted`、宿主机是 `Converging`、新组放不进来；补进声明、走一次防火墙事务后回到 `Confirmed`、`Ready`。手加的那条备注和平台的写法一样，事务没有重建它，只把它挪到了最后（PVE 网页写上的 `-log nolog` 留着，不进摘要） |
 
 ---
 
@@ -603,6 +604,7 @@ $ iptables -t nat -S PREROUTING
 | 启动 | `meridian`。缺省听 `127.0.0.1:3456`；`MERIDIAN_HOST`、`MERIDIAN_PORT` 可改 |
 | 登录 | README 的顺序是 `npm install -g`、`claude login`、`meridian`。没有浏览器时：`meridian profile add <名字> --headless`（打印一个网址，贴回一段代码），或 `meridian profile add <名字> --oauth-token`（令牌来自 `claude setup-token`） |
 | 看状态 | `meridian status`：按 `MERIDIAN_HOST`、`MERIDIAN_PORT` 去看，没有在跑时退出码 1。`GET /health`、`/livez`、`/readyz` 不要接口密钥。`/health` 在某些情况下回 503 |
+| 接口的认证 | 2026-12-21 补读 `docs/configuration.md`。**缺省没有认证**：`MERIDIAN_API_KEY` 没设时谁连得上谁就能用。设了之后，接口和管理用的路径要带一样的值，`x-api-key` 或 `Authorization: Bearer` 都行；`/`、`/health`、`/livez`、`/readyz` 不要密钥；`GET /callback` 也不在密钥后面。2026-12-22 在沙箱里实测（1.100.0，没登录账号）：设了之后，`/v1/*`、`/messages`、`/settings*`、`/profiles*`、`/plugins*`、`/telemetry*`、`/metrics` 等不带密钥或密钥不对都回 401。**不带密钥能到的**：`/`、`/livez`、`GET /login`（填密钥的页面）回 200；`/health`、`/readyz` 没登录账号时回 503，`/health` 里看得到 Meridian 的版本和上游的状态；`/callback` 回 410 |
 | 落盘 | 配置在 `~/.config/meridian`（含各账号的目录），会话在 `~/.cache/meridian`，Claude 的凭据和记录在 `~/.claude` |
 | 做成服务 | 文档里只有 Nix 的 Home Manager 模块和 macOS 的启动脚本；给 npm 装法的 systemd 服务文件没有 |
 
@@ -610,7 +612,7 @@ $ iptables -t nat -S PREROUTING
 
 - Node 要 22 以上，Ubuntu 24.04 自己源里的多半不够（没核），所以 `nodejs` 这一项用官方压缩包。
 - 单独不装 Claude Code 这一项，Meridian 也会把它的 npm 包带进来。
-- 它只听本机，而租户经接入点拿不到端口转发，所以只能在工作 VM 里面用。
+- 它只听本机，而租户经接入点拿不到端口转发，所以只能在工作 VM 里面用。M13 起可以经服务网址从外面用（08 第 5.20 条）：要它听 `0.0.0.0`，并且一定要设 `MERIDIAN_API_KEY`。
 - 真的转发请求要先登录账号，这一步平台不做。
 
 实测见第 2.25 节。
@@ -944,6 +946,86 @@ M11 之后第一次开新组（`hsirYT`，号位 1）。前八步都过了，`Wo
 
 已交付的工作 VM 不再跑验收探测（01 第 6.8 节），重建网关之后核对靠 `verify` 动作带 `includeWork`（04 第 7.4 节）。第一组重建后 11 秒跑的那次，`pingAllowed` 为假、其余各项都过；3 分半后再跑通过，抓包就是这一次的。第二组重建后约 8 分钟跑，通过。第一次为什么不过**没查明**：推测是网关重建后组内网卡的 MAC 变了，工作 VM 的邻居缓存里还是旧网关的，最先跑的 ping 赶上了重新解析（TCP 的几项靠重传挺过去了）；没进工作 VM 看，不能当事实用。
 
+### 2.34 Cloudflare 的代理（官方文档，2026-12-20 和 21）
+
+08 第 5.20 条用到的几条。读的是 `developers.cloudflare.com` 的文档，**都没有实测**；「待核」一栏是方案 `proposals/work-service-access.md` 第 12 节的编号，在 M13 的真机那一轮用测试组核，核之前不能当既定事实来依赖。比较几种做法时查的其他产品（隧道、Workers、Spectrum 等）在 `proposals/work-service-access-options.md` 第 9 节。
+
+| 事实 | 文档 | 待核 |
+|---|---|---|
+| 所有套餐都能建开代理的通配 DNS 记录；`*` 必须是最左一段；同名的精确记录优先于通配 | `dns/manage-dns-records/reference/wildcard-dns-records/` | C1、C11 |
+| 免费的边缘证书盖域名本身和下面一级的名字，再深的不盖 | `ssl/edge-certificates/universal-ssl/limitations/` | C1 |
+| 「完全」「完全（严格）」两种模式按访客用的协议回源：访客用 `http://`，就明文连源站的 80。严格模式只在走 HTTPS 时核源站证书。「严格（仅限 SSL 源拉取）」一律用 HTTPS 回源，只有企业版有 | `ssl/origin-configuration/ssl-modes/full-strict/`、`…/ssl-only-origin-pull/` | C2 |
+| 源站 CA 的证书：有效期 7 天到 15 年；可以贴自己的签名请求，私钥不交给 Cloudflare；表单缺省填域名本身和下面一级的通配，至多 200 个名字；只有 Cloudflare 认它；到期不提醒 | `ssl/origin-configuration/origin-ca/` | C10 |
+| 认证源站拉取：Cloudflare 回源时出示客户端证书，拒不拒由源站自己配。有全局的（全体客户共用一张）、区域级的、按名字的（后两种用自己上传的证书）。SSL 模式是「关闭」「灵活」时不起作用。各套餐都标「有」，没分开说哪种套餐能用哪种。区域级的可以在网页上传（也可以走接口），传的必须是末端证书（`CA:FALSE`），传 CA 的会被拒；到期前 30 天和 14 天可以设提醒 | `ssl/origin-configuration/authenticated-origin-pull/` | C9、C12 |
+| 等源站的响应头最长 125 秒，超过回 524；往源站写数据 30 秒没进展就断；连源站 19 秒连不上回 522。免费到 Business 都改不了 | `fundamentals/reference/connection-limits/` | C5 |
+| 请求体上限：免费套餐 100 MB，超过回 413 | `cache/concepts/default-cache-behavior/` | C5 |
+| WebSocket 各套餐都支持；空闲多久断，官方只说「一段时间」，社区说约 100 秒；发布新版本时会断开，建议客户端发心跳、会重连 | `network/websockets/` | C3 |
+| 代理缺省不把响应攒起来；会改写内容的功能可能会 | `rules/page-rules/reference/settings/` | C3 |
+| gRPC 各套餐都可以，要在网页上打开；要 443、TLS、ALPN 协商出 HTTP/2，SSL 模式为「完全」或更严 | `network/grpc-connections/` | C4 |
+| HTTP/2 回源要源站经 ALPN 宣告 h2，否则退回 HTTP/1.1 | `speed/optimization/protocol/http2-to-origin/` | C4 |
+| 缺省按扩展名缓存（图片、CSS、JS、压缩包等），HTML 和 JSON 不缓存；认源站回的 `Cloudflare-CDN-Cache-Control`；免费套餐有 10 条缓存规则 | `cache/concepts/default-cache-behavior/`、`cache/concepts/cdn-cache-control/` | C6 |
+| `CF-Connecting-IP` 是连到 Cloudflare 的客户端的地址；`X-Forwarded-For` 是追加，前面的部分客户端可以伪造。官方建议只在认证过的回源连接上信它。客户端自己带的 `CF-Connecting-IP` 会被换掉是社区的说法 | `fundamentals/reference/http-headers/` | C8 |
+| 免费套餐要把整个域名的名称服务器换到 Cloudflare；先关掉注册商那边的 DNSSEC；导入的记录要自己逐条核对，包括代理开没开 | `dns/zone-setups/full-setup/setup/` | C11 |
+
+### 2.35 从外面用工作 VM 里的服务：沙箱核对（2026-12-22）
+
+08 第 5.20 条，M13-02。核的是方案 `proposals/work-service-access.md` 第 12 节的 V 各项；材料在 `docs/reference/service-lab/`。没碰真机，没碰 Cloudflare。
+
+**环境。** 负责人电脑上的 Docker（ARM），一个特权容器里几个网络命名空间：Cloudflare 的边缘（用 `198.51.100.0/24` 代替它的地址段）、宿主机、网关、工作 VM。宿主机上是 Caddy 2.11.9 和仓库里的 `deploy/host/Caddyfile` 加服务站点，管理界面的证书向 Pebble 申请；网关里是 `claudam-gw` 现在渲染的规则加 M13 的几条，sing-box 1.14.8；claudam-control 的内部接口用假的代替。V5 另在嵌套的 PVE 9.3.1 里核；连接跟踪表在一台小 VM 里核（Alpine 3.24 的内核 6.18.70），因为表的大小在容器里改不了。
+
+| # | 结果 |
+|---|---|
+| V1 | 过。通配站点用静态证书、要客户端证书，管理界面的站点自动申请证书，两者在同一个 443 上互不影响；不带客户端证书、带别的 CA 签的，握手被拒；`Host` 和 SNI 不一致回 421。没有站点文件时 Caddy 照常启动。源站证书里带了域名本身时，Caddy 真的会拿它给管理界面用、不再申请；`ignore_loaded_certs` 改不了这一点，所以部署器必须拒绝这种证书 |
+| V3 | 过。WebSocket（单条 4 MiB）；SSE 每个事件的延迟不超过 17 毫秒；上传 300 MiB、下载 500 MiB，内容一致；45 秒才开始回的请求 |
+| V4 | 过，做法改了（见下）。网关上只有宿主机的 `gwout` 地址连得到服务端口 |
+| V5 | 过。网关看到的来源是 `10.200.1.1`；连接在分区 0 和 1 各有一条，回包正常；没开的端口、宿主机的别的地址、另一台网关（冒用 `10.200.1.1` 也一样）都连不到 |
+| V6 | 过。Claude Code 2.1.356 用 `ANTHROPIC_BASE_URL` 加 `ANTHROPIC_AUTH_TOKEN` 经整条路能用，密钥错了被拒。Meridian 见第 2.23 节 |
+| V8 | 每秒 300 个小请求：中位数 1 毫秒，Caddy 约 0.25 核，sing-box 和假的内部接口各约 0.05 核。内存和数值见下 |
+| V10 | 过。gRPC 官方的 13 个互通用例（一元、双向流、trailer、错误码）走 `h2c`；`h2c`、`https`（自签）的上游对 HTTP/1.1、HTTP/2 的客户端都通；协议选错回 502 `upstream_unreachable` |
+| V12 | 改了一处之后过。31 分钟：一个字节都没有的 WebSocket、每 15 秒一个事件的 SSE 都没断，网关的 nftables 和 sing-box 不掐长连接。安静超过 60 秒的几种流见下表最后一行；改好之后又核了安静 65 秒和 30 分钟的（SSE、上传、gRPC 双向流），一个都没断，之后的请求还走原来的连接；安静 31 分钟和 2 小时的 WebSocket、SSE，每 20 秒一个事件、连续 2 小时的 SSE（360 个事件一个不少），也都没断 |
+| V14 | 过。`Authorization`、`Cookie`、`X-Api-Key`、`Origin`、预检请求原样到服务；`X-Forwarded-For` 只有 `CF-Connecting-IP` 的值，伪造的 `X-Forwarded-*`、`X-Claudam-*` 进出两个方向都被换掉或去掉；`Cloudflare-CDN-Cache-Control: no-store` 盖得住服务自己写的，平台的错误上也有。Caddy 会加 `Via`；客户端自己写的 `X-Real-IP` 原样过去，服务不能信它 |
+| V16 | 过。地址段以外的来源、别的名字、域名本身、IP：直接断开，一个字节不回。只收 HTTPS 的端口回 308，路径和查询都在，`//` 开头的路径换成 `/`；`ws://` 通。例外：`Host` 是空的请求由 Caddy 的 HTTP 层先回一个空的 400 |
+
+**和原来的设计不符、已经改了文档的：**
+
+| 原来 | 沙箱里看到的 | 改成 |
+|---|---|---|
+| `cloudflare_only` 里直接写 `abort` | Caddy 把它排在 `route` 后面，地址段以外的来源从 80 进来了 | 写成 `handle @outside { abort }` |
+| 错误处理不分状态码 | 421 被改成了 502；claudam-control 的 500、503 原样漏给调用方 | 只处理 502、503、504；5xx 的回答转成 502 `route_unavailable` |
+| 不记访问日志就够了 | 响应转到一半断了时 Caddy 记一条警告，里面 `X-Api-Key`、查询串是明文（只遮 `Authorization`、`Cookie`） | 主 `Caddyfile` 加日志过滤，去掉请求的头和网址 |
+| `https` 上游没提 `Host` | Caddy 2.11 把 `Host` 换成网关的地址 | 显式写 `Host` |
+| `h2c` 端口上的 WebSocket 没提 | 升级请求走不了 HTTP/2 的上游连接，502 | 升级请求改走 HTTP/1.1 |
+| 每个服务端口一个 sing-box 入站 | 32768 以上的端口，sing-box 刚用它当过本地端口时听不上：49 秒里失败 25 次，`apply` 只等 20 秒 | nftables 把服务端口都重定向到一个入站（7892）。没有再失败；加端口不用重启 sing-box，开着的流不断 |
+| 关端口只改规则 | 已经建立的连接照常能用 | 少了端口时重启 sing-box |
+| 每秒 50 个新建，超过丢弃 | 200 个并发时大量请求等到超时或失败 | 每秒 500 个、突发 1000，超过回 RST |
+| 连接跟踪表 16384 条 | 见下 | 65536 条，`TIME_WAIT` 30 秒 |
+| 「平台自己不设读写超时」 | Caddy 2.11 自己有：每次读、写缺省各 60 秒（`modules/caddyhttp/app.go`）。HTTP/1.1 的响应，最后一次输出之后安静超过 60 秒再结束，收尾那几个字节发不出去，客户端看到的是 TLS 的 `bad record MAC` 或者半截响应；上传中间停 60 秒、gRPC 双向流里客户端 60 秒不说话，都会断 | 服务站点加 `timeouts`：写 1 分钟、读 24 小时。写的一侧数值没变，起作用的是它在请求结束时把时限重新算一遍 |
+
+**连接数和新建速率。** 网关对一组合计 256 个并发，正好在第 257 个拒绝。Caddy 到网关的空闲连接也算在里面：每个端口最多留 256 个空闲的，刚忙过一个端口，另一个端口有约一半的请求回 502，空闲连接收掉才恢复；留 128 个以下就几乎没有。留得少，忙时就要不停新建。定为留 128 个、4 秒（比 Node 缺省的 5 秒短，免得用到服务正要关的连接）、每秒 500 个新建：
+
+| 负载 | 结果 |
+|---|---|
+| 每秒 600 个、每个 300 毫秒，240 个并发 | 0 失败 |
+| 200 个并发不停地发，每个 5 毫秒（12000 到 15000/秒）、50 毫秒（约 3600/秒） | 0 失败。每秒 200 个新建时，留 64 个失败约 30%，留 128 个失败约 15% |
+| 200 个并发不停地发，服务立即回（约 14000/秒） | 5% 到 11% 回 502。真的服务到不了这个速度，没有再放宽 |
+| 忙完一个端口 1 秒后，另一个端口 150 个并发 | 约 2000 个里 0 到 5 个失败（128 个空闲的加 150 个，短时间超过 256） |
+
+**连接跟踪表会被撑满。** 每个服务连接在网关上占两条，关掉之后还要留 120 秒。表按现在的 16384 条，每秒 450 个新建，20 秒内就满；满了之后内核几乎不回收，直接丢包，工作 VM 自己往外的新连接 940 个里有 550 个超时。只把 `TIME_WAIT` 减到 10 秒不够，过期的条目不会马上清掉，照样满。改成 65536 条、30 秒之后，每秒 490 个服务连接加工作 VM 每秒 190 个往外的连接，持续 1 分钟，最多约 30000 条、7 MiB，一个包没丢。现在的网关也有同一个弱点：工作 VM 自己每秒 200 个新建（上限）持续几十秒，按数目算也会撑满它自己那台网关的表；没有实测，只影响这一组，换到配方 4 就跟着解决。
+
+**Caddy 的内存。** 每条同时开着的流约 160 到 190 KiB：
+
+| 内存上限 | 同时开着的流 | Caddy 用掉 |
+|---|---|---|
+| 256 MiB | 240 | 103 MiB |
+| 256 MiB | 990 | 约 240 MiB |
+| 256 MiB | 2400 | 被内核杀掉，管理界面和所有服务网址一起断，systemd 再拉起来 |
+| 512 MiB | 2400 | 413 MiB，最高 425 MiB |
+| 1 GiB | 4800 | 736 MiB，最高 772 MiB |
+
+八组都开到上限是 2048 条，约 400 MiB：原定的 256 MiB 装不下。负责人据此定为 1 GiB（2026-12-22，08 第 5.20 条）。
+
+**没核的。** Cloudflare 那一侧（第 2.34 节里标了待核的各条）；登录过账号的 Meridian；x86 上的 CPU 和内存数字（这里是 ARM）；真机上的任何一项。这些都在 R15、R16。
+
 ## 3. 编号、地址与容量
 
 ### 3.1 编号
@@ -1167,6 +1249,15 @@ Claude Code 的正常使用远到不了这个量级，几百条连接已经是�
 密钥：把实验里用过的每个代理密码（含故意写错的那个）经标准输入交给网关，在 `/var/log`、`/etc`、`/root`、`/tmp`、`/var/lib`、`dmesg`、`logread` 里搜，只在 sing-box 配置和 `ccgw` 的备份里找到。Guest Agent 的日志里只有 `guest-exec called: "/bin/sh -s"` 这样的命令行，不含标准输入的内容。
 
 整套实验 12 分 35 秒跑完。
+
+服务端口（2026-12-22，M13，网关的配方 4；`make gwlab` 的「services」一步，Alpine 3.24.1）：
+
+| 项目 | 结果 |
+|---|---|
+| 开第一个端口 | `apply` 约 5 秒，nftables 和 sing-box 重启，7892 在听；从出口一侧的网关地址连得到工作 VM 上的服务，没开的端口连不到 |
+| 再加一个 | 只重启 nftables，sing-box 的进程号不变，两个端口都通 |
+| 网关重启之后 | 不用再 `apply`，两个端口都通；连接跟踪表 65536、桶 16384、`TIME_WAIT` 30 秒、半连接队列 1024，都是配方 4 的值 |
+| 全关掉 | 两个端口都连不到，7892 不听，三个文件和从没开过端口时逐字节相同 |
 
 ---
 
@@ -1597,3 +1688,11 @@ echo "== smt: $(cat /sys/devices/system/cpu/smt/control 2>/dev/null)"
 2026-12-20：加第 2.33 节：网关为 ping 打开转发的容器实测（08 第 5.19 条），真机上待核的三项。
 
 2026-12-21：第 2.33 节补真机：三项都核过；重建后立即跑的一次探测 `pingAllowed` 不过，原因没查明。
+
+2026-12-21：第 2.23 节补 Meridian 接口的认证（缺省没有）；加第 2.34 节：Cloudflare 的代理，读自官方文档，都没有实测（08 第 5.20 条，M13）。
+
+2026-12-21：第 1 节补一行：80 端口负责人说已经开放。2026-12-22 只读核过：在 PVE 网页手加的，防火墙状态因此是 `Drifted`；同一天补进声明并应用，回到 `Confirmed`。
+
+2026-12-22：加第 2.35 节：从外面用工作 VM 里的服务的沙箱核对（M13-02）；第 2.23 节的 Meridian 认证改成实测的结论。
+
+2026-12-22：第 4.4 节加网关配方 4 的服务端口在 Alpine 虚拟机里的结果。

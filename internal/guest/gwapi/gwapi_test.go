@@ -5,6 +5,8 @@ import (
 	"flag"
 	"os"
 	"testing"
+
+	"claudam/internal/core"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/config-digest.json (only when a digest change is intended and migrated)")
@@ -86,5 +88,27 @@ func TestMarshalInputASCII(t *testing.T) {
 	var back ApplyInput
 	if err := json.Unmarshal(got, &back); err != nil || back.Proxy.Username != in.Proxy.Username || back.Proxy.Password != in.Proxy.Password {
 		t.Fatalf("round trip: %+v %v", back.Proxy, err)
+	}
+}
+
+// The services part takes part in the digest when present and is pinned
+// like the rest; without it the digest is the one above (02 §1.2).
+func TestConfigDigestServices(t *testing.T) {
+	in := goldenInput()
+	plain, _ := ConfigDigest(in)
+	in.Services = &Services{AllowFrom: "10.200.1.1", Ports: []int{3456, 8080}}
+	const want = "sha256:e3b961e15a8b02ff5fd311592b03e11ecaebcbee95f6e29c9ead307e439137fa"
+	got, err := ConfigDigest(in)
+	if err != nil || got != want || got == plain {
+		t.Fatalf("digest with services %s, want %s (without: %s) %v", got, want, plain, err)
+	}
+}
+
+// Every port the gateway listens on itself is one a tenant cannot open.
+func TestOwnPortsNotServicePorts(t *testing.T) {
+	for _, p := range []int{PortTCPRedirect, PortUDPTproxy, PortDNS, PortSelf, core.RelayPort} {
+		if _, why := core.CheckServicePorts([]int{p}); why == "" {
+			t.Errorf("port %d may be opened although the gateway uses it", p)
+		}
 	}
 }

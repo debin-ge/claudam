@@ -137,6 +137,13 @@ export const rebuildGateway = (id: string, template?: string) =>
 export const swapProxy = (id: string, proxy: "auto" | { id: number }) =>
   request<{ generation: number }>("PATCH", `/api/v1/tenants/${e(id)}`, { body: { proxy } });
 
+export type ServicesBody = JSONBody<"/api/v1/tenants/{id}/services", "put">;
+export type ServicesAnswer = JSONAnswer<"/api/v1/tenants/{id}/services", "put", 200>;
+
+/** Replaces the ports open to the outside, all of them (02 §4.4). */
+export const putServices = (id: string, ports: ServicesBody["ports"]) =>
+  request<ServicesAnswer>("PUT", `/api/v1/tenants/${e(id)}/services`, { body: { ports } });
+
 export const revokeAccessKey = (id: string) => request<void>("DELETE", `/api/v1/tenants/${e(id)}/access-key`);
 
 /**

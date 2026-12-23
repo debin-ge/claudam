@@ -1,0 +1,24 @@
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=128 MAXC=0 CT_MAX=256 NEW_RATE=500 OVER=reject with tcp reset
+--- 300/s, 50 in flight, HTTP/1.1
+2953 requests in 10.0s = 295/s, map[200:2953], p50 1.01ms p95 2.11ms p99 7.47ms max 47.75ms
+    CPU s (1/100): caddy 265 sing-box 51 route 54; RSS MiB: caddy 55 sing-box 28; refused by count/rate: before 0 0  after 0 0 
+--- 300/s of requests that take 300 ms, 100 in flight
+2901 requests in 10.3s = 281/s, map[200:2901], p50 301.57ms p95 307.48ms p99 448.34ms max 537.71ms
+    CPU s (1/100): caddy 250 sing-box 81 route 50; RSS MiB: caddy 75 sing-box 31; refused by count/rate: before 0 0  after 0 0 
+--- 600/s of requests that take 300 ms, 240 in flight
+3213 requests in 6.3s = 510/s, map[200:3213], p50 301.06ms p95 303.88ms p99 577.15ms max 802.92ms
+    CPU s (1/100): caddy 241 sing-box 61 route 37; RSS MiB: caddy 91 sing-box 33; refused by count/rate: before 0 0  after 0 0 
+--- as fast as possible, 200 in flight, 5 ms each
+90995 requests in 6.0s = 15098/s, map[200:90995], p50 12.14ms p95 21.86ms p99 27.68ms max 111.97ms
+    CPU s (1/100): caddy 2047 sing-box 345 route 393; RSS MiB: caddy 104 sing-box 40; refused by count/rate: before 0 0  after 0 0 
+--- as fast as possible, 200 in flight, 50 ms each
+22856 requests in 6.1s = 3746/s, map[200:22856], p50 52.23ms p95 57.09ms p99 68.24ms max 127.12ms
+    CPU s (1/100): caddy 613 sing-box 126 route 104; RSS MiB: caddy 101 sing-box 40; refused by count/rate: before 0 0  after 0 0 
+--- port 3456 with 200 in flight
+61929 requests in 4.0s = 15407/s, map[200:58737 502 upstream_unreachable:3192], p50 11.6ms p95 27.54ms p99 39.68ms max 105.65ms
+    CPU s (1/100): caddy 1360 sing-box 227 route 253; RSS MiB: caddy 112 sing-box 39; refused by count/rate: before 0 0  after 0 4038 
+    connections counted: 128
+--- then port 3459 with 150 in flight, 300 ms each
+1952 requests in 5.3s = 368/s, map[200:1947 502 upstream_unreachable:5], p50 301.23ms p95 306.18ms p99 408.19ms max 468.8ms
+    CPU s (1/100): caddy 139 sing-box 38 route 28; RSS MiB: caddy 91 sing-box 39; refused by count/rate: before 0 4038  after 5 4038 

@@ -1,0 +1,10 @@
+up
+ok   WebSocket: 50 of 50 echoed (last one 4 MiB), subprotocol "lab", Authorization "Bearer ws", X-Forwarded-For "192.0.2.77"
+ok   SSE over HTTP/1.1: 20 of 20 events, each arrives at most 4.1ms after it was sent
+ok   SSE over HTTP/2: 20 of 20 events, each arrives at most 4.6ms after it was sent
+ok   upload over HTTP/1.1: 300 MiB, sha256 equal: true, 1.2s <nil>
+ok   upload over HTTP/2: 300 MiB, sha256 equal: true, 1.1s <nil>
+ok   download: 500 MiB in 3.9s <nil>
+ok   45 s before the first byte: 200 after 45s
+== streams: 7 ok, 0 failed
+svclab-fs

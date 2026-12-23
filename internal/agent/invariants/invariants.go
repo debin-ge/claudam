@@ -2,11 +2,11 @@
 // compiled in and cannot be relaxed by spec or policy. A declaration that
 // violates one is rejected; an action that violates one is refused.
 //
-// Invariants 1, 7, 8, 9, 11 and 12, and the operation parts of 14, are
-// checked where the corresponding operation is implemented (firewall, data
-// disks, deletion, SDN, host actions, guest calls, the access point's port
-// forward, accounts and VM firewall) and expose their check functions here
-// as well.
+// Invariants 1, 7, 8, 9, 11 and 12, and the operation parts of 14 and 15,
+// are checked where the corresponding operation is implemented (firewall,
+// data disks, deletion, SDN, host actions, guest calls, the access point's
+// port forward, accounts and VM firewall, the gateway's VM firewall) and
+// expose their check functions here as well.
 package invariants
 
 import (
@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"claudam/internal/core"
@@ -271,7 +272,7 @@ func Inv13Controller(reg Controller, id string, epoch int64, write bool) error {
 
 // CheckDeclaration runs every invariant that can be decided when a
 // resource is received (1, 2, 3, 4, 5, 6, 7 for system disks, 10, the
-// declaration part of 14). oldSpec is nil for new resources.
+// declaration parts of 14 and 15). oldSpec is nil for new resources.
 func CheckDeclaration(id Identity, p *resources.Parsed, oldSpec []byte, peers []Peer) error {
 	if err := Inv3Host(id, p.Metadata); err != nil {
 		return err
@@ -300,6 +301,9 @@ func CheckDeclaration(id Identity, p *resources.Parsed, oldSpec []byte, peers []
 			return err
 		}
 		if err := Inv5Unique(p.Metadata.Name, p.Tenant, peers); err != nil {
+			return err
+		}
+		if err := Inv15ServicePorts(p.Tenant.Gateway.ServicePorts()); err != nil {
 			return err
 		}
 		if p.Tenant.State == resources.StatePresent {
@@ -565,6 +569,70 @@ func Inv14APFirewall(id Identity, policyOut string, rules []APFirewallRule) erro
 		if r.Action != "ACCEPT" || r.Proto != "tcp" || r.Dest != core.GwoutSubnet(id.HostNumber) || r.DPort != strconv.Itoa(core.RelayPort) {
 			return violation(14, "access point firewall rule %d lets out %s to %q port %q: only tcp to %s port %d",
 				i, r.Proto, r.Dest, r.DPort, core.GwoutSubnet(id.HostNumber), core.RelayPort)
+		}
+	}
+	return nil
+}
+
+// Inv15ServicePorts: the ports a tenant opens to the outside. Parsing a
+// declaration checks the same (resources.ValidateTenant); this is for
+// everything that acts on ports after that.
+func Inv15ServicePorts(ports []int) error {
+	if i, why := core.CheckServicePorts(ports); why != "" {
+		return violation(15, "gateway.services.ports[%d]: %s", i, why)
+	}
+	return nil
+}
+
+// GatewayFirewallRule is the part of a PVE VM firewall rule invariant 15
+// reads.
+type GatewayFirewallRule struct {
+	Type   string // in | out | group
+	Action string
+	Iface  string
+	Proto  string
+	Source string
+	DPort  string
+	Enable bool
+}
+
+// Inv15GatewayFirewall: inbound, a gateway's VM firewall drops by default
+// and lets in only the relay port, and the tenant's open service ports from
+// this host's gwout address. The address comes from the host number in
+// agent.yaml, never from the declaration.
+func Inv15GatewayFirewall(id Identity, t *resources.TenantSpec, policyIn string, rules []GatewayFirewallRule) error {
+	if policyIn != "DROP" && policyIn != "REJECT" {
+		return violation(15, "gateway policy_in %q: must be DROP", policyIn)
+	}
+	ports := t.Gateway.ServicePorts()
+	if err := Inv15ServicePorts(ports); err != nil {
+		return err
+	}
+	var open []string
+	for _, p := range ports {
+		open = append(open, strconv.Itoa(p))
+	}
+	host := core.GwoutGateway(id.HostNumber)
+	for i, r := range rules {
+		if !r.Enable {
+			continue
+		}
+		switch r.Type {
+		case "out":
+			continue
+		case "in":
+		default:
+			return violation(15, "gateway firewall rule %d has type %q", i, r.Type)
+		}
+		if r.Action == "DROP" || r.Action == "REJECT" {
+			continue // anything else counts as letting through
+		}
+		base := r.Action == "ACCEPT" && r.Iface == "net0" && r.Proto == "tcp"
+		relay := r.Source == t.Gateway.Relay.AllowFrom && r.DPort == strconv.Itoa(core.RelayPort)
+		service := len(open) > 0 && r.Source == host && r.DPort == strings.Join(open, ",")
+		if !base || !relay && !service {
+			return violation(15, "gateway firewall rule %d lets in %s from %q to port %q: only tcp to the relay port, and from %s to the open service ports",
+				i, r.Proto, r.Source, r.DPort, host)
 		}
 	}
 	return nil

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -27,16 +28,25 @@ const Schema = 1
 // ICMPRecipeVersion is the first recipe whose claudam-gw takes the icmp
 // input; gateways cloned from it let the work VM ping out (08 rule 5.19).
 // Recipe 2 templates stay in use and keep ping refused: their claudam-gw
-// rejects the field.
+// rejects the field. ServicesRecipeVersion is the first recipe whose
+// claudam-gw takes the services input and whose connection table is large
+// enough for it (08 rule 5.20); gateways of recipes 2 and 3 stay in use and
+// cannot open service ports.
 const (
-	RecipeVersion       = 3
-	ICMPRecipeVersion   = 3
-	LegacyRecipeVersion = 1
+	RecipeVersion         = 4
+	ServicesRecipeVersion = 4
+	ICMPRecipeVersion     = 3
+	LegacyRecipeVersion   = 1
 )
 
 // ICMPEgress reports whether a gateway cloned from a template of recipe
 // version v lets the work VM ping out (04 §6.1, 08 rule 5.19).
 func ICMPEgress(v int) bool { return v >= ICMPRecipeVersion }
+
+// ServicePorts reports whether a gateway cloned from a template of recipe
+// version v can forward the tenant's open service ports (04 §6.1, 08 rule
+// 5.20).
+func ServicePorts(v int) bool { return v >= ServicesRecipeVersion }
 
 // Where the gateway template installs the command (04 §6.1).
 const (
@@ -73,6 +83,16 @@ const (
 	PortUDPTproxy   = 7891
 	PortDNS         = 5353
 	PortSelf        = 1080
+	// PortService takes every open service port, redirected by nftables.
+	// It listens only when the input has services.
+	PortService = core.GatewayServicePort
+)
+
+// Limits of the service ports of one gateway together (04 §6.1; the values
+// come from measurement, 07 §2.35).
+const (
+	ServiceMaxConnections = 256
+	ServiceNewPerSecond   = 500
 )
 
 // ApplyInput is what `claudam-gw apply` reads on stdin (04 §6.2).
@@ -90,6 +110,19 @@ type ApplyInput struct {
 	// 5.19). Absent, ping beyond the gateway is refused as before, and the
 	// digest of an input without it is unchanged (02 §1.2).
 	ICMP *ICMP `json:"icmp,omitempty"`
+	// Services are the work VM's ports open to the outside (08 rule 5.20).
+	// Absent when none is, and then the digest and the rendered files are
+	// what they were before the field existed.
+	Services *Services `json:"services,omitempty"`
+}
+
+// Services is the service part of 04 §6.2. The target is not in it: always
+// inner.workAddress on the same port.
+type Services struct {
+	// AllowFrom is the only address that may connect: the host's own on the
+	// egress network, which is egress.gateway.
+	AllowFrom string `json:"allowFrom"`
+	Ports     []int  `json:"ports"` // ascending, no duplicates
 }
 
 // ICMP is the ping egress of 04 §6.1.
@@ -449,6 +482,23 @@ func Validate(in *ApplyInput) error {
 	if in.ICMP != nil {
 		if _, err := addr4(in.ICMP.HostAddress); err != nil {
 			return ferr("icmp.hostAddress", "not an IPv4 address")
+		}
+	}
+	if s := in.Services; s != nil {
+		if a, err := addr4(s.AllowFrom); err != nil || a != gw {
+			return ferr("services.allowFrom", "must be egress.gateway")
+		}
+		if len(s.Ports) == 0 {
+			return ferr("services.ports", "empty; leave services out when no port is open")
+		}
+		if i, why := core.CheckServicePorts(s.Ports); why != "" {
+			return ferr(fmt.Sprintf("services.ports[%d]", i), "%s", why)
+		}
+		if !slices.IsSorted(s.Ports) {
+			return ferr("services.ports", "must be in ascending order")
+		}
+		if slices.Contains(s.Ports, in.Relay.Port) {
+			return ferr("services.ports", "collides with relay.port")
 		}
 	}
 	return nil

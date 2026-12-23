@@ -166,6 +166,8 @@ PUT /v1/resources/Tenant/aB3xQ9      generation=1
 
 **带安装项的组。** `spec.work.software` 是修订号 3 才认识的字段（02 第 4.3 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 3，不带的仍记 1。调度时，修订号不到 3 的宿主机对带安装项的组不算可调度；一台都没有时这一组是 `Unschedulable`，原因 `AgentTooOld`，每分钟重新调度时自己过去。宿主机的 agent 升级还没确认（试用期内，`GET /v1/agent/release` 的 `running` 不等于 `lastConfirmed`）时，同样不算可调度，已经调度到这台而还没下发的带安装项的组也先不发，确认后再发：试用期里被回滚的话，旧版本会忽略安装项直接交付（04 第 13 节第 30 项）。「确认过」在两处各看一样东西：调度时看 `HostConfig` 状态里的 `agent`，`state` 为 `Running` 且 `version` 等于 `lastConfirmed`（没有这一段也算没确认；它最多晚一次重新收敛，每分钟的重新调度会补上）；下发前现问一次 `GET /v1/agent/release`，`state` 为 `Running` 且 `running` 等于 `lastConfirmed`，并且控制面自己没在升级这台。因为没确认而调度不了时，原因同样是 `AgentTooOld`：确认之前，控制面按上一个确认过的版本看待这台。几个原因同时有时取 `NoFreeProxy`、`InsufficientCapacity`（修订号够又确认过的宿主机放不下）、`AgentTooOld`、`NoSchedulableHost` 中靠前的那个。不带安装项的组不受影响。已经调度到一台旧 agent 上的组不能加安装项：`PATCH` 和 `reset-work` 返回 409（第 4.6 节）。脚本的内容在调度成功的那个事务里按这一组选的名字抄进声明（05 第 2.6 节）；之后改安装项不影响已经有声明的组，直到 `PATCH` 带 `software` 或重装。还没调度的组选的项在等的时候被删了：调度时跳过它，其余的照常抄进声明、照常开通；在同一个事务里把它从这一组选的列表里去掉（以后 `reset-work` 沿用列表时不会因它返回 400），并记一条 `CP_TENANT_SOFTWARE_SKIPPED`（02 第 8 节）。全部被删时就是不带安装项的组。跳过只在调度成功的那一刻发生：没调度上的组列表不动，那一项在这之前按原名建回来，调度时照样抄进去。按现在的内容超出 02 第 4.3 节的上限（合计的脚本字节、合计的超时）时，调度不了，这一组是 `Unschedulable`，原因 `SoftwareInvalid`；不替它挑掉哪一项，用 `PATCH` 改 `software`（第 4.6 节）或把那一项改小，下一次重新调度就过去。（负责人定，2026-12-17：删掉的项跳过照常开通，原来是 `SoftwareInvalid` 等着。）
 
+**开了服务端口的组**（M13，08 第 5.20 条）。`gateway.services` 是修订号 7 才认识的字段（02 第 4.4 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 7；同时带安装项的也是 7（取两者里大的）；端口关光之后按剩下的字段重新算。端口只能给交付过的组开，所以它不影响调度。宿主机的 agent 升级还没确认时不收（第 4.6 节），已经改了声明而还没下发的先不发，「确认过」的判断和安装项同一套。
+
 **清除。** 下发循环里，`spec.state` 为 `Absent`、状态镜像的版本对上、阶段是终态（`Tenant`、`AccessPoint` 的 `Deleted`，`Template` 的 `Retired`）的资源，同步器发 `DELETE /v1/resources/{kind}/{name}`；成功或 404 都记为已清除（`resources.deleted_at`），然后由控制面做清除后的收尾（01 第 5.6 节 `Deleted` → `Purged`）。
 
 **密钥的清理。** 一个密钥版本不再被这台宿主机上任何未清除资源的当前 `spec` 引用，并且这台宿主机上的资源都已下发到当前版本时，同步器发 `DELETE /v1/secrets/{name}/{version}`；成功或 404 记 `purged_at`。agent 回 `SecretInUse` 就下次再试。还没发出去就已经不被引用的版本直接记 `purged_at`，不再发。记 `purged_at` 时在同一条语句里再核对一次引用：这期间它又被引用了（接入点的账号刚加回来，第 3.2a 节），就不记清除，改为待下发，下一轮重发。「都已下发」不算因 agent 修订号太旧而不发的资源（第 3.2a 节）。
@@ -174,7 +176,7 @@ PUT /v1/resources/Tenant/aB3xQ9      generation=1
 
 ### 3.2a 下发平台接入点
 
-和下发一组一样：先发它引用的密钥（每个账号的 `platkey-<编号>` 和 `aphost-<编号>`），再发 `PUT /v1/resources/AccessPoint/ap-<序号>`。agent 的 `schemaRevision` 不认识 `AccessPoint`（或模板角色 `Access`）时不发，宿主机照常工作，只是没有接入点；这是 `resources.min_schema_revision` 的用途（05 第 2.2 节）。`SSHPrivateKey` 类型的密钥同样只发给认识它的 agent。认识这三样的修订号是 2；`HostConfig`、`Template`（`Gateway`、`Work`）、`Tenant` 和另外两种密钥只要 1。改名之后（01 第 7.6 节）：新名字家族的 `HostConfig`（`sdn.zone` 不是 `cczone`）和配方版本 2 的 `Gateway`、`Access` 模板要 4；配方版本 3 的 `Gateway` 模板要 6（工作 VM 能 ping 外网，08 第 5.19 条）；旧家族的 `HostConfig`、配方 1 的模板仍按上面的要求。调度只要求 agent 认识组用到的那些（修订号 1），不拿 agent 的修订号和控制面自己的比。因修订号不够而没发的资源列在宿主机详情的 `agent.tooOldFor` 里（第 4.3 节，即 01 第 7.6 节说的「宿主机显示 `AgentTooOld`」）。
+和下发一组一样：先发它引用的密钥（每个账号的 `platkey-<编号>` 和 `aphost-<编号>`），再发 `PUT /v1/resources/AccessPoint/ap-<序号>`。agent 的 `schemaRevision` 不认识 `AccessPoint`（或模板角色 `Access`）时不发，宿主机照常工作，只是没有接入点；这是 `resources.min_schema_revision` 的用途（05 第 2.2 节）。`SSHPrivateKey` 类型的密钥同样只发给认识它的 agent。认识这三样的修订号是 2；`HostConfig`、`Template`（`Gateway`、`Work`）、`Tenant` 和另外两种密钥只要 1。改名之后（01 第 7.6 节）：新名字家族的 `HostConfig`（`sdn.zone` 不是 `cczone`）和配方版本 2 的 `Gateway`、`Access` 模板要 4；配方版本 3 的 `Gateway` 模板要 6（工作 VM 能 ping 外网，08 第 5.19 条），配方版本 4 的要 7（能开放服务端口，08 第 5.20 条，M13）；旧家族的 `HostConfig`、配方 1 的模板仍按上面的要求。调度只要求 agent 认识组用到的那些（修订号 1），不拿 agent 的修订号和控制面自己的比。因修订号不够而没发的资源列在宿主机详情的 `agent.tooOldFor` 里（第 4.3 节，即 01 第 7.6 节说的「宿主机显示 `AgentTooOld`」）。
 
 控制面在下面几种时候重算账号列表，有变化就把接入点的版本加一下发：登记、撤销一组的公钥；一组（这一代）第一次 `Ready`、存下工作 VM 的主机公钥时；一组进入待删除或被声明为 `Absent`、撤销删除、重装工作 VM（代次加一）时。重算的规则：这台宿主机上没有清除、不在待删除、`spec.state` 为 `Present`、`ever_ready` 为真、登记了公钥、`work_host_key_inc` 等于当前工作 VM 代次、控制面存着平台私钥（接管导回的组没有，第 3.7 节）的组，每组一个账号；账号带这一组的平台私钥和主机私钥的引用（`tenants.ap_host_key_ct`，08 第 5.14 条）。改账号列表和引起它的那个改动在同一个数据库事务里（05 第 2.6 节）。重算先取这台宿主机的接入点锁（事务级的咨询锁，第一次设置、重建、删除接入点也取它）再读各组，两个同时进行的改动不会互相盖掉对方加的账号；锁总在锁住组的那一行之后取，不会互相等死。接入点是 `Absent` 时不重算。
 
@@ -254,7 +256,7 @@ POST /v1/agent/release/confirm           → Running
 |---|---|
 | 代际号 | 第几次接管 n = max(密钥目录, 数据库, agent 报过的) 的接管次数 + 1，新值 = n × 2^32 + r，r 是这次随机取的 1 到 2^31−1。旧的小于 2^32 的值整个算作接管次数（比如 5 的下一次是 6 × 2^32 + r）。「agent 报过的」是 agent 以 `StaleController` 拒绝时在 `details.epoch` 里给的值，控制面记进 `instance.agent_epoch`，所以被另一个实例压过之后，再接管一次就够，不用连试几次；被拒时不会自动再接管，压不压过去由你决定。给人看的写法是「n-r 的 8 位十六进制」，比如 `6-1a2b3c4d`；小于 2^32 的旧值照原样写（`5`）；接口和事件里在 `epoch` 旁边带 `epochLabel`。先写密钥目录的 `instance.json`，再在一个事务里改数据库的代际号、把只读原因改成「接管进行中」、给每台已接入的宿主机挂上「接管待处理」的写入阻断 |
 | 每台宿主机 | 拿到清单后先清墓碑：墓碑对应、数据库里还没记清除的资源记为已清除；所有已记清除、还没释放的组（包括只读期间同步会话按墓碑记下的）释放号位和代理。这一步可重复，做完再导入，所以备份之后删掉的组让出的号位，可以给备份之后开的组用。然后在一个事务里做完：agent 版本更高（或数据库没有，或版本相同摘要不同）的资源，`GET` 回来核对摘要后原样写入，记为已送达；版本相同摘要相同的记为已送达；数据库版本更高的照常重发；数据库有而 agent 没有、又没有墓碑的，标记暂不下发；`Tenant` 的墓碑名登记进编号表，以后不再发出；agent 有而数据库没有的密钥版本，在数据库里占住版本号（标为已清除，不含内容），以后新版本从更大的号开始。然后从状态序号 0 拉一遍全部状态，清掉这台的写入阻断 |
-| 导回的 `Tenant` | 按 `spec` 补齐控制面的记录：编号登记、号位、`tenants` 行（没有的新建，阶段先记 `Declared`，原因 `ImportedByTakeover`，之后按状态推导）、代理（按 `spec` 里的地址和端口在代理池里找，改为 `Assigned` 给这一组；原来记在这一组名下、现在不用了的代理改为 `Suspect`，等你检查）。号位被数据库里另一组占着、或代理被另一组占着的，这一组不导入，列为冲突。工作 VM 的密码明文和平台私钥不在 agent 上，导回的组没有这两样 |
+| 导回的 `Tenant` | 按 `spec` 补齐控制面的记录：编号登记、号位、`tenants` 行（没有的新建，阶段先记 `Declared`，原因 `ImportedByTakeover`，之后按状态推导）、代理（按 `spec` 里的地址和端口在代理池里找，改为 `Assigned` 给这一组；原来记在这一组名下、现在不用了的代理改为 `Suspect`，等你检查）。号位被数据库里另一组占着、或代理被另一组占着的，这一组不导入，列为冲突。工作 VM 的密码明文和平台私钥不在 agent 上，导回的组没有这两样。开放的服务端口按 `spec` 里的列表补回 `tenants.service_ports`：库里已有同一个端口的那一项照旧；没有的按缺省补（`protocol` 为 `http`，`plainHttp` 为假，备注空），这三样不在 agent 上；`spec` 里没有的端口从列里去掉（M13） |
 | 导回的 `AccessPoint` | `hosts.ap_next_seq` 推到它的序号之后，agent 上 `AccessPoint` 的墓碑也一样，名字不再用。各账号里的租户公钥和工作 VM 主机公钥（连同代次）补回 `tenants` 里为空或代次更旧的那几列，免得下一次重算把备份之后登记的账号撤掉；公钥的注释不在 agent 上，补不回。补回的租户公钥来源记 `registered`：agent 上没有私钥，库里这一列原来为空，也就没有存着的登录私钥 |
 | 离线的宿主机 | 写入阻断「接管待处理」一直挂着，这台不下发；它连上时同步器先做这一步再对账 |
 | 恢复写入 | 所有宿主机都试过一遍后清掉全局只读，离线的宿主机仍各自阻断 |
@@ -271,7 +273,7 @@ POST /v1/agent/release/confirm           → Running
 |---|---|
 | 地址 | `http://127.0.0.1:7080`。你电脑上的 Compose 里端口映射写成 `127.0.0.1:7080:7080`；数据库端口不发布。装在宿主机上时 claudam-control 直接听 `127.0.0.1:7080`，外面连不到；你经 SSH 端口转发（`ssh -L 7080:127.0.0.1:7080`）用它，浏览器经 Caddy 在域名的 443 用界面（09 第 13 节） |
 | 认证 | `Authorization: Bearer <管理令牌>`。令牌在密钥目录的 `admin.token` 里，首次启动时生成。M9 起也认会话令牌（`cls_` 开头，同样放在 `Authorization: Bearer` 里，第 4.9 节），只能调已对会话放开的接口。2026-12-18 起能改的会话用密码加一次性码换（08 第 8.11 条），只读的会话用管理令牌换。claudam-control 不读 cookie |
-| `Host` 头 | 分两类（08 第 8.3 条）。**本机名字**（`CLAUDAM_LOCAL_HOSTS`，缺省 `127.0.0.1:7080,localhost:7080`）：只有本机或经 SSH 端口转发才发得出，管理令牌和会话都认。**公网名字**（`CLAUDAM_PUBLIC_HOSTS`，缺省为空）：界面的地址，宿主机上是域名，你电脑上的 Compose 是 `claudam.localhost:7088`；只认会话，出示管理令牌返回 401 `Unauthorized` 并记一条审计。两类都不是的返回 403，防止网页借浏览器访问本机端口。同一个名字不能两类都写，否则拒绝启动。公网的请求都经 Caddy，Caddy 只接受域名，别的名字返回 421（11 第 2.1 节），所以外面发 `Host: 127.0.0.1:7080` 到不了 claudam-control |
+| `Host` 头 | 分两类（08 第 8.3 条）。**本机名字**（`CLAUDAM_LOCAL_HOSTS`，缺省 `127.0.0.1:7080,localhost:7080`）：只有本机或经 SSH 端口转发才发得出，管理令牌和会话都认。**公网名字**（`CLAUDAM_PUBLIC_HOSTS`，缺省为空）：界面的地址，宿主机上是域名，你电脑上的 Compose 是 `claudam.localhost:7088`；只认会话，出示管理令牌返回 401 `Unauthorized` 并记一条审计。两类都不是的返回 403，防止网页借浏览器访问本机端口。同一个名字不能两类都写，否则拒绝启动。公网的请求都经 Caddy，Caddy 只接受域名，别的名字返回 421（11 第 2.1 节），所以外面发 `Host: 127.0.0.1:7080` 到不了 claudam-control。`/internal/` 下的接口（M13，第 4.11 节）不要认证，只在本机名字上收，公网名字上返回 404 |
 | 跨域 | 不返回任何跨域许可头。管理界面和接口经 `web` 容器同源，不需要跨域许可（11 第 2.1 节） |
 | 缓存 | 所有响应带 `Cache-Control: no-store` 和 `X-Content-Type-Options: nosniff`（M9 加；之前只有 `credentials` 有前一个） |
 | 幂等 | `POST /api/v1/tenants` 必须带 `Idempotency-Key` 头；同一个键 24 小时内返回第一次的结果 |
@@ -353,12 +355,12 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 |---|---|---|
 | `POST /api/v1/tenants` | 头 `Idempotency-Key`；`{count: 3, host?: "pve01", note?, software?: ["nodejs", "meridian"]}` | 逐个调度。201：`{tenants: [{id, phase}], unschedulable: n}`。`software` 是安装项的名字（第 4.10 节），对这一批的每一组都生效，次序就是安装的次序；不给或给空列表就是不装。有不存在的名字、重名、超过 02 第 4.3 节的上限时返回 400 `SchemaInvalidValue`，不存在的名字列在 `details.unknown`。幂等键的比对包含这个字段。调度上的每一组同时生成登录密钥（08 第 5.18 条，01 第 8.2 节），响应里**不带**私钥：这个响应原样存进 `idempotency_keys`（05 第 2.3 节）；私钥只经下面的 `credentials/access-key` 取。`note` 和改备注（第 4.9 节）是同一个规则：最多 200 个字符，不能有控制字符，否则 400 `SchemaInvalidValue`，`details.field` 为 `note` |
 | `GET /api/v1/tenants?phase=&host=` | — | 列表：`{id, host, slot, phase, reason, egressIP, deliveredAt, attention}`；M9 加 `note`、`createdAt`、`accessState`（组详情里 `access.state` 的值）、`generation`、`observedGeneration`。`attention` 在阶段为 `Failed`、`Blocked`、`Degraded`、`Unschedulable` 时为真，在阶段为 `Deleting` 而原因以 `Delete/` 开头（agent 报删除用完重试次数或被删除额度挡住，01 第 5.6 节）时为真，在 agent 报的 `status.waiting.overdue` 为真时也为真，这时 `reason` 是 `waiting.message`。删除失败那条错误的第一行在组详情的 `status.failed.message`（02 第 4.2 节）。`reason` 平时是阶段原因；`Degraded` 时是第一个为假的健康条件，写成 `<条件>/<原因>`，如 `ProxyHealthy/ProxyUnreachable`（01 第 5.6 节）。`GET /api/v1/status` 的 `attention` 同样（现在那里漏了 `Unschedulable`，M9 补上，第 4.9 节） |
-| `GET /api/v1/tenants/{id}` | — | `{id, host, slot, phase, proxySwaps, deleteAfter, software, spec, status, proxy: {id, address, port, state}, access, history: [{at, from, to, reason}]}`。不含任何密码。`access` 见下。`software` 是这一组选的安装项的名字（`tenants.software`），还没调度的组也有。`spec.work.software` 的每一项不带 `script`，换成 `scriptSha256`（脚本内容经 `GET /api/v1/software/{name}` 看当前的那一版）；`status.work.software` 和 `WorkSoftwareInstalled` 条件的 `details`（含 `logTail`）照给。M9 起 `history` 只带最近 20 条（第 4.9 节） |
+| `GET /api/v1/tenants/{id}` | — | `{id, host, slot, phase, proxySwaps, deleteAfter, software, spec, status, proxy: {id, address, port, state}, access, history: [{at, from, to, reason}]}`。不含任何密码。`access` 见下。`software` 是这一组选的安装项的名字（`tenants.software`），还没调度的组也有。`spec.work.software` 的每一项不带 `script`，换成 `scriptSha256`（脚本内容经 `GET /api/v1/software/{name}` 看当前的那一版）；`status.work.software` 和 `WorkSoftwareInstalled` 条件的 `details`（含 `logTail`）照给。M13 加 `services`，见下。M9 起 `history` 只带最近 20 条（第 4.9 节） |
 | `PATCH /api/v1/tenants/{id}` | `{proxy: {id}|"auto", work: {power}, diskLimits: {...}, limits: {...}, software: [名字…]}`，各项可选 | 版本加一下发。`software` 替换这一组选的安装项，并按各项当前的内容重抄进声明；列表和原来一样也重抄（改了脚本之后用它让一组用上新内容）；空列表表示不装。校验同开通。它在 agent 那边是「仅创建时」的字段：只对还没做完安装那一步的组、或下一次重装起作用，交付过的组不会因此被装东西。组所在宿主机的 agent 修订号不到 3 而列表不空时返回 409 `Conflict`，`details.reason` 为 `AgentTooOld`。还没调度的组只改 `tenants.software` |
 | `POST …/{id}/actions/verify` | `{includeWork: false}` | |
 | `POST …/{id}/actions/restart-gateway-services` | — | |
 | `POST …/{id}/actions/retry` | `{scope}`：`Steps`（默认）、`Flapping`、`DeleteQuota` | |
-| `POST …/{id}/actions/rebuild-gateway` | `{template?: 名字}` | 网关代次加一；可同时换模板版本 |
+| `POST …/{id}/actions/rebuild-gateway` | `{template?: 名字}` | 网关代次加一；可同时换模板版本。这一组有开放的服务端口、而选的模板是配方 4 以前的，返回 409 `Conflict`，`details.reason` 为 `GatewayTemplateTooOld`（M13）：先关掉端口，或者选新模板 |
 | `POST …/{id}/actions/reset-work` | `{confirm: "<编号>", template?, software?: [名字…]}` | 工作 VM 代次加一，生成新密码；计入删除额度。`software` 不给就沿用这一组现在选的；给了就替换。两种情况都按各项当前的内容重抄进声明。沿用的列表里有已经被删掉的安装项时返回 400，`details.unknown` 列出来，代次不加。agent 修订号的检查同 `PATCH` |
 | `GET …/{id}/credentials?confirm=<编号>` | — | 返回工作 VM 的 root 密码明文（只在 PVE 控制台上应急登录时有用）。每次调用都记审计。平台私钥、这一组在接入点上的主机私钥都没有取用接口：它们只下发给 agent、写进接入点（04 第 14.7 节）。平台替租户生成的登录私钥另有下一行的接口 |
 | `GET …/{id}/credentials/access-key?confirm=<编号>` | — | 2026-12-18 加（08 第 5.18 条）。返回平台替这一组生成的登录私钥：`{id, fingerprint, fileName, privateKey}`。`privateKey` 是 OpenSSH 格式（`-----BEGIN OPENSSH PRIVATE KEY-----`）、不带口令，注释 `claudam-<编号>`；`fingerprint` 是对应公钥的 SHA256 指纹；`fileName` 是建议的文件名 `claudam-<编号>`。`confirm` 缺或不对 400 `ConfirmationRequired`；组不存在 404 `NotFound`；没有存着的私钥（公钥是你登记的、私钥已删掉、组已清除）404 `NotFound`，`details.reason` 为 `NoStoredKey`。可以反复取。每次调用都记审计，摘要是固定的 `{"credentials":"accessKey","fingerprint":…}`，不经通用的脱敏；`read` 范围的会话 403。只读时照常可用（它是读接口，同 `credentials`） |
@@ -366,6 +368,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 | `POST …/{id}/actions/generate-access-key` | `{confirm: "<编号>"}` | 2026-12-18 加。平台替这一组生成一对新的登录密钥：公钥替换登记的那把（和 `PUT access-key` 是同一段：规范化、补生成主机私钥、重算账号列表），私钥加密存，替换存着的旧私钥。返回 `{access}`，**不返回私钥**，看私钥用 `credentials/access-key`。旧私钥从此登不进新连接，已经建立的会话不断（04 第 14.8 节）；怀疑泄露时先 `DELETE access-key` 断开会话再生成。已开好、没有平台生成的密钥的组也用它生成第一把。组已清除、在待删除或正在删除时 409 `Conflict`；还没调度的组只记下。审计只记类型和新公钥的指纹 |
 | `PUT …/{id}/access-key` | `{publicKey: "ssh-ed25519 AAAA… alice@laptop"}` | 登记这一组租户的 SSH 公钥，替换已有的那把（本期每组一把）。这一组还没有接入点主机私钥时（08 第 5.14 条之前开通的组）在同一个事务里补生成。一行 OpenSSH 公钥：不带选项；类型限 02 第 10.1 节那六种，不收 RSA（返回 400 `SchemaInvalidValue`，`details` 提示用 `ssh-keygen -t ed25519`）；内容按 base64 解开后里面写的类型要和开头一致；注释可选，最长 100 个字符，不能有控制字符，只存在控制面。同一把公钥可以登记给几组（用户名区分）。和已登记的相同（类型和内容）就不动账号列表，只有注释不同时改注释。登记之后来源是 `registered`，存着的登录私钥在同一个事务里删掉（和已登记的相同时也删：你登记它就表示租户自己保管）。组已清除、在待删除或正在删除时 409 `Conflict`。还没调度的组只记下公钥，主机私钥照常在调度时生成。返回 `{access}`；审计只记类型和公钥指纹 |
 | `DELETE …/{id}/access-key` | — | 撤销。接入点上这一组的账号被撤掉，正在进行的会话立即断开；存着的登录私钥一起删掉。没登记过也返回 204 |
+| `PUT …/{id}/services` | `{ports: [{port: 3456, protocol?: "http", plainHttp?: false, note?: "meridian"}]}` | M13 加。整份替换这一组开放的服务端口（02 第 4.4 节，08 第 5.20 条）；空列表就是全关。端口不合 02 第 4.4 节的范围、重复、超过 8 个，`protocol` 不认识，`note` 太长（100 个字符）或有控制字符：400 `SchemaInvalidValue`；有不认识的字段、缺 `port`，照别的接口回 `SchemaUnknownField`、`SchemaMissingField`；都在 `details.field` 写明是哪一项（如 `ports[1].port`）。列表不用排好序。现在开不了的返回 409 `Conflict`，`details.reason` 按 02 第 7.4 节的表。端口的集合变了，声明的版本加一下发；只改 `protocol`、`plainHttp`、`note` 不加版本，马上生效；什么都没变返回 200、什么也不改。返回 `{generation, services}`，还没调度的组 `generation` 为空，`services` 的写法见下。审计照记正文（里面没有密钥） |
 | `DELETE /api/v1/tenants/{id}?confirm=<编号>&grace=<秒>` | — | 默认保留 86400 秒；`grace=0` 立即删除 |
 | `POST …/{id}/actions/undelete` | — | 保留期内撤销；工作 VM 的电源恢复为之前的设置 |
 
@@ -382,6 +385,23 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 ```
 
 `key.source` 是 `generated`（平台替租户生成，08 第 5.18 条）或 `registered`（经 `PUT access-key` 登记的，含接管时从 agent 导回的）；`key.privateKeyStored` 为真表示控制面还存着这把的私钥，`credentials/access-key` 取得到。`state` 前四种取自接入点状态里这一组的账号（02 第 10.2 节），`reason` 同；没登记公钥是 `NoKey`；这台宿主机没有接入点（或接入点是 `Absent`，或这一组还没调度）是 `NoAccessPoint`；登记了而控制面还没把它放进账号列表是 `Inactive`，`reason` 写控制面这一侧的原因：`PendingDeletion`、`Deleting`、`NotDelivered`（还没交付过）、`WaitingForHostKey`（这一代工作 VM 的主机公钥还没存到）、`NoPlatformKey`（接管导回的组）。已在账号列表里而 agent 的状态里还没有它是 `Pending`，`reason` 为空；接入点因 agent 修订号不够没发是 `Pending`，`reason` 为 `AgentTooOld`。判断按上面的顺序，先中先停。`port` 是 `basePort` 加这一组的号位；`knownHosts` 里是这一组自己的主机公钥（每组一把，08 第 5.14 条）。`login` 和 `knownHosts` 是发给租户的内容（09 第 9.3 节），接入点设置好了就有，和 `state` 无关。`externalCheck` 是第 3.2a 节对这一组端口的最近一次结果，账号不是 `Active` 时为空。
+
+`services`（M13）：
+
+```
+{ports: [{port: 3456, protocol: "http", plainHttp: false, note: "meridian",
+          url: "https://ab3xq93456.claudam.example", live: true}],
+ blocked: null | {reason: "GatewayTemplateTooOld", template: "gw-…"},
+ plainHttpAvailable: false}
+```
+
+`ports` 按端口从小到大。`url` 总是 `https://` 的；没设 `CLAUDAM_SERVICE_DOMAIN` 时为空。`live` 为真表示这个端口已经在网关上生效：agent 采纳到的就是当前版本，`GatewayFirewalled`、`GatewayConfigured` 都为真、条件自己的版本号也等于当前版本。它不说明 VM 里有没有服务在听，平台不去测。`blocked` 是现在为什么开不了新端口，和 `PUT` 会回的 `details` 一样，能开时为空，界面据此灰掉按钮并写原因；组已清除、在待删除或正在删除时也为空，按 `phase` 看。`plainHttpAvailable` 是 `plainHttp` 现在能不能选：这台宿主机的 `HostConfig` 里 `firewall.extraRules` 有一条 `iface` 为对外网桥、tcp、`dport` 含 80、不限来源的，`FirewallConfirmed` 为真、`firewall.pendingChange` 为假，agent 采纳到的和条件自己的版本号都是当前版本。
+
+`PUT …/services` 的几条规则：
+
+- **关端口不受 409 的限制。** 新列表里的端口都是已经开着的（含空列表）时，不看功能打没打开、模板和修订号。`PlainHttpUnavailable` 只对这次把 `plainHttp` 从假改成真的、和新开就带着它的端口判断：80 后来又关掉的，原来的设置留着，只是从外面连不到。
+- 只对和 claudam-control 同一台宿主机上的组有用：Caddy 从本机的 `gwout` 地址连网关。现在只有一台宿主机，不另外判断；接第二台之前要先定怎么办。
+- 组进入待删除，网址当即回 404，`service_ports` 留着，撤销删除后照旧；清除（`Purged`）时置成空列表。重建网关、重装工作 VM 不动它。
 
 ### 4.7 对你隐藏的东西
 
@@ -497,6 +517,40 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 **会话。** 两条读接口对会话放开，包括只读的会话。`PUT`、`DELETE` 在第二档（11 第 6 节）：改安装项等于决定以后每台新开的工作 VM 里以 root 执行什么。
 
+### 4.11 服务网址
+
+M13（08 第 5.20 条；方案 `proposals/work-service-access.md`）。从外面访问工作 VM 里的服务时，宿主机的 Caddy 每个请求先问 claudam-control 该转到哪，再自己转。请求和响应的内容不经过 claudam-control。
+
+**内部接口** `GET /internal/service-route`。只给本机的 Caddy 用：不要认证，只在本机名字上收（第 4.1 节），不进 `api/public/openapi.yaml`，不记审计。只读时照常可用。
+
+| | 头 | 内容 |
+|---|---|---|
+| 请求 | `X-Claudam-Service-Host` | 客户端要的名字，可以带端口号（去掉再看），不分大小写 |
+| 请求 | `X-Claudam-Service-Scheme` | `https` 或 `http`；别的、缺了，按 404 |
+| 请求 | `X-Forwarded-Uri` | 原来的路径和查询，跳转时用 |
+| 200 | `X-Claudam-Upstream` | `<网关的出口地址>:<端口>`，如 `10.200.1.17:3456` |
+| 200 | `X-Claudam-Proto` | `http`、`h2c`、`https` |
+| 308 | `Location` | 端口只收 HTTPS 而来的是 `http`：`https://<编号的小写><端口>.<服务域名>` 加原来的路径和查询。名字按解析出来的编号和端口重新拼，不照抄请求里的；路径不以一个 `/` 开头的（比如 `//` 开头、整个网址）换成 `/` |
+| 404 | — | 下面的 `not_found` |
+
+Caddy 总是用 `GET` 问，不带正文。客户端的头它一个都不带过来，所以租户的凭据不经过 claudam-control；它也不记这些请求的日志。
+
+答案取自内存里的一张表（编号的小写 → 网关的出口地址和各端口的设置），不查库。启动时从库里读出来，读好之前回 503；改服务端口、删除和撤销删除、清除、接管的事务提交之后更新；另外每分钟整个重读一遍兜底。提交之后重读这一组没读成的，先把它从表里去掉（刚关的端口不能还通着），等下一次整个重读补回来。表里只有交付过、没清除、不在待删除、声明为 `Present`、至少开了一个端口的组。端口刚加上、网关还没改完时照样回 200，这时 Caddy 连不上网关，客户端得到 `upstream_unreachable`。
+
+**平台自己回的错误。** 服务网址上的错误要让调用方分得清是平台回的还是服务回的。平台回的带头 `X-Claudam-Error: <代码>`，正文是 `application/json`：
+
+```
+{"error": {"type": "claudam", "code": "not_found", "message": "No service at this address."}}
+```
+
+| 代码 | 状态码 | 何时 | 谁回的 |
+|---|---|---|---|
+| `not_found` | 404 | 名字不合格式；没有这一组；端口没开；组在删除 | claudam-control，Caddy 原样转给客户端 |
+| `upstream_unreachable` | 502 | 连不上：VM 关着，服务没起或只听了 `127.0.0.1`，到 VM 的协议选错了，网关在改配置或在重建，这一组的并发连接或新建速率到了上限（04 第 6.1 节） | Caddy |
+| `route_unavailable` | 502 | claudam-control 没有回答，或者回了 5xx（启动没读好的 503 在内）。它的 5xx 不转给调用方 | Caddy |
+
+`not_found` 的几种情况回得一模一样，不让人借它探哪些组存在。`message` 是固定的英文，不带上游地址。服务自己写的 `X-Claudam-` 开头的响应头由 Caddy 去掉。gRPC 的调用方看到的是 502 对应的 `Unavailable`、404 对应的 `Unimplemented`。Cloudflare 自己回的错误（524、52x）不带这个头。
+
 ## 5. 控制面的配置
 
 环境变量。你电脑上在 Compose 里给出；装在宿主机上时写在 `/etc/claudam/control.env`，由 systemd 单元读（09 第 13 节）。
@@ -517,6 +571,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 | `CLAUDAM_RECORDINGS_DIR` | 空（不录制） | 接入时预检录制的 PVE 响应存到这里（《04》第 10.1 节第 9 步）。Compose 里给 `/recordings`，挂载你电脑上的目录 |
 | `CLAUDAM_LOCAL_HOSTS` | `127.0.0.1:7080,localhost:7080` | 2026-12-18 加。第 4.1 节的本机名字：管理令牌和会话都认。逗号分隔，每项去掉首尾的空白 |
 | `CLAUDAM_PUBLIC_HOSTS` | 空 | 2026-12-18 加。第 4.1 节的公网名字：只认会话，登录只在这里收。宿主机上是域名；你电脑上的 Compose 是 `claudam.localhost:7088`。和上一项不能有重复 |
+| `CLAUDAM_SERVICE_DOMAIN` | 空 | M13 加。服务网址用的域名（第 4.11 节），只写域名本身，如 `claudam.example`：不带通配、端口和协议，小写；写错了拒绝启动。空着就是整个功能关着。宿主机上 `claudam-web` 也读它。和 `CLAUDAM_PUBLIC_HOSTS` 互不相干，现在两者是同一个域名 |
 | `CLAUDAM_ALLOWED_HOSTS` | — | 2026-12-18 起不再读：设了它 claudam-control 拒绝启动，提示改成上面两项（它原来的值都是本机名字，界面的那个要挪到 `CLAUDAM_PUBLIC_HOSTS`） |
 | `CLAUDAM_SESSION_IDLE` | `30m` | 能改的会话（密码登录的）空闲多久失效，Go 的时长写法。M9 时缺省 `168h`，2026-12-18 改（08 第 8.11 条） |
 | `CLAUDAM_SESSION_MAX` | `12h` | 能改的会话从建立起最长多久。M9 时缺省 `720h`，2026-12-18 改 |
@@ -681,3 +736,9 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 2026-12-20：第 4.9 节一次性码可以关（08 第 8.11 条，方案 `proposals/login-otp-optional.md`）：登录的 `code` 关着时不要；加 `session/login-options`、`system/admin-credential/otp`、`system/admin-credential/otpauth`；`GET system/admin-credential` 对会话放开、加 `otpRequired`；关着时不检查重新验证，`session/reauth` 返回 409。
 
 2026-12-20：第 3.2a 节：配方 3 的网关模板要修订号 6（08 第 5.19 条）。
+
+2026-12-21：从外面用工作 VM 里的服务（08 第 5.20 条，M13）：第 3.2、3.2a 节写明带服务端口的组、配方 4 的网关模板要修订号 7；第 3.7 节接管时补回端口；第 4.1 节 `/internal/` 只在本机名字上收；第 4.6 节加 `PUT …/{id}/services`，组详情加 `services`，`rebuild-gateway` 换旧模板的限制；新加第 4.11 节内部接口和平台错误的格式；第 5 节加 `CLAUDAM_SERVICE_DOMAIN`。还没实现。
+
+2026-12-22：第 4.11 节按沙箱核对补（07 第 2.35 节）：claudam-control 的任何 5xx 都算 `route_unavailable`；`upstream_unreachable` 加协议选错和到了上限；写明 Caddy 用 `GET` 问；gRPC 调用方看到的状态。
+
+2026-12-22：M13-06 做了（第 3.7、4.6、4.11、5 节）。第 4.6 节 `PUT …/services` 按实现写准：不认识的、缺的字段照别的接口用 `SchemaUnknownField`、`SchemaMissingField`；还没调度的组 `generation` 为空；`plainHttpAvailable` 也要版本号对得上。第 4.11 节写明提交之后重读失败时先从表里去掉。

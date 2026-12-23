@@ -1,0 +1,8 @@
+# The lab's stand-in for Cloudflare's ranges. `handle`, not a bare `abort`:
+# Caddy orders `abort` after `route`, so the bare form never runs.
+(cloudflare_only) {
+	@outside not remote_ip 198.51.100.0/24
+	handle @outside {
+		abort
+	}
+}

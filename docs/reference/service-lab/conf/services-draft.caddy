@@ -1,0 +1,72 @@
+# The service site exactly as the proposal's section 8.1 drafted it, plus a
+# body for handle_errors. Kept to show what the draft got wrong; the one that
+# works is services.caddy.
+import /lab/conf/cloudflare-ips-draft.caddy
+
+(service_upstream) {
+	flush_interval -1
+	header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
+	header_up -X-Claudam-*
+	header_down -X-Claudam-*
+}
+
+(service) {
+	header >Cloudflare-CDN-Cache-Control no-store
+	route {
+		request_header -X-Claudam-*
+		forward_auth 127.0.0.1:7080 {
+			uri /internal/service-route
+			header_up -*
+			header_up Host 127.0.0.1:7080
+			header_up X-Claudam-Service-Host {host}
+			header_up X-Claudam-Service-Scheme {scheme}
+			copy_headers X-Claudam-Upstream X-Claudam-Proto
+		}
+		@h2c header X-Claudam-Proto h2c
+		reverse_proxy @h2c {http.request.header.X-Claudam-Upstream} {
+			transport http {
+				versions h2c
+			}
+			import service_upstream
+		}
+		@tls header X-Claudam-Proto https
+		reverse_proxy @tls {http.request.header.X-Claudam-Upstream} {
+			transport http {
+				tls
+				tls_insecure_skip_verify
+			}
+			import service_upstream
+		}
+		reverse_proxy {http.request.header.X-Claudam-Upstream} {
+			import service_upstream
+		}
+	}
+	handle_errors {
+		@asked header X-Claudam-Upstream *
+		header @asked X-Claudam-Error upstream_unreachable
+		@unasked not header X-Claudam-Upstream *
+		header @unasked X-Claudam-Error route_unavailable
+		header Content-Type application/json
+		respond `{"error":{"type":"claudam","code":"x","message":"x"}}` 502
+	}
+}
+
+*.{$CLAUDAM_SERVICE_DOMAIN} {
+	tls /etc/claudam-web/service-origin.crt /etc/claudam-web/service-origin.key {
+		protocols tls1.2 tls1.3
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/claudam-web/service-origin-pull-ca.crt
+		}
+	}
+	import service
+}
+
+http://*.{$CLAUDAM_SERVICE_DOMAIN} {
+	import cloudflare_only
+	import service
+}
+
+http:// {
+	abort
+}

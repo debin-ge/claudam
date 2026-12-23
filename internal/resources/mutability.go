@@ -54,6 +54,8 @@ var TenantMutability = []FieldRule{
 	{"gateway.relay.port", Immutable},
 	{"gateway.relay.allowFrom", Immutable},
 	{"gateway.dns.doh", Mutable},
+	// The whole object: it is absent when no port is open (02 §4.4).
+	{"gateway.services", Mutable},
 	{"work.vmid", Immutable},
 	{"work.incarnation", IncreaseOnly},
 	{"work.sizes", CreateOnly},

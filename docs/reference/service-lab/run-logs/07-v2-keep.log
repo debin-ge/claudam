@@ -1,0 +1,7 @@
+KEEP=256 MAXC=0 CT_MAX=256 NEW_RATE=50 OVER=drop
+--- as fast as possible, 200 in flight
+108186 requests in 8.0s = 13487/s, map[200:108049 502 upstream_unreachable:137], p50 11.5ms p95 28.89ms p99 66.59ms max 656.16ms
+    CPU s (1/100): caddy 2814 sing-box 353 route 499; RSS MiB: caddy 110 sing-box 60; refused by count/rate: before 0 0  after 5139 6143 
+--- as fast as possible, 1000 in flight
+108565 requests in 8.1s = 13343/s, map[200:54283 502 upstream_unreachable:54282], p50 62.61ms p95 152.24ms p99 330.6ms max 900.52ms
+    CPU s (1/100): caddy 3557 sing-box 201 route 544; RSS MiB: caddy 226 sing-box 60; refused by count/rate: before 5139 6143  after 100139 6143 

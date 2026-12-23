@@ -83,6 +83,7 @@ func TestSupportedRecipe(t *testing.T) {
 	}{
 		{resources.RoleGateway, gwapi.RecipeVersion, true},
 		{resources.RoleGateway, 2, true},
+		{resources.RoleGateway, 3, true},
 		{resources.RoleGateway, gwapi.LegacyRecipeVersion, true},
 		{resources.RoleGateway, 0, false},
 		{resources.RoleWork, 1, true},

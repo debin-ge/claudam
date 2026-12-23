@@ -1,0 +1,49 @@
+--- listeners
+0.0.0.0:2222 users:(("sing-box",pid=64,fd=11))
+0.0.0.0:5353 users:(("sing-box",pid=64,fd=8))
+0.0.0.0:7890 users:(("sing-box",pid=64,fd=6))
+10.200.1.17:3456 users:(("sing-box",pid=64,fd=12))
+10.200.1.17:3457 users:(("sing-box",pid=64,fd=13))
+10.200.1.17:3458 users:(("sing-box",pid=64,fd=14))
+10.200.1.17:3459 users:(("sing-box",pid=64,fd=15))
+10.200.1.17:3460 users:(("sing-box",pid=64,fd=16))
+10.200.1.17:3461 users:(("sing-box",pid=64,fd=17))
+10.200.1.17:3463 users:(("sing-box",pid=64,fd=18))
+10.200.1.17:3470 users:(("sing-box",pid=64,fd=19))
+10.200.1.17:40000 users:(("sing-box",pid=64,fd=20))
+127.0.0.1:1080 users:(("sing-box",pid=64,fd=10))
+--- claudam-gw status (today's program; it reads the port of the inbound tagged mgmt-in)
+    {'1080': True, '2222': True, '5353': True, '7890': True, '7891': True}
+    asked about 3456: True
+    asked about 40000: True
+    asked about 3462: False
+--- who reaches 3456
+    the host's gwout address: reachable
+    the host's public address: dropped
+    somebody routed through the host: refused or dropped
+    the work VM, on the gateway's egress address: reachable
+    the work VM, on the gateway's inner address: nc exit 0 (its TCP is redirected to 7890 either way)
+--- opening a port whose number one of sing-box's own connections has just used
+    connection to the proxy: ESTAB 10.200.1.17:40000
+    connection to the proxy: ESTAB 10.200.1.17:40001
+    after sing-box stopped: TIME-WAIT 10.200.1.17:40000
+    after sing-box stopped: TIME-WAIT 10.200.1.17:40001
+    did not start: listen tcp 10.200.1.17:40000: bind: address already in use
+    sing-box with svc-40000 is up after 25 failed starts, 49 s
+--- the same with the port reserved beforehand
+/lab/v4.sh: line 45: kill: (583) - No such process
+Traceback (most recent call last):
+  File "<string>", line 5, in <module>
+    s=socket.create_connection(("127.0.0.1",1080)); s.sendall(b"\x05\x01\x00"); s.recv(2); s.sendall(b"\x05\x01\x00\x01\x08\x08\x08\x08\x01\xbb"); s.settimeout(3); s.recv(10); k.append(s)
+  File "/usr/lib/python3.14/socket.py", line 878, in create_connection
+    raise exceptions[0]
+  File "/usr/lib/python3.14/socket.py", line 863, in create_connection
+    sock.connect(sa)
+    ~~~~~~~~~~~~^^^^
+OSError: [Errno 99] Address not available
+    connection to the proxy: TIME-WAIT 10.200.1.17:40000
+    connection to the proxy: TIME-WAIT 10.200.1.17:40001
+    after sing-box stopped: TIME-WAIT 10.200.1.17:40000
+    after sing-box stopped: TIME-WAIT 10.200.1.17:40001
+    did not start: listen tcp 10.200.1.17:40000: bind: address already in use
+    sing-box with svc-40000 is up after 6 failed starts, 13 s

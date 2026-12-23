@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -47,7 +48,28 @@ func (c *Controller) gwRecipe(ctx context.Context, t *tn) int {
 // the apply input's icmp, the VM firewall's rule 4 and the probe's ping
 // check (04 §5.5, §6.2, §7.3).
 func (c *Controller) icmpEgress(ctx context.Context, t *tn) bool {
-	return gwapi.ICMPEgress(c.gwRecipe(ctx, t))
+	return c.gwCaps(ctx, t).ICMP
+}
+
+// gwCaps is what the tenant's current gateway can do.
+func (c *Controller) gwCaps(ctx context.Context, t *tn) GatewayCaps {
+	v := c.gwRecipe(ctx, t)
+	return GatewayCaps{ICMP: gwapi.ICMPEgress(v), Services: gwapi.ServicePorts(v)}
+}
+
+// servicesRefused is not nil when the declaration opens service ports and
+// the tenant's gateway cannot forward them (04 §6.2): its claudam-gw does
+// not know the input. The control plane refuses such a request (03 §4.6),
+// and trying again changes nothing before the gateway is rebuilt.
+func (c *Controller) servicesRefused(ctx context.Context, t *tn) error {
+	if len(t.spec.Gateway.ServicePorts()) == 0 {
+		return nil
+	}
+	if v := c.gwRecipe(ctx, t); !gwapi.ServicePorts(v) {
+		return reconcile.Final("ApplyRejected", "the gateway was cloned from a template of recipe %d, which cannot forward service ports; rebuild it from one of recipe %d or later",
+			v, gwapi.ServicesRecipeVersion)
+	}
+	return nil
 }
 
 // ---------- GatewayConfigured (04 §6.2–6.4) ----------
@@ -68,8 +90,12 @@ func (c *Controller) applyInput(ctx context.Context, t *tn, cfg map[string]strin
 		Limits: gwapi.Limits{MaxConnections: g.Limits.MaxConnections, NewTCPPerSecond: g.Limits.NewTCPPerSecond, NewUDPPerSecond: g.Limits.NewUDPPerSecond},
 		DNS:    gwapi.DNS{DoH: g.DNS.DoH},
 	}
-	if c.icmpEgress(ctx, t) {
+	caps := c.gwCaps(ctx, t)
+	if caps.ICMP {
 		in.ICMP = &gwapi.ICMP{HostAddress: c.A.Identity().PublicAddress}
+	}
+	if ports := g.ServicePorts(); caps.Services && len(ports) > 0 {
+		in.Services = &gwapi.Services{AllowFrom: core.GwoutGateway(t.host), Ports: ports}
 	}
 	d, err := gwapi.ConfigDigest(in)
 	if err != nil {
@@ -119,6 +145,9 @@ func (c *Controller) checkConfigured(ctx context.Context, t *tn) (bool, error) {
 	if err != nil || cfg == nil {
 		return false, err
 	}
+	if c.servicesRefused(ctx, t) != nil {
+		return false, nil // Apply reports it
+	}
 	vmid := t.spec.Gateway.VMID
 	if st, err := c.A.PVE.VMStatus(ctx, vmid); err != nil || st.Status != "running" {
 		return false, err
@@ -164,6 +193,9 @@ func (c *Controller) configure(ctx context.Context, t *tn, startOp, applyOp stri
 	}
 	if cfg == nil {
 		return reconcile.InProgress("gateway VM %d is not there yet", vmid)
+	}
+	if err := c.servicesRefused(ctx, t); err != nil {
+		return err
 	}
 	if err := c.start(ctx, t, startOp, vmid); err != nil {
 		return err
@@ -257,6 +289,20 @@ func (c *Controller) held(ctx context.Context, t *tn) (*reconcile.Error, error) 
 	return e, nil
 }
 
+// verifiedKey identifies what a passed selfcheck was run against: its own
+// inputs and those of every step whose redo also redoes ProxyVerified (02
+// §5). A pass from before the gateway was rebuilt or configured again says
+// nothing about the gateway of now.
+func verifiedKey(t *tn) string {
+	var b strings.Builder
+	for _, s := range resources.StepTable(kind) {
+		if s.Step == resources.CondProxyVerified || slices.Contains(s.Cascade, resources.CondProxyVerified) {
+			b.WriteString(t.digests[s.Step] + " ")
+		}
+	}
+	return b.String()
+}
+
 func (c *Controller) checkVerified(ctx context.Context, t *tn) (bool, error) {
 	if e, err := c.held(ctx, t); err != nil || e != nil {
 		if e != nil {
@@ -265,7 +311,7 @@ func (c *Controller) checkVerified(ctx context.Context, t *tn) (bool, error) {
 		return false, err
 	}
 	c.mu.Lock()
-	ok := c.verified[t.name] == t.digests[resources.CondProxyVerified]
+	ok := c.verified[t.name] == verifiedKey(t)
 	c.mu.Unlock()
 	return ok, nil
 }
@@ -313,7 +359,7 @@ func (c *Controller) applyVerified(ctx context.Context, t *tn) error {
 			return err
 		}
 		c.mu.Lock()
-		c.verified[t.name] = t.digests[resources.CondProxyVerified]
+		c.verified[t.name] = verifiedKey(t)
 		c.mu.Unlock()
 		return nil
 	case gwapi.VerdictHostNetworkFault:

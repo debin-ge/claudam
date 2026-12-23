@@ -1,0 +1,10 @@
+--- Meridian's telemetry routes under their prefix: no key / wrong key / x-api-key / Bearer
+GET /telemetry                           401 401 200 200
+GET /telemetry/                          401 401 404 404
+GET /telemetry/requests                  401 401 200 200
+GET /telemetry/logs                      401 401 200 200
+GET /telemetry/summary                   401 401 200 200
+GET /telemetry/timeseries                401 401 200 200
+GET /telemetry/retention                 401 401 200 200
+GET /telemetry/routes                    401 401 200 200
+GET /telemetry/icon.svg                  401 401 200 200

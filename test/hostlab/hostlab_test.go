@@ -7,6 +7,7 @@
 // release packages built here by deploy/release/package.sh. It covers the
 // precheck and its failures, install, a second run that changes nothing,
 // the sandbox, a PostgreSQL restart, the emergency entry through ssh -L,
+// the work VM services turned on, kept through upgrades and turned off,
 // upgrade and rollback (also over a migrated database), a package that
 // does not match SHA256SUMS, fetch-backup, rotate-admin-token, credential,
 // restart and stop, and the move: restore from a real backup of a Compose
@@ -356,6 +357,8 @@ func testInstall(t *testing.T, l *lab) {
 
 	t.Run("emergency entry", func(t *testing.T) { testEmergency(t, h, token) })
 
+	t.Run("services on", func(t *testing.T) { testServicesOn(t, h) })
+
 	t.Run("upgrade and rollback", func(t *testing.T) {
 		// Two older releases, to see the pruning keep three.
 		h.must(t, "mkdir /opt/claudam/releases/old-a /opt/claudam/releases/old-b && "+
@@ -393,6 +396,8 @@ func testInstall(t *testing.T, l *lab) {
 			t.Error("current did not stay at " + v3)
 		}
 	})
+
+	t.Run("services off", func(t *testing.T) { testServicesOff(t, h) })
 
 	t.Run("package does not match SHA256SUMS", func(t *testing.T) {
 		ids := h.must(t, "systemctl show -p InvocationID --value claudam-control claudam-web")

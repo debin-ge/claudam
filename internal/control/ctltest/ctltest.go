@@ -32,6 +32,9 @@ import (
 	"claudam/internal/version"
 )
 
+// ServiceDomain is the environment's CLAUDAM_SERVICE_DOMAIN.
+const ServiceDomain = "claudam.example"
+
 // Env is one control plane.
 type Env struct {
 	T       testing.TB
@@ -42,6 +45,8 @@ type Env struct {
 	Sched   *scheduler.Scheduler
 	Tenants *tenants.Service
 	Status  *status.Deriver
+	// Routes is the service route table, kept by Tenants and Status.
+	Routes *tenants.Routes
 	// AccessPoints changes access points; APChanged counts the status
 	// mirror's AccessPointChanged calls per host.
 	AccessPoints *accesspoint.Service
@@ -73,11 +78,15 @@ func New(t testing.TB, maxSwaps, breaker int) *Env {
 		APChanged: map[string]int{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	kick := func(h string) { e.mu.Lock(); e.kicks[h]++; e.mu.Unlock() }
-	e.Status = &status.Deriver{DB: db, Vault: k.Master, Log: log, Kick: kick, MaxSwaps: maxSwaps, Breaker: breaker, Now: e.Now,
+	e.Routes = &tenants.Routes{DB: db, Log: log}
+	if err := e.Routes.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.Status = &status.Deriver{Routes: e.Routes, DB: db, Vault: k.Master, Log: log, Kick: kick, MaxSwaps: maxSwaps, Breaker: breaker, Now: e.Now,
 		AccessPointChanged: func(h string) { e.mu.Lock(); e.APChanged[h]++; e.mu.Unlock() }}
 	e.AccessPoints = &accesspoint.Service{DB: db, Vault: k.Master, Kick: kick}
 	e.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick, Now: e.Now}
-	e.Tenants = &tenants.Service{DB: db, Vault: k.Master, Log: log, Kick: kick, Now: e.Now}
+	e.Tenants = &tenants.Service{DB: db, Vault: k.Master, Log: log, Kick: kick, Now: e.Now, ServiceDomain: ServiceDomain, Routes: e.Routes}
 	return e
 }
 
@@ -117,7 +126,7 @@ func (e *Env) AddHost(name string, number int, c Capacity) {
 	must(e.DB.AdoptStoreID(ctx, name, "store-"+name))
 	_, err := e.DB.Pool.Exec(ctx, `UPDATE agents SET last_contact_at = $2 WHERE host = $1`, name, e.Now())
 	must(err)
-	must(e.DB.SetDefaultTemplates(ctx, name, "gw-2026.12.1", "work-2026.12.1"))
+	must(e.DB.SetDefaultTemplates(ctx, name, GatewayTemplate, "work-2026.12.1"))
 	spec := fixture.HostConfigSpec()
 	spec.Identity.Node, spec.Identity.HostNumber = name, number
 	b, err := resources.Canonicalize(spec)
@@ -135,6 +144,23 @@ func (e *Env) AddHost(name string, number int, c Capacity) {
 		Firewall: resources.FirewallStatus{State: resources.FirewallConfirmed}, Capacity: rep,
 		Agent: resources.AgentStatus{Version: "1.0.0", SchemaRevision: version.SchemaRevision, State: resources.AgentRunning, LastConfirmed: "1.0.0"}}
 	e.report(name, resources.KindHostConfig, name, gen, resources.HostReady, st)
+}
+
+// PutHostConfig declares the host's HostConfig with these bytes and marks
+// it delivered. The status is not touched.
+func (e *Env) PutHostConfig(name string, spec []byte) {
+	e.T.Helper()
+	var gen int64
+	if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error {
+		var err error
+		gen, _, err = pg.PutResource(e.Ctx, tx, name, resources.KindHostConfig, name, spec, nil)
+		return err
+	}); err != nil {
+		e.T.Fatal(err)
+	}
+	if err := e.DB.MarkDelivered(e.Ctx, name, resources.KindHostConfig, name, gen); err != nil {
+		e.T.Fatal(err)
+	}
 }
 
 // SetHostCapacity changes what the agent reports.
@@ -300,6 +326,34 @@ func (e *Env) AddAccessTemplate(host, name string, number int) {
 		e.T.Fatal(err)
 	}
 }
+
+// AddGatewayTemplate declares a Present Gateway template of recipe on host
+// and marks it delivered. AddHost's default gateway template is only a
+// name; tests that look at its recipe declare it with this.
+func (e *Env) AddGatewayTemplate(host, name string, number, recipe int) {
+	e.T.Helper()
+	spec := fixture.GatewayTemplateSpec()
+	spec.VMID = number*10000 + 9000 + recipe
+	spec.BuildAddress = fmt.Sprintf("10.200.%d.%d/24", number, 2+recipe)
+	spec.Recipe.Version = recipe
+	b, err := resources.Canonicalize(spec)
+	if err != nil {
+		e.T.Fatal(err)
+	}
+	var gen int64
+	if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error {
+		gen, _, err = pg.PutResource(e.Ctx, tx, host, resources.KindTemplate, name, b, nil)
+		return err
+	}); err != nil {
+		e.T.Fatal(err)
+	}
+	if err := e.DB.MarkDelivered(e.Ctx, host, resources.KindTemplate, name, gen); err != nil {
+		e.T.Fatal(err)
+	}
+}
+
+// GatewayTemplate is the default gateway template name of every host.
+const GatewayTemplate = "gw-2026.12.1"
 
 // CreateAccessPoint declares the Access template fixture.AccessTemplateName
 // on host and sets up the host's access point with it.

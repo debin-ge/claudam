@@ -1,0 +1,4 @@
+(cloudflare_only) {
+	@outside not remote_ip 198.51.100.0/24
+	abort @outside
+}

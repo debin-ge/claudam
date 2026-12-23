@@ -3025,6 +3025,7 @@ export interface paths {
                                 state?: string;
                             } | null;
                             access?: components["schemas"]["Access"];
+                            services?: components["schemas"]["TenantServices"];
                             /** @description The latest 20 phase changes, oldest first; older ones from /history */
                             history?: components["schemas"]["HistoryEntry"][];
                             historyTotal?: number;
@@ -3370,6 +3371,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the work VM ports open to the outside (03 §4.6)
+         * @description The whole list; an empty one closes everything. A changed set of ports is a new generation of the declaration; protocol, plainHttp and note alone are not and take effect at once; nothing changed writes nothing. 400 SchemaInvalidValue with details.field (such as ports[1].port) for a port outside 1024-65535, one of 1080, 2222, 5353, 7890, 7891, a duplicate, more than 8, an unknown protocol or a bad note. 409 Conflict with details.reason when a port cannot be opened, the first that holds of ServicesDisabled (no CLAUDAM_SERVICE_DOMAIN), NotDelivered, AgentTooOld (schema revision below 7 or the upgrade not confirmed), GatewayTemplateTooOld (details.template) and PlainHttpUnavailable (a port newly set to plainHttp while the host does not accept port 80). Only the last one can stop a list that opens no new port. 409 from PendingDeletion on.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["TenantId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        ports: {
+                            port: number;
+                            /**
+                             * @default http
+                             * @enum {string}
+                             */
+                            protocol?: "http" | "h2c" | "https";
+                            /** @default false */
+                            plainHttp?: boolean;
+                            /** @description At most 100 characters, no control characters */
+                            note?: string;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description null when the tenant is not scheduled yet */
+                            generation?: number | null;
+                            services?: components["schemas"]["TenantServices"];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{id}/actions/{action}": {
         parameters: {
             query?: never;
@@ -3390,7 +3456,7 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            /** @description verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota} (default Steps); rebuild-gateway {template?}; reset-work {confirm: <id>, template?, software?: [name…]} (software left out keeps the tenant's list, given replaces it; either way the items' current content is copied in; a kept list naming a deleted item is 400 with details.unknown and nothing changes; a non-empty list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or Purged). */
+            /** @description verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota} (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template cannot serve them); reset-work {confirm: <id>, template?, software?: [name…]} (software left out keeps the tenant's list, given replaces it; either way the items' current content is copied in; a kept list naming a deleted item is 400 with details.unknown and nothing changes; a non-empty list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or Purged). */
             requestBody?: {
                 content: {
                     "application/json": Record<string, unknown>;
@@ -3754,6 +3820,33 @@ export interface components {
                 /** Format: date-time */
                 at?: string;
             } | null;
+        };
+        /** @description The work VM ports a tenant has open to the outside (03 §4.6), by port. blocked is why no new port can be opened now, as PUT would say in details; null when one can, and for a tenant that is PendingDeletion or later. plainHttpAvailable: the host accepts port 80 from the outside, so plainHttp can be chosen. */
+        TenantServices: {
+            ports?: components["schemas"]["TenantServicePort"][];
+            blocked?: components["schemas"]["TenantServicesBlocked"] | null;
+            plainHttpAvailable?: boolean;
+        };
+        TenantServicesBlocked: {
+            /** @enum {string} */
+            reason?: "ServicesDisabled" | "NotDelivered" | "AgentTooOld" | "GatewayTemplateTooOld";
+            /** @description With GatewayTemplateTooOld: the template the gateway was cloned from */
+            template?: string;
+        };
+        TenantServicePort: {
+            port?: number;
+            /**
+             * @description How the platform talks to the work VM's port
+             * @enum {string}
+             */
+            protocol?: "http" | "h2c" | "https";
+            /** @description http:// and ws:// are served too, not only redirected to https */
+            plainHttp?: boolean;
+            note?: string;
+            /** @description https://<id in lower case><port>.<service domain>; empty while CLAUDAM_SERVICE_DOMAIN is not set */
+            url?: string;
+            /** @description The gateway has the port open; whether anything listens in the work VM is not checked */
+            live?: boolean;
         };
         AccessPointResult: {
             /** @description ap-<n> */

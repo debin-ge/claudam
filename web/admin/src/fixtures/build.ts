@@ -3,7 +3,7 @@
 // fixtures carry no copy of 02's tables. Every value is made up: names,
 // documentation address ranges (192.0.2.0/24, 198.51.100.0/24,
 // 203.0.113.0/24), no real token, password or key.
-import type { Access, Condition, Meta, SoftwareProgress, TenantDetail, TenantRow, TenantStatus, WaitingInfo } from "../api/types";
+import type { Access, Condition, Meta, SoftwareProgress, TenantDetail, TenantRow, TenantServicePort, TenantServices, TenantStatus, WaitingInfo } from "../api/types";
 import metaJSON from "./meta.json" with { type: "json" };
 
 /** meta.json as the API type (its strings are checked in fixtures.test.ts). */
@@ -93,6 +93,11 @@ export interface SoftwareOption {
   seconds?: number;
 }
 
+/** An open service port as the control plane gives it; url "" while the feature is off. */
+export function servicePort(tenant: string, port: number, o: Partial<TenantServicePort> = {}): TenantServicePort {
+  return { port, protocol: "http", plainHttp: false, note: "", url: `https://${tenant.toLowerCase()}${port}.claudam.example`, live: true, ...o };
+}
+
 export interface TenantOptions {
   id: string;
   slot: number;
@@ -113,6 +118,7 @@ export interface TenantOptions {
   deleteAfter?: string | null;
   /** Chosen install items, in order: copied into the spec once scheduled. */
   software?: SoftwareOption[];
+  services?: TenantServices;
 }
 
 /** A tenant's detail; tenantRow gives its list row. */
@@ -194,6 +200,7 @@ export function tenant(o: TenantOptions): TenantDetail {
       knownHosts: null,
       externalCheck: null,
     },
+    services: o.services ?? { ports: [], blocked: delivered ? null : { reason: "NotDelivered" }, plainHttpAvailable: false },
     history: [{ id: o.slot * 10, at: ago(60), from: "Declared", to: o.controlPhase, reason: o.reason ?? "", generation }],
     historyTotal: 1,
   };

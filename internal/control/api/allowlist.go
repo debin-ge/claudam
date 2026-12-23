@@ -156,6 +156,7 @@ var allowList = map[string]allowRow{
 	"POST /api/v1/tenants/{id}/actions/reset-work":      fixed(Tier2),
 	"POST /api/v1/tenants/{id}/actions/rebuild-gateway": fixed(Tier2),
 	"DELETE /api/v1/tenants/{id}/access-key":            fixed(Tier2),
+	"PUT /api/v1/tenants/{id}/services":                 fixed(Tier2),
 	// M10-10 login keys (08 rule 5.18): reading the private key, dropping
 	// the only copy, replacing the tenant's key are all tier 2.
 	"GET /api/v1/tenants/{id}/credentials/access-key":       reauth(Tier2),

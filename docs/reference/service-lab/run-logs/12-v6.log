@@ -1,0 +1,122 @@
+--- 7892, the gateway's own port, as a service: 200
+--- Meridian on 0.0.0.0 with MERIDIAN_API_KEY, through the URL: no key / wrong key / x-api-key / Bearer
+GET /antigravity/*                                   401 401 404 404
+DELETE /drain                                        401 401 403 403
+DELETE /settings/api/chatgpt                         401 401 200 200
+DELETE /settings/api/features/:adapter               401 401 200 200
+DELETE /settings/api/pricing/:model                  401 401 200 200
+GET /                                                200 200 200 200
+GET /build-status                                    401 401 404 404
+GET /callback                                        410 410 410 410
+GET /design-login                                    401 401 200 200
+GET /health                                          503 503 503 503
+GET /icon.svg                                        404 404 404 404
+GET /inflight                                        403 403 403 403
+GET /livez                                           200 200 200 200
+GET /login                                           200 200 302 302
+GET /logs                                            404 404 404 404
+GET /metrics                                         401 401 200 200
+GET /nosuchpath                                      404 404 404 404
+GET /plugins                                         401 401 200 200
+GET /plugins/list                                    401 401 200 200
+GET /profiles                                        401 401 200 200
+GET /profiles/chatgpt/connect/status                 401 401 409 409
+GET /profiles/events                                 401 401 200 200
+GET /profiles/health                                 401 401 200 200
+GET /profiles/list                                   401 401 200 200
+GET /profiles/login/status                           401 401 400 400
+GET /providers                                       401 401 200 200
+GET /readyz                                          503 503 503 503
+GET /requests                                        404 404 404 404
+GET /retention                                       404 404 404 404
+GET /routes                                          404 404 404 404
+GET /settings                                        401 401 200 200
+GET /settings/api/chatgpt                            401 401 200 200
+GET /settings/api/claude-executable                  401 401 200 200
+GET /settings/api/features                           401 401 200 200
+GET /settings/api/header                             401 401 200 200
+GET /settings/api/layout                             401 401 200 200
+GET /settings/api/pricing                            401 401 200 200
+GET /settings/api/routing                            401 401 200 200
+GET /settings/api/telemetry                          401 401 200 200
+GET /settings/api/transcripts                        401 401 200 200
+GET /settings/api/updates                            401 401 200 200
+GET /summary                                         404 404 404 404
+GET /timeseries                                      404 404 404 404
+GET /v1/design/*                                     401 401 200 200
+GET /v1/models                                       401 401 200 200
+GET /v1/sessions/:claudeSessionId/context-usage      401 401 404 404
+GET /v1/sessions/:key/recover                        401 401 404 404
+GET /v1/sessions/recover                             401 401 404 404
+GET /v1/usage/quota                                  401 401 200 200
+GET /v1/usage/quota/all                              401 401 200 200
+PATCH /settings/api/chatgpt                          401 401 200 200
+PATCH /settings/api/features/:adapter                401 401 200 200
+POST /auth/refresh                                   401 401 500 500
+POST /design-login                                   401 401 400 400
+POST /drain                                          401 401 403 403
+POST /login                                          403 403 403 403
+POST /logout                                         403 403 403 403
+POST /messages                                       401 401 400 400
+POST /plugins/reload                                 401 401 200 200
+POST /profiles/active                                401 401 400 400
+POST /profiles/add/complete                          401 401 400 400
+POST /profiles/add/start                             401 401 400 400
+POST /profiles/chatgpt/connect/cancel                401 401 409 409
+POST /profiles/chatgpt/connect/complete              401 401 409 409
+POST /profiles/chatgpt/connect/device                401 401 409 409
+POST /profiles/chatgpt/connect/start                 401 401 409 409
+POST /profiles/chatgpt/refresh                       401 401 409 409
+POST /profiles/chatgpt/remove                        401 401 400 400
+POST /profiles/claude/remove                         401 401 400 400
+POST /profiles/login/complete                        401 401 400 400
+POST /profiles/login/start                           401 401 400 400
+POST /profiles/rename                                401 401 400 400
+POST /v1/chat/completions                            401 401 400 400
+POST /v1/design/*                                    401 401 000 000
+POST /v1/images/edits                                401 401 404 404
+POST /v1/images/generations                          401 401 404 404
+POST /v1/messages                                    401 401 400 400
+POST /v1/responses                                   401 401 400 400
+POST /v1/sessions/:key/cache-beat                    401 401 200 200
+POST /v1/sessions/:key/cancel                        401 401 200 200
+POST /v1/usage/quota/reset                           401 401 400 400
+PUT /settings/api/claude-executable                  401 401 200 200
+PUT /settings/api/header                             401 401 200 200
+PUT /settings/api/layout                             401 401 200 200
+PUT /settings/api/pricing/:model                     401 401 400 400
+PUT /settings/api/routing                            401 401 200 200
+PUT /settings/api/telemetry                          401 401 200 200
+PUT /settings/api/transcripts                        401 401 200 200
+PUT /settings/api/updates                            401 401 200 200
+PUT /upstream-reachability                           401 401 403 403
+--- without a key: what /health and / say
+{"status":"unhealthy","version":"1.100.0","backend":"claude","upstream":{"claude":{"state":"ok","since":"2026-12-23T01:40:24.432Z","failingSince":null,"consecutiveFailures":0,"lastReachedAt":null,"lastFailureAt":null,"lastErrorKind":null,"holdUntil":null,"override":null}},"build":{"source":"npm","version":"1.100.0"},"error":"Not logged in. Run: claude login","auth":{"loggedIn":false}}
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Meridian</title><link rel=
+
+--- Claude Code -> the Messages stand-in, right token: pong from the lab
+--- wrong token: Failed to authenticate. API Error: 401 no key
+--- Claude Code -> Meridian (not logged in): Failed to authenticate. API Error: 401 Claude OAuth token has expired and could not be refreshed automatically. Run 'claude login' in your terminal to re-authenticate.
+   1 messages: Authorization "Bearer labkey" X-Api-Key ""
+   1 messages: Authorization "Bearer wrong" X-Api-Key ""
+--- Meridian's log
+[33m⚠ Could not verify Claude auth status. If requests fail, run: claude login[0m
+Meridian running at http://0.0.0.0:3470
+Telemetry dashboard: http://0.0.0.0:3470/telemetry
+Model pins: fable=claude-fable-5-1 opus=claude-opus-5-5 sonnet=claude-sonnet-5-5 haiku=claude-haiku-5-5
+GPT models: claude (no ChatGPT credential source)
+Claude executable: /opt/v6/bin/claude (resolved via path-lookup)
+
+Point any Anthropic-compatible tool at this endpoint:
+  ANTHROPIC_API_KEY=x ANTHROPIC_BASE_URL=http://0.0.0.0:3470
+[PROXY] Profile login callback failed: expired_login
+[PROXY] Profile login callback failed: expired_login
+[PROXY] Profile login callback failed: expired_login
+[PROXY] Profile login callback failed: expired_login
+[PROXY] Claude auth status for the default account exited with code 1 reporting loggedIn: false; login required
+[PROXY] UNHANDLED GET http://ab3xq93470.claudam.example/icon.svg
+[PROXY] UNHANDLED GET http://ab3xq93470.claudam.example/icon.svg
+[PROXY] UNHANDLED GET http://ab3xq93470.claudam.example/icon.svg
+[PROXY] UNHANDLED GET http://ab3xq93470.claudam.example/icon.svg
+[PROXY] UNHANDLED GET http://ab3xq93470.claudam.example/logs
+[PROXY] UNHANDLED GET http://ab3xq93470.claudam.example/logs

@@ -42,8 +42,9 @@ func status(ctx context.Context, e *env) (gwapi.StatusOutput, error) {
 	return out, nil
 }
 
-// listeners reports the five ports of 04 §6.3: TCP 7890, 1080 and the
-// relay port listening; UDP 7891 and 5353 bound (5353 also on TCP). A
+// listeners reports the ports of 04 §6.3: TCP 7890, 1080 and the relay
+// port listening; UDP 7891 and 5353 bound (5353 also on TCP); and TCP 7892
+// when the configuration in place has the service inbound. A
 // port counts only when a sing-box process holds the socket: another
 // program on the same port does not (04 §6.2, §6.8).
 func listeners(e *env) map[string]bool {
@@ -56,23 +57,14 @@ func listeners(e *env) map[string]bool {
 		strconv.Itoa(gwapi.PortDNS):         tcp[gwapi.PortDNS] && udp[gwapi.PortDNS],
 		strconv.Itoa(gwapi.PortSelf):        tcp[gwapi.PortSelf],
 	}
-	if p := relayPort(e); p > 0 {
-		l[strconv.Itoa(p)] = tcp[p]
-	}
-	return l
-}
-
-func relayPort(e *env) int {
-	c, err := readSingBox(e)
-	if err != nil {
-		return 0
-	}
-	for _, in := range c.Inbounds {
-		if in.Tag == "mgmt-in" {
-			return in.ListenPort
+	if c, err := readSingBox(e); err == nil {
+		for _, in := range c.Inbounds {
+			if (in.Tag == tagRelay || in.Tag == tagService) && in.ListenPort > 0 {
+				l[strconv.Itoa(in.ListenPort)] = tcp[in.ListenPort]
+			}
 		}
 	}
-	return 0
+	return l
 }
 
 // singBoxSockets returns the socket inodes open in sing-box processes

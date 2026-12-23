@@ -9,12 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"claudam/internal/guest/gwapi"
 	"claudam/internal/resources"
 )
 
 func gwSpec() *resources.TemplateSpec {
 	return &resources.TemplateSpec{State: "Present", Role: resources.RoleGateway, VMID: 19001, Storage: "local", BuildAddress: "10.200.1.9/24",
-		Recipe: resources.RecipeSpec{Version: 3, SingBox: &resources.ArtifactRef{
+		Recipe: resources.RecipeSpec{Version: gwapi.RecipeVersion, SingBox: &resources.ArtifactRef{
 			URL:      "https://github.com/SagerNet/sing-box/releases/download/v1.14.8/sing-box-1.14.8-linux-amd64-musl.tar.gz",
 			Checksum: "sha256:b7d7d02a8a91e0173988acf345454e982feedb9d97a17e92eca787f17207dbee"}},
 		Sizes: resources.Sizes{Cores: 1, MemoryMiB: 512, DiskGiB: 2}}
@@ -164,15 +165,18 @@ func TestRecipeScriptsParse(t *testing.T) {
 
 func TestRecipeRefusals(t *testing.T) {
 	s := gwSpec()
-	s.Recipe.Version = 4
+	s.Recipe.Version = 5
 	if _, err := RecipeFor(s); err == nil {
 		t.Fatal("unknown recipe accepted")
 	}
-	// The gateway's recipe 2 is retired by recipe 3 (08 rule 5.19).
-	s = gwSpec()
-	s.Recipe.Version = 2
-	if r, err := RecipeFor(s); err != nil || !r.Retired || r.Version != 2 {
-		t.Fatalf("gateway recipe 2: %+v %v", r.Retired, err)
+	// The gateway's recipe 2 is retired by recipe 3 (08 rule 5.19), 3 by 4
+	// (08 rule 5.20).
+	for _, v := range []int{2, 3} {
+		s = gwSpec()
+		s.Recipe.Version = v
+		if r, err := RecipeFor(s); err != nil || !r.Retired || r.Version != v {
+			t.Fatalf("gateway recipe %d: %+v %v", v, r.Retired, err)
+		}
 	}
 	// Recipe 1 (ccgw, ccap) is retired: still carried for the templates
 	// built with it, never built again (08 rule 3.5).
@@ -183,8 +187,8 @@ func TestRecipeRefusals(t *testing.T) {
 			t.Fatalf("%s recipe 1: %+v %v", s.Role, r.Retired, err)
 		}
 	}
-	if r, err := RecipeFor(gwSpec()); err != nil || r.Retired || r.Version != 3 {
-		t.Fatalf("gateway recipe 3: retired %v, %v", r.Retired, err)
+	if r, err := RecipeFor(gwSpec()); err != nil || r.Retired || r.Version != 4 {
+		t.Fatalf("gateway recipe 4: retired %v, %v", r.Retired, err)
 	}
 	s = gwSpec()
 	s.Recipe.SingBox = nil

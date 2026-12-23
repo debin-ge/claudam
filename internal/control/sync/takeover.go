@@ -345,6 +345,9 @@ func (s *Syncer) takeoverHost(ctx context.Context, c *agentclient.Client, host, 
 	if err != nil {
 		return fail(err)
 	}
+	if s.cfg.Hooks.AfterTakeover != nil {
+		s.cfg.Hooks.AfterTakeover(ctx, host)
+	}
 	if err := s.pullAllStatus(ctx, c, host, m.StoreID); err != nil {
 		return fail(err)
 	}

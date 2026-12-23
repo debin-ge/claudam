@@ -8,8 +8,9 @@
 // container's response headers, that Caddy passes the browser's Host header
 // to claudam-control, the login of 03 §4.9 through it, which containers
 // reach which, and what each image holds; the host's Caddy configuration
-// (deploy/host/Caddyfile) with a certificate from Pebble (hostweb_test.go);
-// then web/dev.sh against the lab (devserver_test.go). Run with
+// (deploy/host/Caddyfile) with a certificate from Pebble (hostweb_test.go)
+// and with the work VM services on (services_test.go, 06 M13 "Caddy");
+// web/dev.sh against the lab (devserver_test.go). Run with
 // `make weblab` after `make agent` and `make web-install`; needs Docker and
 // network access, not in ci.
 //
@@ -49,6 +50,7 @@ var (
 	webAddr   string // the web container's 8080
 	webHost   string // claudam.localhost:<web port>, the Compose public name
 	httpsAddr string // the host Caddy's 443 (hostweb_test.go)
+	httpAddr  string // its 80, once the services are on (services_test.go)
 	devAddr   string // the dev server (devserver_test.go)
 	devHost   string
 )
@@ -179,7 +181,7 @@ func TestWebLab(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "bin/linux-amd64/claudam-agent")); err != nil {
 		t.Fatal("run `make agent` first: the claudam-control image carries bin/linux-amd64/claudam-agent")
 	}
-	apiAddr, webAddr, httpsAddr, devAddr = freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t)
+	apiAddr, webAddr, httpsAddr, httpAddr, devAddr = freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t)
 	webHost = "claudam.localhost:" + port(webAddr)
 	devHost = "dev.localhost:" + port(devAddr)
 
@@ -203,8 +205,8 @@ func TestWebLab(t *testing.T) {
 	// host's Caddy serves (hostweb_test.go).
 	hosts := fmt.Sprintf(`      CLAUDAM_LOCAL_HOSTS: %s,127.0.0.1:7080,localhost:7080
       CLAUDAM_PUBLIC_HOSTS: %s,%s`, apiAddr, webHost, domain)
-	// claudam-control also publishes 443 of its network namespace, where the
-	// host's Caddy runs (hostweb_test.go), and carries the domain as an
+	// claudam-control also publishes 443 and 80 of its network namespace,
+	// where the host's Caddy runs (hostweb_test.go), and carries the domain as an
 	// alias for Pebble's TLS-ALPN validation.
 	write("override.yaml", fmt.Sprintf(`services:
   db:
@@ -214,6 +216,7 @@ func TestWebLab(t *testing.T) {
     ports: !override
       - "%[2]s:7080"
       - "%[4]s:443"
+      - "%[7]s:80"
     networks: !override
       default:
         aliases: [%[6]s]
@@ -221,6 +224,7 @@ func TestWebLab(t *testing.T) {
     environment:
 %[5]s
       CLAUDAM_BACKUP_SCHEDULE: "0,14"
+      CLAUDAM_SERVICE_DOMAIN: %[6]s
     volumes: !override
       - %[1]s/keys:/keys
       - %[1]s/backups:/backups
@@ -233,7 +237,7 @@ secrets:
     file: %[1]s/db_password
   db_url:
     file: %[1]s/db_url
-`, tmp, apiAddr, webAddr, httpsAddr, hosts, domain))
+`, tmp, apiAddr, webAddr, httpsAddr, hosts, domain, httpAddr))
 
 	l := &lab{t: t, root: root, tmp: tmp,
 		args: []string{"-p", project, "-f", "deploy/compose.yaml", "-f", filepath.Join(tmp, "override.yaml")},
@@ -258,8 +262,12 @@ secrets:
 		b, err := os.ReadFile(filepath.Join(tmp, "keys", "admin.token"))
 		if err == nil && len(bytes.TrimSpace(b)) >= 32 {
 			admin = string(bytes.TrimSpace(b))
-			if fetch(t, "GET", apiAddr, apiAddr, "/api/v1/status", admin, nil).code == 200 {
-				break
+			// It listens only a while after the token is there.
+			if res, err := http.Get("http://" + apiAddr + "/"); err == nil {
+				_ = res.Body.Close()
+				if fetch(t, "GET", apiAddr, apiAddr, "/api/v1/status", admin, nil).code == 200 {
+					break
+				}
 			}
 		}
 		if time.Now().After(deadline) {
@@ -269,6 +277,8 @@ secrets:
 	}
 	op := &operator{admin: admin}
 	op.setCredential(t)
+	// Early: claudam-control reads its service routes once a minute.
+	tn := startTenant(t, l)
 
 	t.Run("static headers", func(t *testing.T) {
 		index := fetch(t, "GET", webAddr, webHost, "/", "", nil)
@@ -394,8 +404,6 @@ secrets:
 		}
 	})
 
-	t.Run("host web", func(t *testing.T) { hostWeb(t, l, admin, op) })
-
 	t.Run("dev server", func(t *testing.T) { devServer(t, root, tmp, op) })
 
 	// WEBLAB_HOLD=10m keeps the lab up after the checks, for a look in a
@@ -409,6 +417,10 @@ secrets:
 		t.Logf("holding for %s at http://%s; key directory %s", d, webHost, filepath.Join(tmp, "keys"))
 		time.Sleep(d)
 	}
+
+	// After everything that needs claudam-control: the services' part stops
+	// it at its end.
+	t.Run("host web", func(t *testing.T) { hostWeb(t, l, admin, op, tn) })
 
 	t.Run("images", func(t *testing.T) {
 		// 06 M9 "分开": no page in claudam-control's image, no npm code in web's.

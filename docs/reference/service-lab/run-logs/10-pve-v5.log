@@ -1,0 +1,32 @@
+pve-bridge: 0
+9: tap901i0@enp0s2: <BROADCAST,MULTICAST,PROMISC,UP,LOWER_UP> mtu 1500 master fwbr901i0 state forwarding priority 32 cost 2 
+11: fwpr901p0@fwln901i0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master gwout state forwarding priority 32 cost 2 
+12: fwln901i0@fwpr901p0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 master fwbr901i0 state forwarding priority 32 cost 2 
+1
+compile: 0
+rules after 0 s; bridge-nf-call-iptables=1
+-N tap901i0-IN
+-A tap901i0-IN -j CONNMARK --set-xmark 0x385/0xffffffff
+-A tap901i0-IN -s 10.221.1.2/32 -p tcp -m tcp --dport 2222 -j ACCEPT
+-A tap901i0-IN -s 10.200.1.1/32 -p tcp -m multiport --dports 3456,3458,40000 -j ACCEPT
+-A tap901i0-IN -j PVEFW-Drop
+-A tap901i0-IN -j DROP
+-A tap901i0-IN -m comment --comment "PVESIG:8nztPWz36x7ykbB2F4f5DoIB654"
+-P PREROUTING ACCEPT
+-A PREROUTING -i fwbr+ -j CT --zone 1
+-A PREROUTING -i fwbr+ -j CT --zone 1
+tcp      6 431994 ESTABLISHED src=10.200.1.1 dst=10.200.1.17 sport=48686 dport=3456 src=10.200.1.17 dst=10.200.1.1 sport=3456 dport=48686 [ASSURED] mark=0 use=1
+tcp      6 431994 ESTABLISHED src=10.200.1.1 dst=10.200.1.17 sport=48686 dport=3456 src=10.200.1.17 dst=10.200.1.1 sport=3456 dport=48686 [ASSURED] mark=901 zone=1 use=1
+ok   host -> gateway:3456, the gateway sees 10.200.1.1:48686
+ok   50 MB back in 0.8s 50000000
+ok   port 3457 not opened: TimeoutError timed out
+ok   port 22 not opened: TimeoutError timed out
+ok   port 2222 not opened: TimeoutError timed out
+ok   from the host address 203.0.113.121: TimeoutError timed out
+ok   from the host address 10.221.1.1: TimeoutError timed out
+ok   200 of 200 connections one after another, 0.7s
+ok   after 20s of silence: 10.200.1.1:48686
+--- another gateway on gwout (isolated port) cannot reach it
+ok   not reachable
+--- and one that claims the host's gwout address
+ok   not reachable

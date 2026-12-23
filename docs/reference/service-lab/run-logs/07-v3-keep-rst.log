@@ -1,0 +1,7 @@
+KEEP=256 MAXC=0 CT_MAX=256 NEW_RATE=200 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight
+122829 requests in 8.0s = 15312/s, map[200:122829], p50 11.44ms p95 26.68ms p99 41.18ms max 198.17ms
+    CPU s (1/100): caddy 2665 sing-box 376 route 525; RSS MiB: caddy 103 sing-box 62; refused by count/rate: before 0 0  after 0 0 
+--- as fast as possible, 1000 in flight
+110264 requests in 8.2s = 13418/s, map[200:54234 502 upstream_unreachable:56030], p50 56.23ms p95 172.38ms p99 455.55ms max 935.77ms
+    CPU s (1/100): caddy 3512 sing-box 191 route 548; RSS MiB: caddy 214 sing-box 62; refused by count/rate: before 0 0  after 96213 0 

@@ -32,6 +32,10 @@ const (
 	// RevisionICMPEgress adds the gateway template recipe 3, whose gateways
 	// let the work VM ping out (08 rule 5.19).
 	RevisionICMPEgress = 6
+	// RevisionServicePorts adds Tenant.spec.gateway.services (02 §4.4) and
+	// the gateway template recipe 4, whose gateways forward the open ports
+	// (08 rule 5.20). Only a tenant that has a port open needs it.
+	RevisionServicePorts = 7
 )
 
 // MinSchemaRevision is the revision an agent must report before spec (the
@@ -57,6 +61,9 @@ func MinSchemaRevision(kind string, spec []byte) int {
 			} `json:"recipe"`
 		}
 		if json.Unmarshal(spec, &t) == nil {
+			if t.Role == RoleGateway && t.Recipe.Version >= 4 {
+				return RevisionServicePorts
+			}
 			if t.Role == RoleGateway && t.Recipe.Version >= 3 {
 				return RevisionICMPEgress
 			}
@@ -69,12 +76,23 @@ func MinSchemaRevision(kind string, spec []byte) int {
 		}
 	case KindTenant:
 		var t struct {
+			Gateway struct {
+				Services struct {
+					Ports []json.RawMessage `json:"ports"`
+				} `json:"services"`
+			} `json:"gateway"`
 			Work struct {
 				Software []json.RawMessage `json:"software"`
 			} `json:"work"`
 		}
-		if json.Unmarshal(spec, &t) == nil && len(t.Work.Software) > 0 {
-			return RevisionWorkSoftware
+		if json.Unmarshal(spec, &t) == nil {
+			// The larger one when a tenant has both.
+			if len(t.Gateway.Services.Ports) > 0 {
+				return RevisionServicePorts
+			}
+			if len(t.Work.Software) > 0 {
+				return RevisionWorkSoftware
+			}
 		}
 	}
 	return RevisionBase

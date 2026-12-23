@@ -9,8 +9,17 @@
 {
 	admin off
 	persist_config off
+	# When a response breaks off, Caddy logs the request with its headers
+	# and address; a service's caller may have a key in either (09 §15).
+	log default {
+		format filter {
+			wrap json
+			request>headers delete
+			request>uri delete
+		}
+	}
 	# Certificates by TLS-ALPN-01 only: nothing listens on 80, not even
-	# for redirects.
+	# for redirects, unless the services are on (services.caddy).
 	auto_https disable_redirects
 	servers {
 		# A Host other than the SNI the connection was made for gets 421
@@ -23,6 +32,9 @@
 }
 
 import site.caddy
+# The work VM services' sites (09 §15), once `claudam-deploy services-on`
+# put a file there; until then nothing matches.
+import /etc/claudam-web/*.caddy
 
 (transport) {
 	header Strict-Transport-Security "max-age=31536000"

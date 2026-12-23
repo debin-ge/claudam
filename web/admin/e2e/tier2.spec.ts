@@ -385,7 +385,7 @@ test("备份上传: turning off asks for backup-remote and leaves the bucket alo
 test("只读: every second-tier button is greyed", async ({ page, api }) => {
   await api.use("readOnly");
   await page.goto("/tenants/aB3xQ9");
-  for (const l of ["重建网关 VM", "重装工作 VM（清空数据）", "删除这一组", "换一个代理（出口 IP 会变）", "撤销租户公钥", "重新生成登录密钥", "删掉存着的登录私钥"])
+  for (const l of ["重建网关 VM", "重装工作 VM（清空数据）", "删除这一组", "换一个代理（出口 IP 会变）", "撤销租户公钥", "重新生成登录密钥", "删掉存着的登录私钥", "改服务端口"])
     await expect(opener(main(page), l)).toBeDisabled();
   // A GET: read-only does not stop it.
   await expect(main(page).getByRole("button", { name: "显示工作 VM 的 root 密码…" })).toBeEnabled();

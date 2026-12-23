@@ -1,0 +1,6 @@
+sing-box: unchanged, not restarted
+MEM=1G IDLE=4s KEEP=64 MAXC=0 CT_MAX=100000 NEW_RATE=100000 OVER=reject with tcp reset
+--- 1600 of each kind = 4800 streams
+    while open: RSS MiB caddy 736 sing-box 102; peak caddy 772
+== hold: 1600 streams of each kind for 14s, 0 bad
+    CPU s (1/100): caddy 7640 sing-box 1123 route 114; RSS MiB: caddy 729 sing-box 102; refused by count/rate: before  after 

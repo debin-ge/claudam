@@ -284,6 +284,36 @@ Use git or curl inside the VM to fetch files.
 
 用户名区分大小写，照原样发。
 
+这一组开着服务端口（第 15 节）时，后面再接这一段。一个端口一行；收明文的端口多一行，`http://` 开头，行末加 `, unencrypted`：
+
+```
+Services on your VM can be reached from the internet at:
+   https://<编号小写><端口>.<服务域名>   -> port <端口> on your VM
+
+- These addresses are open to the whole internet. We do not add any login in
+  front of them: your service must require its own password or key.
+  For Meridian, always set MERIDIAN_API_KEY.
+- The service must listen on 0.0.0.0, not only on 127.0.0.1.
+- Always write https://. Over http:// everything, including keys, is sent
+  unencrypted.
+- Traffic passes through Cloudflare and is decrypted there.
+- A request that sends nothing back for 125 seconds is cut off: use streaming
+  for long calls. Uploads are limited to 100 MB per request. Long connections
+  may be dropped from time to time, so clients should reconnect.
+- If your service sets login cookies, give them names starting with __Host-.
+- To open another port or close one, ask us.
+```
+
+不管开没开端口，两版的末尾都再加一条规定（08 第 5.20 条；只写在说明里，平台不检测、不拦截）：
+
+```
+Running tunnels or similar tools on the VM (cloudflared, ngrok, frp, etc.) is
+not allowed. If you need a service to be reachable from outside, ask us to
+open a port.
+```
+
+两段界面的「复制发给租户的内容」和接入点页的导出都会带上（M13 起）。控制面升级到带 M13 的版本之前，禁止隧道的那一段可以自己贴上发。
+
 ### 9.4 撤销一组的接入
 
 在这一组的详情页，「接入」里点「撤销公钥…」，输入组编号确认。接口：`DELETE $CC/tenants/<编号>/access-key`。接入点上这一组的账号被撤掉，他正在进行的会话立即断开；平台生成、还存着的私钥一起删掉。组本身不受影响。怀疑私钥泄露时先这样撤销，再「生成登录密钥…」发新的：直接「重新生成…」挡得住新连接，挡不住已经连着的会话。删除一组、重装工作 VM 时会自动撤掉；重装之后新的工作 VM 交付了，控制面自动把账号加回来（公钥不用重新登记）。
@@ -482,7 +512,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 装完之后租户要知道的：
 
 - Meridian 没有做成服务，也没有登录任何账号。要用的人在工作 VM 里自己起（`meridian`），自己登录（`meridian profile add <名字> --headless`，打开它打印的网址，把代码贴回终端）。平台不往 VM 里放任何账号和令牌。
-- 它只听 VM 本机的 `127.0.0.1:3456`。经接入点只有终端，端口转发是被拒的，所以从租户自己的电脑上连不到它；用它的客户端要跑在工作 VM 里。
+- 它只听 VM 本机的 `127.0.0.1:3456`。经接入点只有终端，端口转发是被拒的，所以从租户自己的电脑上连不到它；用它的客户端要跑在工作 VM 里。M13 起可以从外面用（第 15.4 节给这一组开 3456）：在 VM 里用 `MERIDIAN_HOST=0.0.0.0 MERIDIAN_API_KEY=<自己定的长随机数> meridian` 起它，在外面设 `ANTHROPIC_BASE_URL=https://<编号小写>3456.<服务域名>`、`ANTHROPIC_AUTH_TOKEN=<同一个密钥>`。**`MERIDIAN_API_KEY` 一定要设**：它缺省没有认证（07 第 2.23 节），不设就开出去，找到网址的人都能用租户登录的账号。
 - `/var/lib/claudam-install/`、`/var/log/claudam-install/` 里是安装用的脚本和日志，可以删。
 
 ### 12.3 加一项、改一项
@@ -578,6 +608,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 | `credential --save <文件>` | 设或换界面的密码和验证器（第 13.2 节） |
 | `rotate-admin-token` | 换管理令牌（第 11 节） |
 | `fetch-backup [--dir <目录>]` | 把宿主机上还没拷过来的备份拷到你电脑上，缺省 `deploy/backups`，逐个核对 sha256（第 8 节） |
+| `services-cert`、`services-on`、`services-off`、`services-check` | M13 加：准备证书（只在你电脑上做，不连宿主机）、打开、关掉、只读核对「从外面用工作 VM 里的服务」（第 15 节） |
 
 每个命令每一步先看宿主机的现状，做过的跳过（输出里 `=` 开头），改了的写出来（`+` 开头）；任何一步断了，再跑一次同一条命令接着做完，不留半截。
 
@@ -587,7 +618,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 |---|---|---|---|
 | claudam-agent | systemd（不变） | root | 9443（公网地址和 `127.0.0.1`） |
 | claudam-control | `claudam-control.service` | `claudam-control` | `127.0.0.1:7080` |
-| 界面（Caddy 和页面） | `claudam-web.service` | `claudam-web` | 公网 443，只认域名 |
+| 界面（Caddy 和页面） | `claudam-web.service` | `claudam-web` | 公网 443，只认域名。M13 起同一个进程还转服务网址：443 上的 `*.<服务域名>`，第二步加 80（第 15 节） |
 | PostgreSQL 17 | Debian 的包，`postgresql@17-main.service` | `postgres` | 不听 TCP，只开 Unix 套接字 `/var/run/postgresql`，套接字属组 `claudam-db`（组里只有 `postgres` 和 `claudam-control`），权限 0770 |
 
 | 路径 | 内容 | 属于 |
@@ -599,11 +630,12 @@ docker compose -f deploy/compose.yaml start claudam-control
 | `/etc/systemd/system/claudam-{control,web}.service` | 两个单元，从发布包里拷 | root |
 | `/etc/systemd/system/postgresql@17-main.service.d/claudam.conf` | 数据库的 `MemoryMax=1G`，从发布包里拷 | root |
 | `/var/lib/claudam-web` | Caddy 的证书和 ACME 账号（`StateDirectory`） | `claudam-web`，0700 |
+| `/etc/claudam-web/` | M13 加，第 15.3 节装：`services.caddy`（一行，指向发布包里的服务站点）、`service-origin.crt`、`service-origin.key`、`service-origin-pull-ca.crt`。没打开这个功能时目录不存在或是空的 | root:claudam-web，0750；私钥 0640 |
 | `/etc/postgresql/17/main/conf.d/claudam.conf`、`pg_hba.conf`、`pg_ident.conf` | `listen_addresses = ''`、套接字的属组和权限；`pg_hba` 只留两行：`postgres` 经 peer 进任何库，`claudam` 库只认系统用户 `claudam-control`，经 `pg_ident` 对到角色 `claudam` | postgres |
 
-`control.env` 的要点：`CLAUDAM_LISTEN=127.0.0.1:7080`；`CLAUDAM_DATABASE_URL=postgres:///claudam?host=/var/run/postgresql&user=claudam`（没有密码）；`CLAUDAM_KEYS_DIR`、`CLAUDAM_BACKUP_DIR`、`CLAUDAM_RECORDINGS_DIR` 指向上表的目录；`CLAUDAM_ARTIFACTS_DIR=/opt/claudam/current/agents`；`CLAUDAM_LOCAL_HOSTS=127.0.0.1:7080,localhost:7080`；`CLAUDAM_PUBLIC_HOSTS=<域名>`；`CLAUDAM_EXTERNAL_CHECKS=off`（08 第 1.17 条）。claudam-control 连 agent 照旧用宿主机记录里的公网地址，从本机发出，走回环网卡、不出宿主机（07 第 2.29 节第 1 项）；登记和换证书时的 SSH 同理。claudam-web 也读这个文件（`EnvironmentFile`），Caddy 的配置从 `CLAUDAM_PUBLIC_HOSTS` 取域名；systemd 在套上沙箱之前读它，所以 `InaccessiblePaths=/etc/claudam` 不碍事（07 第 2.29 节）。
+`control.env` 的要点：`CLAUDAM_LISTEN=127.0.0.1:7080`；`CLAUDAM_DATABASE_URL=postgres:///claudam?host=/var/run/postgresql&user=claudam`（没有密码）；`CLAUDAM_KEYS_DIR`、`CLAUDAM_BACKUP_DIR`、`CLAUDAM_RECORDINGS_DIR` 指向上表的目录；`CLAUDAM_ARTIFACTS_DIR=/opt/claudam/current/agents`；`CLAUDAM_LOCAL_HOSTS=127.0.0.1:7080,localhost:7080`；`CLAUDAM_PUBLIC_HOSTS=<域名>`；`CLAUDAM_EXTERNAL_CHECKS=off`（08 第 1.17 条）；`CLAUDAM_SERVICE_DOMAIN=<服务域名>`（M13，打开第 15 节的功能时才有）。claudam-control 连 agent 照旧用宿主机记录里的公网地址，从本机发出，走回环网卡、不出宿主机（07 第 2.29 节第 1 项）；登记和换证书时的 SSH 同理。claudam-web 也读这个文件（`EnvironmentFile`），Caddy 的配置从 `CLAUDAM_PUBLIC_HOSTS` 取域名；systemd 在套上沙箱之前读它，所以 `InaccessiblePaths=/etc/claudam` 不碍事（07 第 2.29 节）。
 
-**隔离**（原来靠容器，现在靠 systemd 的沙箱）：两个单元都有 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`PrivateDevices`、`ProtectKernelTunables`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`LockPersonality`、`SystemCallFilter=@system-service`。claudam-control：能力为空，只有 `/var/lib/claudam` 可写，`MemoryMax=512M`。claudam-web：能力只有 `CAP_NET_BIND_SERVICE`；`StateDirectory=claudam-web` 存证书；`InaccessiblePaths=/var/lib/claudam /etc/claudam`，看不到密钥目录；`RestrictAddressFamilies=AF_INET AF_INET6`，开不了 Unix 套接字，所以连不了数据库；`MemoryMax=128M`。数据库 `MemoryMax=1G`。claudam-control 对数据库是 `Wants=` 加 `After=`，不是 `Requires=`：数据库重启时 claudam-control 不跟着停，自己重连（下一段）。三者合计约 1.6 GiB，在给 PVE 自己留的那份里（07 第 3.5 节），容量公式不改。PostgreSQL 和 Caddy 都不碰宿主机的 iptables、转发开关和网卡。
+**隔离**（原来靠容器，现在靠 systemd 的沙箱）：两个单元都有 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`PrivateDevices`、`ProtectKernelTunables`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`LockPersonality`、`SystemCallFilter=@system-service`。claudam-control：能力为空，只有 `/var/lib/claudam` 可写，`MemoryMax=512M`。claudam-web：能力只有 `CAP_NET_BIND_SERVICE`；`StateDirectory=claudam-web` 存证书；`InaccessiblePaths=/var/lib/claudam /etc/claudam`，看不到密钥目录；`RestrictAddressFamilies=AF_INET AF_INET6`，开不了 Unix 套接字，所以连不了数据库；`MemoryMax=128M`（M13 起 1G，它还要转服务的流量，07 第 2.35 节）。数据库 `MemoryMax=1G`。claudam-control 对数据库是 `Wants=` 加 `After=`，不是 `Requires=`：数据库重启时 claudam-control 不跟着停，自己重连（下一段）。三者合计约 1.6 GiB（M13 起约 2.5 GiB），在给 PVE 自己留的那份里（07 第 3.5 节），容量公式不改。PostgreSQL 和 Caddy 都不碰宿主机的 iptables、转发开关和网卡。
 
 PostgreSQL 的小版本安全更新跟着宿主机平常的软件包升级走（「升级软件包」动作）；升级时库会重启，claudam-control 自己重连（07 第 2.29 节第 4 项）。
 
@@ -650,13 +682,15 @@ ssh -N -L 7080:127.0.0.1:7080 -i deploy/keys/ssh/id_ed25519 root@<宿主机地�
 
 ### 13.4 主域名的规矩
 
-界面直接用主域名（08 第 8.11 条，P6），主域名归界面独占：
+界面直接用主域名（08 第 8.11 条，P6），主域名**本身**归界面独占；下面一级的名字从 M13 起给服务网址用（第 15 节）：
 
 - **PVE 的网页不要用域名开**：`https://<域名>:8006` 也能打开 PVE，浏览器会把界面的会话令牌带给 pveproxy（cookie 不分端口）。PVE 照旧用 IP 开，或另起一个子域名。
 - 主域名上以后不能再开别的网页服务；真要开（比如官网），先把界面挪到子域名，全部会话随之作废。
 - 租户用 SSH 连主域名上的接入点端口不要紧：SSH 不带 cookie。
-- 域名的 A 记录指向宿主机的公网地址；不加 AAAA（宿主机没有 IPv6）。CAA 记录 `0 issue "letsencrypt.org"` 可选。
+- 域名的 A 记录指向宿主机的公网地址；不加 AAAA（宿主机没有 IPv6）。CAA 记录 `0 issue "letsencrypt.org"` 可选；DNS 搬到 Cloudflare 以后要加的话，还得放行 Cloudflare 用的几家 CA，不然服务网址的边缘证书签不下来。
+- DNS 搬到 Cloudflare 以后（第 15.1 节），域名本身的记录一直是「仅 DNS」，不开代理：开了，界面的证书续不了，管理的内容也会经过 Cloudflare。HSTS 不在 Cloudflare 上开，界面自己发的那一条不带 `includeSubDomains`。
 - 证书申请会写进公开的证书透明日志：域名和宿主机的对应关系是公开的。
+- 子域名上有租户的页面以后（第 15 节），防的是仿冒的登录页：密码管理器里这一条改成「主机名完全一致」才填；界面只从书签打开，用单独的浏览器用户，不在里面打开租户的网址；一次性码（第 13.2 节）保持开着。网址前面多出一段的，一律不是管理界面。
 
 ### 13.5 开 443
 
@@ -713,6 +747,121 @@ make host-deploy VERSION=<版本>
 注意：开通期间的 `WorkVerified` 对配方 3 的网关要求 ping 通（04 第 7.3 节 `pingAllowed`）；宿主机的出口不回 ICMP 时开通会停在这一步，原因 `ProbeFailed`，`details` 里写 `pingAllowed`。已交付的组重建网关时不再跑这一步，只能用第 4 步的「核对」。
 
 2026-12-21 在 `pve01` 上做过一遍（07 第 2.33 节）：两组都换到了配方 3 的模板；旧的网关模板 `gw-2026.12.5` 当天删了（`DELETE …/templates/gw-2026.12.5?host=<宿主机>`，约 10 秒，PVE 上的模板 VM 随之删掉）。
+
+## 15. 从外面用工作 VM 里的服务（M13）
+
+2026-12-21 定（08 第 5.20 条；方案 `proposals/work-service-access.md`），代码 2026-12-22 写完，还没在真机上用过。打开以后，一组开放的端口从外面用 `https://<编号小写><端口>.<服务域名>` 访问，例如 `aB3xQ9` 这一组的 3456 是 `https://ab3xq93456.claudam.example`。流量先到 Cloudflare，再到宿主机的 Caddy，再经这一组的网关到工作 VM。
+
+服务域名就是管理界面的域名。平台不做认证，**开了的端口对整个互联网开放**。
+
+先后不能乱：先搬 DNS、做好 Cloudflare 上的设置（`*` 的记录除外），再装证书打开功能，再加 `*` 的记录，再逐组开端口，最后才收明文。每一步由你发起，做完记进本地的 `TODO-owner.md`。
+
+2026-12-22 的现状：`pve01` 的 80 已经经平台放行（第 15.5 节第 1 步做过了）；域名还没接入 Cloudflare，以后接（你说的）。域名接入之前，服务网址不能用：宿主机只认 Cloudflare 来的连接。写代码和沙箱里的核对不用等它。80 上现在没有程序在听（`claudam-web` 只听 443），从外面连只会被拒绝。
+
+### 15.1 搬 DNS
+
+不碰宿主机，但影响管理界面的域名。什么时候做由你定；第 15.3 节起的每一步都要等它。
+
+1. 注册商那边开着 DNSSEC 的先关掉，等旧的 DS 记录过期（按它的 TTL，常见一天）。不关就换名称服务器，整个域名会解析失败。
+2. 在 Cloudflare 上注册账号，**先开二次验证**：以后谁进了这个账号，谁就能把管理界面的域名指到别处。登录用的邮箱同样保护好。
+3. 加这个域名，选免费套餐。它会导入现有的记录。
+4. **逐条核对导入的记录**，和注册商那边的一致；域名本身的 A 记录改成「仅 DNS」（灰色的云）。导入时缺省开着代理，这一条最容易错。`*` 的记录先不加。
+5. 做第 15.2 节的设置。
+6. 在注册商那边把名称服务器换成 Cloudflare 给的两个，最长一天生效。期间两边的记录相同，界面不会断。
+7. 从外面核：域名解析到宿主机的公网地址；管理界面照常登录；浏览器里看证书还是 Let's Encrypt 签的。不对就先把名称服务器换回去，再查。
+
+### 15.2 Cloudflare 上的设置
+
+都在 Cloudflare 的网页上设一次，平台不调它的接口、不存它的凭据。
+
+| 设置 | 取值 |
+|---|---|
+| DNS：域名本身 | A 记录，宿主机公网地址，「仅 DNS」 |
+| DNS：`*` | A 记录，宿主机公网地址，「已代理」。**第 15.3 节装好以后才加** |
+| SSL/TLS 模式 | 「完全（严格）」，自己选定，不用「自动」 |
+| 最低 TLS 版本 | 1.2 |
+| 始终使用 HTTPS | 先开着，做到第 15.5 节第 3 步再关 |
+| HSTS | 不开 |
+| HTTP/3、WebSocket、gRPC、HTTP/2 回源 | 开 |
+| 认证源站拉取 | 用区域级的（Zone-level），上传第 15.3 节生成的证书再打开；不用全局那一种，那张证书是 Cloudflare 全体客户共用的 |
+| 缓存规则 | 加一条：整个域名一律绕过缓存。**漏了这一条，服务认证之后才给的图片、脚本会被缓存住，没登录的人也拿得到** |
+| 自动程序攻击模式（Bot Fight Mode）、浏览器完整性检查 | 关。接口客户端过不了挑战页 |
+| Rocket Loader、电子邮件地址混淆 | 关。它们会改写租户的响应 |
+
+### 15.3 证书与打开功能
+
+1. `claudam-deploy services-cert`：在你电脑上生成两样东西，存进密钥目录的 `services/` 下：
+   - 源站证书的私钥和签名请求，签名请求打印出来；
+   - 回源客户端证书：生成一个只做这件事的 CA，签一张客户端证书（15 年）。CA 的私钥只在内存里用一次，不写进文件。
+
+   已经有的不重做，可以重跑。私钥不打印，只说存在哪个文件。
+2. 在 Cloudflare 的「SSL/TLS」「源服务器」页创建源站证书：选「使用我自己的私钥和签名请求」，贴签名请求；**主机名只留 `*.<域名>`，把域名本身删掉**；有效期 15 年。签好的证书存成密钥目录里命令提示的那个文件。带着域名本身的，Caddy 会以为它已经有证书，不再替管理界面申请，下一步会拒绝装。
+3. 同一页的「经过身份验证的源服务器拉取」，「区域级」那一块上传客户端证书和它的私钥，打开开关。
+4. 升级控制面到带 M13 的版本（第 13.7 节）。没打开功能时行为不变。这一次升级带数据库迁移 15，之后直接退回 M13 之前的版本会被拒绝，只能用升级前的那份备份恢复。
+5. `claudam-deploy services-on`：
+   - 先在你电脑上核对证书：名字只有通配的那一个、和私钥配得上、在有效期里。
+   - 再看宿主机：装着的版本带服务站点，两个单元都开着，80 没有被别的程序占着。
+   - 新的文件先放在旁边，用 claudam-web 的身份跑一遍 `caddy validate`；过了才换上去，不过就什么都没动、什么也不重启。
+   - 换上去的是 `/etc/claudam-web/` 里的四个文件和 `control.env` 里的 `CLAUDAM_SERVICE_DOMAIN`，然后重启 claudam-control 和 claudam-web，等 443 和 80 都在听。重启时管理界面断几秒。只换了证书的，只重启 claudam-web。
+   - 再跑一遍什么也不改。升级控制面、退回到另一个带 M13 的版本（第 13.7 节），它都还开着。
+6. 在 Cloudflare 上加 `*` 的记录（已代理）。
+7. `claudam-deploy services-check`（只读；域名在宿主机上解析，连接从你电脑上发起）：域名本身解析到宿主机、证书是 Let's Encrypt 签的；`*` 解析到 Cloudflare 的地址；不经 Cloudflare 直连宿主机的 443、写一个服务的名字，握手被拒；宿主机放行了 80 的，直连 80 被断开、不回任何东西（从这一步起 80 上有 Caddy 在听）；经 Cloudflare 访问一个没开的名字，回 404 带 `X-Claudam-Error: not_found`。再打开管理界面登录一次。
+
+源站证书的私钥只在两处：你电脑上密钥目录的 `services/`，和宿主机的 `/etc/claudam-web/`。部署器往宿主机送密钥目录时不送 `services/`，**所以控制面的备份（第 8 节）里没有它**，要留就自己另存一份。丢了不要紧：重做一遍第 1、2、5 步，在 Cloudflare 上吊销旧的。宿主机重装、控制面恢复到新的宿主机之后，这个功能是关着的，再跑一次 `services-on`。证书 15 年后到期，Cloudflare 不提醒，记进 `TODO-owner.md`。
+
+### 15.4 给一组开端口
+
+先在宿主机上准备一次：
+
+1. 升级 agent 到结构修订号不低于 7 的版本（宿主机详情「升级 agent」，第三档），等试用期过去。
+2. 「模板」页建配方 4 的网关模板，等它 `Ready`，设成这台宿主机的默认网关模板。之后新开的组直接能开端口。
+
+然后对要用的组：
+
+1. 网关还是旧配方的，先在组详情「重建网关」（第二档），选新模板。约 2 分钟，期间这一组断网，出口 IP 不变（第 14 节第 4 步是同一个操作）。
+2. 组详情「服务」加端口：端口号（1024 到 65535，1080、2222、5353、7890、7891 不能用，一组至多 8 个）；到 VM 的协议，一般选 `http`，gRPC 选 `h2c`，服务自己带证书的选 `https`；要不要也收明文 `http://`（第 15.5 节以后才能选）；备注。确认框里要勾「这个服务自己有认证，或者就是要公开」。
+3. 组会显示一两分钟 `Updating`：网关的防火墙和配置要改，出口要重新核对。这一组第一次开端口、或者关掉端口时，已有的连接断一次（工作 VM 往外的也在内）；已经开着端口时再加，不断。回到 `Ready`、这个端口显示「已生效」就能用。
+4. 核对：在外面 `curl -i https://<编号小写><端口>.<域名>/`。
+
+   | 看到的 | 说明 |
+   |---|---|
+   | 服务自己的回答 | 通了。**再不带密钥试一次，确认服务会拒绝** |
+   | 502，`X-Claudam-Error: upstream_unreachable` | 平台这一侧是通的，连不上 VM 里的服务：没起、只听了 `127.0.0.1`、协议选错了（服务是明文的 HTTP/1.1，却选了 `https` 或 `h2c`），或者 VM 关着。时有时无的，多半是这一组超过了 256 个并发连接或每秒 500 个新建 |
+   | 502，`X-Claudam-Error: route_unavailable` | claudam-control 没有回答：看它在不在跑（第 13.3 节） |
+   | 404，`X-Claudam-Error: not_found` | 端口没开、编号写错了、这一组在删除 |
+   | 52x，没有 `X-Claudam-Error` | Cloudflare 自己的错误。522 是连不上宿主机；525、526 是源站证书或模式不对（第 15.2、15.3 节）；524 是 125 秒没等到响应头 |
+   | `cf-cache-status: HIT` | 缓存规则漏了，马上补（第 15.2 节），并在 Cloudflare 上清一次缓存 |
+
+5. 把网址和第 9.3 节的说明发给租户（组详情「复制发给租户的内容」）。
+
+关端口随时可以，新的请求当即 404；已经连着的（WebSocket、流式响应）等网关改完、sing-box 重启时断，在一两分钟内。只改协议、明文、备注马上生效，不动网关。组进入删除，网址当即 404；撤销删除后照原来的恢复。
+
+租户的服务被扫、被撞密码，平台不拦；怀疑出事时先把端口关掉。某组的内容让域名被举报时也是先关端口，再去申诉；管理界面跟着打不开时走应急入口（第 13.3 节）。
+
+### 15.5 收明文（80）
+
+只有真有客户端用不了 `https://` 时才需要。前提是第 15.4 节用测试组核过。选了收明文的端口，从客户端到 Cloudflare、从 Cloudflare 到宿主机两段都不加密，密钥和内容路上谁都看得到。
+
+1. 80 要由平台放行。控制面只看 `HostConfig` 的 `firewall.extraRules` 里有没有 `vmbr0` 进来、tcp 80、不限来源的一条，而且防火墙是 `Confirmed`、没有待应用的改动；不去试连。在管理界面的宿主机详情里看：状态在「防火墙」一块，声明在页面最底下、「动作记录」后面的「原文」里，缺省收着，点开 `spec`，找 `firewall.extraRules`：
+
+   | 看到的 | 说明 | 怎么办 |
+   |---|---|---|
+   | 声明里有 80，状态 `Confirmed` | 经平台开的 | 什么都不用做，看第 2 步 |
+   | 声明里没有 80，状态 `Drifted` | 在 PVE 网页或宿主机上手加的。这时新开的组放不进这台宿主机，直到规则和声明又一致 | 照下面一段补进声明；或者先把手加的那条删掉，状态一分钟内回到 `Confirmed` |
+   | 声明里没有 80，状态 `Confirmed` | 开的是别处：服务商那边（宿主机自己还挡着），或者 PVE 网页里数据中心一级的规则（平台只比节点一级的规则，看不到它，04 第 9.1 节） | 照下面一段加；数据中心一级手加的那条随后删掉 |
+
+   加的办法：`PATCH /api/v1/hosts/{h}/config`，在 `firewall.extraRules` 里加这一条（第三档），原有的几条保留，再点「应用防火墙规则」，照常走防火墙事务。手加过的不用先删，事务会把它换成平台的那一条。控制面在宿主机上时外部确认是关着的（08 第 1.17 条），所以你自己从外面确认 22、8006、9443、443 都还在。
+2. 核：不经 Cloudflare 直连宿主机的 80，连接被断开（Caddy 只收 Cloudflare 的地址段）。
+3. **然后**才在 Cloudflare 上关「始终使用 HTTPS」。80 没放行就关，`http://` 的访问在中间这一段会得到 522。
+4. 在要用的端口上打开「也收 `http://`」。没打开的端口，`http://` 照旧跳到 `https://`（308），只是改由宿主机来回。
+
+不要了：先把各端口改回只收 HTTPS，再在 Cloudflare 上打开「始终使用 HTTPS」。80 可以留着；要关就去掉那条附加规则（又是一次防火墙事务）。
+
+### 15.6 整个关掉
+
+先在 Cloudflare 上删 `*` 的记录，网址当即（几分钟内）都不通；再 `claudam-deploy services-off`：删掉 `/etc/claudam-web/` 里的文件和 `CLAUDAM_SERVICE_DOMAIN`，重启两者。各组记着的端口不动，网关上还放行，但没有东西从外面转进来；要清干净就逐组把端口关掉。
+
+急着断开所有外面的访问，只做第一步就够。
 
 ## 变更记录
 
@@ -817,3 +966,13 @@ make host-deploy VERSION=<版本>
 2026-12-21：第 14 节按真机改：重建约 2 分钟；重建后用「核对」带工作 VM 验证，刚重建完第一次可能不过；记上 `pve01` 做过一遍。
 
 2026-12-21：第 14 节记上删了旧的网关模板。
+
+2026-12-21：从外面用工作 VM 里的服务（08 第 5.20 条，M13，还没实现）：加第 15 节（搬 DNS、Cloudflare 上的设置、证书与打开功能、给一组开端口、开 80、整个关掉）；第 9.3 节加服务网址的一段和禁止隧道的一条；第 12.2 节写明怎么从外面用 Meridian；第 13 节的命令表、第 13.1 节的路径、环境变量和内存上限跟着加；第 13.4 节改为只有域名本身归界面独占，加 DNS 在 Cloudflare 上的规矩和防仿冒登录页的习惯。
+
+2026-12-21：第 15 节按负责人说的两件事改（`pve01` 的 80 已经放行；域名以后才接入 Cloudflare）：写明接入之前服务网址不能用；第 15.3 节的只读核对加直连 80；第 15.5 节改名「收明文（80）」，先看 80 是不是经平台放行的，手加的会让防火墙状态变 `Drifted`、新组放不进来。2026-12-22 在 `pve01` 上核过，就是手加的，当天按第 15.5 节第 1 步补进声明并应用，防火墙回到 `Confirmed`。
+
+2026-12-22：第 15.4 节按 M13 的沙箱核对改：什么时候断已有的连接，关端口时已经连着的什么时候断，502 时有时无的原因（07 第 2.35 节）。
+
+2026-12-22：第 13.1 节：`claudam-web` 的内存上限 M13 起是 1G（08 第 5.20 条）。
+
+2026-12-22：M13 的代码写完，第 9.3、13、15 节去掉「还没实现」。第 15.3 节按做出来的写：`services-cert` 不连宿主机、可以重跑；`services-on` 先核对再换文件，不过就什么都没动；`services-check` 从哪里解析、从哪里连。改正一处：源站证书的私钥不在控制面的备份里（部署器不送 `services/`），宿主机重装之后要再跑 `services-on`。第 9.3 节写明收明文的那一行的格式。

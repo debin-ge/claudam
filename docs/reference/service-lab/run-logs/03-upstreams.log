@@ -1,0 +1,11 @@
+ok   gRPC over h2c: interop cases: unary, client, server and bidirectional streams, metadata and trailers, status, cancel, deadline
+ok   gRPC, nobody listens in the VM (declared http): Unavailable "unexpected HTTP status code received from server: 502 (Bad Gateway); transport: received unexpected content-type \"application/json\"\ndata: \"{\\\"error\\\":{\\\"type\\\":\\\"claudam\\\",\\\"code\\\":\\\"upstream_unreachable\\\",\\\"message\\\":\\\"The service did not answer.\\\"}}\"" []
+ok   gRPC, port not opened: Unimplemented "unexpected HTTP status code received from server: 404 (Not Found); transport: received unexpected content-type \"application/json\"\ndata: \"{\\\"error\\\":{\\\"type\\\":\\\"claudam\\\",\\\"code\\\":\\\"not_found\\\",\\\"message\\\":\\\"No service at this address.\\\"}}\"" []
+ok   h2c upstream, client HTTP/1.1: 200 service saw HTTP/2.0 tls=false <nil>
+ok   https upstream (self-signed), client HTTP/1.1: 200 service saw HTTP/2.0 tls=true host ab3xq93458.claudam.example <nil>
+ok   h2c upstream, client HTTP/2: 200 service saw HTTP/2.0 tls=false <nil>
+ok   https upstream (self-signed), client HTTP/2: 200 service saw HTTP/2.0 tls=true host ab3xq93458.claudam.example <nil>
+ok   WebSocket on an https upstream: 50 of 50 echoed (last one 4 MiB), subprotocol "lab", Authorization "Bearer ws", X-Forwarded-For "192.0.2.77"
+ok   WebSocket on an h2c upstream: 50 of 50 echoed (last one 4 MiB), subprotocol "lab", Authorization "Bearer ws", X-Forwarded-For "192.0.2.77"
+ok   h2c chosen for an HTTP/1.1 service: 502 "upstream_unreachable" <nil>
+== upstreams: 10 ok, 0 failed

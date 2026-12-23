@@ -11,6 +11,7 @@ import (
 
 	apidoc "claudam/api"
 	"claudam/internal/control/scheduler"
+	"claudam/internal/control/tenants"
 	"claudam/internal/resources"
 )
 
@@ -61,6 +62,10 @@ func TestStatusSchemasMatchStructs(t *testing.T) {
 		"AccessAccountState": resources.AccessAccountState{},
 		"AccessPointStatus":  resources.AccessPointStatus{},
 		"CapacityUsage":      scheduler.Usage{},
+		// Not a status: the tenant detail's services (03 §4.6).
+		"TenantServices":        tenants.ServicesView{},
+		"TenantServicesBlocked": tenants.ServicesBlocked{},
+		"TenantServicePort":     tenants.ServicePortView{},
 	}
 	for name, v := range pairs {
 		s, ok := schemas[name]

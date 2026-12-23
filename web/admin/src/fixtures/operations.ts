@@ -63,6 +63,10 @@ export const tier2: Record<string, Reply | Reply[]> = {
   "DELETE /api/v1/tenants/aB3xQ9/credentials/access-key?confirm=aB3xQ9": { status: 204 },
   "POST /api/v1/tenants/aB3xQ9/actions/rebuild-gateway": ok({ generation: 5 }),
   "POST /api/v1/tenants/aB3xQ9/actions/reset-work": ok({ generation: 5 }),
+  // The generation as it is when only protocol, plainHttp or note change.
+  "PUT /api/v1/tenants/aB3xQ9/services": ok({ generation: 5, services: readyWithKey.services }),
+  "PUT /api/v1/tenants/sVpLnA/services": ok({ generation: 6, services: { ports: [], blocked: null, plainHttpAvailable: true } }),
+  "PUT /api/v1/tenants/sVaGtD/services": ok({ generation: 4, services: { ports: [], blocked: { reason: "AgentTooOld" }, plainHttpAvailable: false } }),
   "DELETE /api/v1/tenants/aB3xQ9?confirm=aB3xQ9": ok({ id: "aB3xQ9", phase: "PendingDeletion", deleteAfter: ago(-24 * 60) }),
   "DELETE /api/v1/tenants/aB3xQ9?confirm=aB3xQ9&grace=0": ok({ id: "aB3xQ9", phase: "Deleting", deleteAfter: NOW }),
   "DELETE /api/v1/tenants/aB3xQ9/access-key": { status: 204 },

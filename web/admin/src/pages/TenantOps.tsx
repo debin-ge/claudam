@@ -40,7 +40,7 @@ import { loginKeyFile, tenantMessage } from "../lib/tenantMessage";
 const DELETING = new Set(["PendingDeletion", "Deleting", "Deleted", "Purged"]);
 
 /** Why PATCH, rebuild-gateway and reset-work would be refused (tenants.changeable). */
-function unchangeable(t: TenantDetail): string | undefined {
+export function unchangeable(t: TenantDetail): string | undefined {
   if (t.spec == null) return "还没放到宿主机上";
   if (t.phase === "Unschedulable" || DELETING.has(t.phase ?? "")) return `${t.phase} 的组不能改`;
   return undefined;
@@ -422,7 +422,7 @@ function LoginKeyOps({ t }: { t: TenantDetail }) {
 
 /** 09 §9.3, filled with this tenant's login and host key. */
 function CopyMessage({ t }: { t: TenantDetail }) {
-  const text = tenantMessage(t.access, t.id ?? undefined);
+  const text = tenantMessage(t.access, t.id ?? undefined, t.services?.ports);
   const generated = t.access?.key?.source === "generated";
   const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
   if (text === null)
@@ -500,6 +500,42 @@ function TemplatePick({
 type TenantSpec = { templates?: { gateway?: string; work?: string } };
 
 /**
+ * Rebuilds the gateway VM, from another template if one is picked. A line
+ * of 危险操作 with `hint` and `verb`; a plain button where 服务 needs a
+ * newer template first.
+ */
+export function RebuildGateway({ t, ops, gate, hint, verb }: { t: TenantDetail; ops: Ops; gate: Gate; hint?: ReactNode; verb?: string }) {
+  const id = t.id ?? "";
+  const why = unchangeable(t);
+  const spec = (t.spec ?? {}) as TenantSpec;
+  const [template, setTemplate] = useState("");
+  return (
+    <ConfirmOp
+      ops={ops}
+      gate={gate}
+      label="重建网关 VM"
+      verb={verb}
+      hint={hint}
+      api="POST /api/v1/tenants/{id}/actions/rebuild-gateway"
+      name={id}
+      what="组编号"
+      disabled={!!why}
+      title={why}
+      onOpen={() => setTemplate("")}
+      consequences={
+        <ul className="list-disc pl-5">
+          <li>网关代次加一：网关 VM 删掉重建，这一组的网络中断几分钟</li>
+          <li>代理、出口 IP、工作 VM 和上面的数据不动</li>
+        </ul>
+      }
+      run={async () => ({ kind: "generation", generation: (await rebuildGateway(id, template || undefined)).generation })}
+    >
+      <TemplatePick host={t.host} role="Gateway" current={spec.templates?.gateway} value={template} onChange={setTemplate} />
+    </ConfirmOp>
+  );
+}
+
+/**
  * The 危险操作 card: each behind the typed tenant id, one a line, in one
  * result area. Each answers as 11 §5 says: a generation, a new state
  * (delete, revoke), an action id (the two retries).
@@ -511,7 +547,6 @@ export function TenantTier2({ t }: { t: TenantDetail }) {
   const why = unchangeable(t);
   const notOnHost = onHost(t);
   const spec = (t.spec ?? {}) as TenantSpec;
-  const [gwTemplate, setGwTemplate] = useState("");
   const [workTemplate, setWorkTemplate] = useState("");
   const chosen = t.software ?? [];
   const list = useSoftwareList().data;
@@ -528,28 +563,7 @@ export function TenantTier2({ t }: { t: TenantDetail }) {
     <div>
       <OpBar gate={gate}>
         <SwapProxy t={t} ops={ops} gate={gate} />
-        <ConfirmOp
-          ops={ops}
-          gate={gate}
-          label="重建网关 VM"
-          verb="重建"
-          hint="网关 VM 删掉重建，这一组断网几分钟；代理、出口 IP、工作 VM 和上面的数据都不动"
-          api="POST /api/v1/tenants/{id}/actions/rebuild-gateway"
-          name={id}
-          what="组编号"
-          disabled={!!why}
-          title={why}
-          onOpen={() => setGwTemplate("")}
-          consequences={
-            <ul className="list-disc pl-5">
-              <li>网关代次加一：网关 VM 删掉重建，这一组的网络中断几分钟</li>
-              <li>代理、出口 IP、工作 VM 和上面的数据不动</li>
-            </ul>
-          }
-          run={async () => ({ kind: "generation", generation: (await rebuildGateway(id, gwTemplate || undefined)).generation })}
-        >
-          <TemplatePick host={t.host} role="Gateway" current={spec.templates?.gateway} value={gwTemplate} onChange={setGwTemplate} />
-        </ConfirmOp>
+        <RebuildGateway t={t} ops={ops} gate={gate} hint="网关 VM 删掉重建，这一组断网几分钟；代理、出口 IP、工作 VM 和上面的数据都不动" verb="重建" />
         <ConfirmOp
           ops={ops}
           gate={gate}

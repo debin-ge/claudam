@@ -1,0 +1,41 @@
+up
+ok   claudam-control answers 503: 502 "route_unavailable" {"error":{"type":"claudam","code":"route_unavailable","message":"The platform cannot route this request right now."}} <nil>
+== unavailable: 1 ok, 0 failed
+ok   claudam-control answers 500: 502 "route_unavailable" {"error":{"type":"claudam","code":"route_unavailable","message":"The platform cannot route this request right now."}} <nil>
+== unavailable: 1 ok, 0 failed
+ok   claudam-control is down: 502 "route_unavailable" {"error":{"type":"claudam","code":"route_unavailable","message":"The platform cannot route this request right now."}} <nil>
+== unavailable: 1 ok, 0 failed
+--- Caddy's own log as configured today, failed requests that carry credentials
+3461/v1/x?key=QUERYSECRET 502
+3456/die?key=QUERYSECRET 200
+1 lines
+AUTHSECRET in the log: 0
+APIKEYSECRET in the log: 1
+COOKIESECRET in the log: 0
+OTHERSECRET in the log: 1
+QUERYSECRET in the log: 1
+{"level":"warn","ts":1797992040.3937333,"logger":"http.handlers.reverse_proxy","msg":"aborting with incomplete response","upstream":"{http.request.header.X-Claudam-Upstream}","duration":0.001163042,"request":{"remote_ip":"198.51.100.10","remote_port":"34768","client_ip":"198.51.100.10","proto":"HTTP/2.0","method":"GET","host":"ab3xq93456.claudam.example","uri":"/die?key=QUERYSECRET","headers":{"Via":["2.0 Caddy"],"User-Agent":["curl/8.23.0"],"X-Api-Key":["APIKEYSECRET"],"Authorization":["REDACTED"],"Cookie":["REDACTED"],"Accept":["*/*"],"X-Forwarded-Host":["ab3xq93456.claudam.example"],"X-Goog-Api-Key":["OTHERSECRET"],"X-Forwarded-For":[""],"X-Forwarded-Proto":["https"]},"tls":{"resumed":false,"version":772,"cipher_suite":4865,"proto":"h2","server_name":"ab3xq93456.claudam.example","ech":false,"client_common_name":"servicelab origin-pull","client_serial":"37119461799716741921281498209851
+--- with the filter
+3461/v1/x?key=QUERYSECRET 502
+3456/die?key=QUERYSECRET 200
+1 lines
+AUTHSECRET in the log: 0
+APIKEYSECRET in the log: 0
+COOKIESECRET in the log: 0
+OTHERSECRET in the log: 0
+QUERYSECRET in the log: 0
+{"level":"warn","ts":1797992040.8511665,"logger":"http.handlers.reverse_proxy","msg":"aborting with incomplete response","upstream":"{http.request.header.X-Claudam-Upstream}","duration":0.000552,"request":{"remote_ip":"198.51.100.10","remote_port":"34796","client_ip":"198.51.100.10","proto":"HTTP/2.0","method":"GET","host":"ab3xq93456.claudam.example","tls":{"resumed":false,"version":772,"cipher_suite":4865,"proto":"h2","server_name":"ab3xq93456.claudam.example","ech":false,"client_common_name":"servicelab origin-pull","client_serial":"371194617997167419212814982098515718"}},"error":"reading: unexpected EOF"}
+--- an origin certificate that also names the apex
+issuer=CN=servicelab origin-ca
+X509v3 Subject Alternative Name: 
+    DNS:*.claudam.example, DNS:claudam.example
+no certificate was requested
+--- the same certificate, auto_https with ignore_loaded_certs
+issuer=CN=servicelab origin-ca
+claudam.example
+2
+{"level":"error","ts":1797992047.295826,"logger":"tls.obtain","msg":"could not get certificate from issuer","identifier":"*.claudam.example","issuer":"acme-v02.api.letsencrypt.org-directory","error":"registering account [] with server: provisioning client: performing request: Get \"https://acme-v02.
+{"level":"error","ts":1797992047.2959821,"logger":"tls.obtain","msg":"will retry","error":"[*.claudam.example] Obtain: registering account [] with server: provisioning client: performing request: Get \"https://acme-v02.api.letsencrypt.org/directory\": dial tcp: lookup acme-v02.api.letsencrypt.org on
+--- the site file without CLAUDAM_SERVICE_DOMAIN
+{"level":"error","ts":1797992051.1730232,"msg":"adapting config using caddyfile: subject does not qualify for certificate: '*.'"}
+svclab-fu

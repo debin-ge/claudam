@@ -14,6 +14,8 @@ ALLOWED_NETS = [ipaddress.ip_network(n) for n in (
 ALLOWED_MAIL = re.compile(
     r"@(example\.(com|net|org)|[a-z0-9-]+\.example|users\.noreply\.github\.com|"
     r"anthropic\.com|openssh\.com|github\.com|pve|pam)$", re.I)
+# Cloudflare's published ranges (09 §15); mail addresses are still checked.
+ADDRESSES_OK = {"deploy/host/cloudflare-ips.caddy"}
 NOT_TLD = {"service", "socket", "timer", "target", "mount", "path", "slice"}
 IP = re.compile(rb"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 MAIL = re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*")
@@ -34,7 +36,7 @@ for path in sys.argv[1:]:
                 a = ipaddress.ip_address(m.group(1).decode())
             except ValueError:
                 continue
-            if a.is_global and not a.is_multicast and not any(a in net for net in ALLOWED_NETS):
+            if path not in ADDRESSES_OK and a.is_global and not a.is_multicast and not any(a in net for net in ALLOWED_NETS):
                 print(f"{path}:{n}: public address {a}")
                 bad = 1
         for m in MAIL.finditer(line):

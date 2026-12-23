@@ -597,3 +597,95 @@ func TestInv4FamilyMigration(t *testing.T) {
 		t.Fatalf("migration with another sdn change: %v", err)
 	}
 }
+
+// Invariant 15 on receipt: a declaration that opens a port it may not is
+// rejected although no control plane checked it.
+func TestInv15RejectsPorts(t *testing.T) {
+	for name, ports := range map[string][]int{
+		"below 1024":   {1023},
+		"zero":         {0},
+		"negative":     {-1},
+		"above 65535":  {65536},
+		"self test":    {1080},
+		"relay":        {2222},
+		"dns":          {5353},
+		"redirect":     {7890},
+		"tproxy":       {7891},
+		"second is no": {3456, 7890},
+		"twice":        {3456, 3456},
+		"nine":         {3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009},
+	} {
+		ts := fixture.TenantSpec()
+		ts.Gateway.Services = &resources.TenantServicesSpec{Ports: ports}
+		_, err := resources.ParseEnvelope(fixture.EnvelopeBytes(fixture.Envelope(resources.KindTenant, "aB3xQ9", 1, ts)))
+		if code(err) != resources.CodeInvariantViolation || inv(err) != 15 {
+			t.Errorf("%s: parse: %v", name, err)
+		}
+		if err := Inv15ServicePorts(ports); inv(err) != 15 {
+			t.Errorf("%s: check: %v", name, err)
+		}
+		// The check on receipt does not rest on the parser having run.
+		good := parse(t, resources.KindTenant, "aB3xQ9", fixture.TenantSpec())
+		good.Tenant.Gateway.Services = ts.Gateway.Services
+		if err := CheckDeclaration(id, good, nil, nil); inv(err) != 15 {
+			t.Errorf("%s: receipt: %v", name, err)
+		}
+	}
+	ts := fixture.TenantSpec()
+	ts.Gateway.Services = &resources.TenantServicesSpec{Ports: []int{1024, 3456, 7892, 65535}}
+	if err := CheckDeclaration(id, parse(t, resources.KindTenant, "aB3xQ9", ts), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func goodGatewayFirewall() []GatewayFirewallRule {
+	return []GatewayFirewallRule{
+		{Type: "out", Action: "ACCEPT", Iface: "net0", Proto: "tcp", DPort: "443", Enable: true},
+		{Type: "in", Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.221.1.2", DPort: "2222", Enable: true},
+		{Type: "in", Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.1.1", DPort: "3456,8080", Enable: true},
+	}
+}
+
+// Invariant 15 on writing: the gateway's VM firewall lets in nothing but
+// the relay port and, from this host only, the ports the tenant opened.
+func TestInv15RejectsGatewayFirewall(t *testing.T) {
+	ts := fixture.TenantSpec()
+	ts.Gateway.Services = &resources.TenantServicesSpec{Ports: []int{3456, 8080}}
+	if err := Inv15GatewayFirewall(id, &ts, "DROP", goodGatewayFirewall()); err != nil {
+		t.Fatal(err)
+	}
+	in := func(r GatewayFirewallRule) GatewayFirewallRule {
+		r.Type, r.Enable = "in", true
+		return r
+	}
+	for name, extra := range map[string]GatewayFirewallRule{
+		"any source":      in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", DPort: "3456,8080"}),
+		"whole gwout":     in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.1.0/24", DPort: "3456,8080"}),
+		"another gateway": in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.1.18", DPort: "3456,8080"}),
+		"another host":    in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.2.1", DPort: "3456,8080"}),
+		"port not open":   in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.1.1", DPort: "3456,8080,9000"}),
+		"every port":      in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.1.1"}),
+		"udp":             in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "udp", Source: "10.200.1.1", DPort: "3456,8080"}),
+		"tenant side":     in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net1", Proto: "tcp", Source: "10.200.1.1", DPort: "3456,8080"}),
+		"relay from host": in(GatewayFirewallRule{Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: "10.200.1.1", DPort: "2222"}),
+		"odd action":      in(GatewayFirewallRule{Action: "accept", Iface: "net0", Proto: "tcp", Source: "1.1.1.1"}),
+		"security group":  {Type: "group", Action: "anything", Enable: true},
+	} {
+		if err := Inv15GatewayFirewall(id, &ts, "DROP", append(goodGatewayFirewall(), extra)); inv(err) != 15 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := Inv15GatewayFirewall(id, &ts, "ACCEPT", goodGatewayFirewall()); inv(err) != 15 {
+		t.Fatalf("policy_in ACCEPT accepted: %v", err)
+	}
+	// The rule left behind once every port is closed is a violation too.
+	none := fixture.TenantSpec()
+	if err := Inv15GatewayFirewall(id, &none, "DROP", goodGatewayFirewall()); inv(err) != 15 {
+		t.Fatalf("rule without ports: %v", err)
+	}
+	// A disabled rule lets nothing in.
+	off := append(goodGatewayFirewall(), GatewayFirewallRule{Type: "in", Action: "ACCEPT", Enable: false})
+	if err := Inv15GatewayFirewall(id, &ts, "DROP", off); err != nil {
+		t.Fatal(err)
+	}
+}

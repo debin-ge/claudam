@@ -128,7 +128,7 @@ spec:
 | `storage.dataDisks[]` | 0 到 4 项 | 可以加；已建成的项不可变、不可删 | `deviceById` 是 `/dev/disk/by-id/` 下的名字；`sizeBytes` 允许 1% 误差；`filesystem` 为 `ext4` 或 `xfs` |
 | `firewall.enabled` | 布尔 | 可变 | 为假时宿主机不可调度。本期控制面生成的总是真 |
 | `firewall.localNetwork` | 单个地址加 `/32` | 不可变 | 必须是 `identity.publicAddress/32` |
-| `firewall.extraRules[]` | 入方向放行规则，0 到 32 条 | 可变，但只经防火墙事务生效 | 字段：`iface`、`proto`（`tcp`、`udp`、`icmp`）、`source`（可选）、`sport`、`dport`、`icmpType`、`comment`。不能涉及 22、8006、9443（底线 1） |
+| `firewall.extraRules[]` | 入方向放行规则，0 到 32 条 | 可变，但只经防火墙事务生效 | 字段：`iface`、`proto`（`tcp`、`udp`、`icmp`）、`source`（可选）、`sport`、`dport`、`icmpType`、`comment`。不能涉及 22、8006、9443（底线 1）。现在用到的：443（管理界面，M12），80（收明文的服务端口，M13，08 第 5.20 条） |
 | `sdn.zone` | `claudam` 或 `cczone` | 不可变（迁家族例外，见下） | Simple 类型的区域。它定这台宿主机的名字家族（见下） |
 | `sdn.vnets.gwout`、`plat` | 见例子 | 不可变 | 网段必须是 `10.200.<机器号>.0/24`、`10.221.<机器号>.0/24`。平台 VNet 的键在旧家族是 `ccplat`；`plat`、`ccplat` 恰好有一个，和 `sdn.zone` 同家族 |
 | `pools` | 已排序的集合 | 可以加（迁家族时旧家族的三个换成新家族的三个） | 必须含本家族的三个，不能含另一个家族的 |
@@ -213,7 +213,7 @@ spec:
 | `storage` | `local` | 模板都放在 `local` |
 | `buildAddress` | `gwout` 里的 `.2` 到 `.9` | 建模板时临时 VM 用的地址 |
 | `image.url`、`checksum`、`filename` | `checksum` 是 `sha256:` 或 `sha512:` 加十六进制；`filename` 必须以 `.qcow2` 结尾 | Ubuntu 的 `.img` 下载时改名为 `.qcow2`（PVE 的导入类型只认这几种后缀） |
-| `recipe.version` | 正整数 | 对应 agent 里嵌的配方版本；agent 不认识的版本拒收。各角色自己编号：`Work` 只有 1；`Gateway` 现在是 3（工作 VM 能 ping 外网，08 第 5.19 条），`Access` 现在是 2（模板里装的是 `claudam-gw`、`claudam-ap`）；1 是改名前的（`ccgw`、`ccap`），和网关的 2 一样已退役：收、照常用，不再建（第 7.3 节 `RecipeRetired`）。配方 2 的网关、接入点模板要修订号 4，配方 3 的网关模板要修订号 6（01 第 7.6 节） |
+| `recipe.version` | 正整数 | 对应 agent 里嵌的配方版本；agent 不认识的版本拒收。各角色自己编号：`Work` 只有 1；`Gateway` 现在是 4（能开放服务端口，08 第 5.20 条；M13 起），3（工作 VM 能 ping 外网，08 第 5.19 条）已退役：照常用、照常能克隆，只是不能开端口，`Access` 现在是 2（模板里装的是 `claudam-gw`、`claudam-ap`）；1 是改名前的（`ccgw`、`ccap`），和网关的 2 一样已退役：收、照常用，不再建（第 7.3 节 `RecipeRetired`）。配方 2 的网关、接入点模板要修订号 4，配方 3 的网关模板要修订号 6，配方 4 的要 7（01 第 7.6 节） |
 | `recipe.singBox` | 地址与校验值 | 只有 `Gateway` 有；另两种角色不能带 |
 | `sizes` | 整数 | 模板自身的规格；一组的规格以 `Tenant` 为准，接入点的以 `AccessPoint` 为准。`Access` 模板的磁盘就是接入点的磁盘（4 GiB），克隆后不扩 |
 
@@ -261,6 +261,7 @@ spec:
     limits: {maxConnections: 2048, newTcpPerSecond: 200, newUdpPerSecond: 100}
     relay: {port: 2222, allowFrom: 10.221.1.2}
     dns: {doh: 1.1.1.1}
+    services: {ports: [3456, 8000]}   # 没有开放的端口时整个字段不出现，见第 4.4 节
   work:
     vmid: 11007
     incarnation: 1
@@ -304,6 +305,7 @@ spec:
 | `gateway.relay.port` | 2222 | 不可变 | |
 | `gateway.relay.allowFrom` | `10.221.<机器号>.2` | 不可变 | |
 | `gateway.dns.doh` | 公网 IPv4 | 可变 | `GatewayConfigured` |
+| `gateway.services.ports` | 整数的列表，1 到 8 个，从小到大、不重复；每个 1024 到 65535，不能是 1080、2222、5353、7890、7891（底线 15）。可以没有这个字段（第 4.4 节） | 可变 | `GatewayFirewalled`、`GatewayConfigured` |
 | `work.vmid` | 机器号 × 10000 + 1000 + 号位 | 不可变 | |
 | `work.incarnation` | 正整数，只增 | 可变 | `WorkCreated`：加一即重装，数据清空 |
 | `work.sizes.cores`、`memoryMiB` | 整数 | 仅创建时 | `Admitted`、`WorkCreated` |
@@ -369,6 +371,27 @@ status:
 
 脚本的运行环境、VM 里的文件、状态的格式在 04 第 7.3a 节。
 
+### 4.4 开放的服务端口（`gateway.services`）
+
+从外面能连到的工作 VM 端口（08 第 5.20 条，M13）。声明里**只有端口号**：网关只转 TCP 字节，用不着知道别的。
+
+规则：
+
+- **没有开放的端口时不写这个字段。** 控制面不发空列表，agent 收到空列表按 `SchemaInvalidValue` 拒收。没开端口的组，声明的字节、两个步骤的输入摘要、`claudam-gw` 的 `configDigest`、防火墙规则摘要都和加这个字段之前一样（第 1.2 节）。它和 `work.software` 一样是「每个字段都有值」的例外，缺省的含义是一个都不开。
+- 带这个字段的 `Tenant` 要求 agent 的结构修订号不低于 7，网关克隆自配方 4 及以后的模板（01 第 7.6 节）。控制面在收下请求时就核（03 第 4.6 节）；agent 遇到网关的配方不够，按 `ApplyRejected` 报，不重试。
+- 列表的次序没有意义，规定从小到大是为了同一组端口只有一种写法、一个摘要。
+- 目标不写在声明里：总是这一组的 `work.address`、同一个端口号。允许的来源也不写：总是本机的 `gwout` 地址（底线 15）。
+
+下面几样只存在控制面（05 第 2.3 节 `tenants.service_ports`），不下发，改它们不加版本、不动网关：
+
+| 字段 | 取值 | 缺省 | 含义 |
+|---|---|---|---|
+| `protocol` | `http`、`h2c`、`https` | `http` | 宿主机到服务这一段说什么。`h2c` 是 HTTP/2 明文（gRPC）；`https` 不核服务的证书 |
+| `plainHttp` | 布尔 | `false` | 对外是不是也收明文 `http://`。假：`http://` 来的回 308 跳到 `https://` |
+| `note` | 最多 100 个字符，不能有控制字符 | 空 | 给人看的 |
+
+网址由编号和端口拼出来：`<编号的小写><端口>.<服务域名>`。反过来拆：前 6 个字符是编号，其余是端口，格式 `^([2-9a-np-z]{6})([1-9][0-9]{3,4})$`。拼和拆写在 `internal/core`，只写一份。
+
 ---
 
 ## 5. 步骤的输入与重做范围
@@ -380,13 +403,15 @@ agent 的 Tenant 控制器按这张表计算每一步的 `inputsDigest`。某一
 | `Admitted` | 无 | 无。只在第一次开通时评估一次，评估时用到 `storage` 和两台 VM 的 `sizes`；通过后锁定 |
 | `NetworkReady` | `network.vnet` | 无 |
 | `GatewayCreated` | `gateway.vmid`、`gateway.incarnation`、`storage` | `GatewayFirewalled`、`GatewayConfigured`、`ProxyVerified` |
-| `GatewayFirewalled` | `gateway.egressAddress`、`gateway.proxy.address`、`port`、`udp`、`gateway.relay.*` | `GatewayConfigured`、`ProxyVerified` |
-| `GatewayConfigured` | `gateway.egressAddress`、`innerAddress`、`gateway.proxy.*`（含密钥引用）、`gateway.limits.*`、`gateway.relay.*`、`gateway.dns.*`、`work.address` | `ProxyVerified` |
+| `GatewayFirewalled` | `gateway.egressAddress`、`gateway.proxy.address`、`port`、`udp`、`gateway.relay.*`、`gateway.services.ports`（没有时不参与） | `GatewayConfigured`、`ProxyVerified` |
+| `GatewayConfigured` | `gateway.egressAddress`、`innerAddress`、`gateway.proxy.*`（含密钥引用）、`gateway.limits.*`、`gateway.relay.*`、`gateway.dns.*`、`gateway.services.ports`（没有时不参与）、`work.address` | `ProxyVerified` |
 | `ProxyVerified` | `gateway.proxy.address`、`port`、`credentials` | 无 |
 | `WorkCreated` | `work.vmid`、`work.incarnation`、`storage` | `WorkBooted`、`WorkVerified`、`WorkSoftwareInstalled` |
 | `WorkBooted` | 无 | `WorkVerified`、`WorkSoftwareInstalled` |
 | `WorkVerified` | 无 | `WorkSoftwareInstalled` |
 | `WorkSoftwareInstalled` | 无 | 无 |
+
+开、关服务端口因此会重做网关的防火墙和配置，再跑一遍代理自检：网关里的规则重装一次；开第一个端口、关任何一个端口时 sing-box 也重启，这一组已有的连接断一次，已经开着端口时再加则不断（04 第 6.2 节）。这一组显示 `Updating` 一两分钟，工作 VM 不动。一次改几个端口只重做一遍。
 
 「仅创建时」的字段不在输入里：改它们不触发重做，下一次代次加一时才用到新值。`work.software` 也是这样，所以 `WorkSoftwareInstalled` 只在开通和重装工作 VM 时做。
 
@@ -557,7 +582,7 @@ force: false                      # 为真时忽略失败名单
 
 `ImageDownloaded`（`ChecksumMismatch`、`DownloadFailed`、`RecipeRetired`）、`BuildVMCreated`（`OwnershipConflict`、`ImportFailed`、`RecipeRetired`）、`Installed`（`GuestAgentTimeout`、`InstallFailed`、`ArtifactChecksumMismatch`、`SelfTestFailed`、`RecipeRetired`）、`Sealed`（`ConvertFailed`）。全部是步骤条件。
 
-`RecipeRetired`：模板的配方版本已退役（网关和访问点的配方 1，08 第 3.5 条；网关的配方 2，08 第 5.19 条）。已经建好的这种模板照常使用、照常核对，但 agent 不再建它：还没下载镜像时在 `ImageDownloaded` 报；镜像已经在（同名的镜像文件别的模板下过）、构建 VM 还没建好时在 `BuildVMCreated` 报，agent 重启后接手改名前建了一半的构建 VM 时，照常先把半成品清掉（04 第 8.6 节），然后也在这里报，不再重建；构建 VM 建好、还没装完时在 `Installed` 报；都是终态失败，不消耗重试次数，不下载、不建 VM、不跑安装。要用新模板，声明一个当前配方的新模板名。与阶段的对应：`ImageDownloaded` 没完成是 `Downloading`，`BuildVMCreated` 没完成是 `Building`，`Installed` 没完成是 `Installing`，`Sealed` 没完成是 `Sealing`。
+`RecipeRetired`：模板的配方版本已退役（网关和访问点的配方 1，08 第 3.5 条；网关的配方 2，08 第 5.19 条；M13 起网关的配方 3，08 第 5.20 条）。已经建好的这种模板照常使用、照常核对，但 agent 不再建它：还没下载镜像时在 `ImageDownloaded` 报；镜像已经在（同名的镜像文件别的模板下过）、构建 VM 还没建好时在 `BuildVMCreated` 报，agent 重启后接手改名前建了一半的构建 VM 时，照常先把半成品清掉（04 第 8.6 节），然后也在这里报，不再重建；构建 VM 建好、还没装完时在 `Installed` 报；都是终态失败，不消耗重试次数，不下载、不建 VM、不跑安装。要用新模板，声明一个当前配方的新模板名。与阶段的对应：`ImageDownloaded` 没完成是 `Downloading`，`BuildVMCreated` 没完成是 `Building`，`Installed` 没完成是 `Installing`，`Sealed` 没完成是 `Sealing`。
 
 ### 7.4 下发时的拒收原因
 
@@ -582,7 +607,23 @@ force: false                      # 为真时忽略失败名单
 
 两边共用的通用错误码（不针对某个资源的规则）：`NotFound`（404，对象不存在）、`Unavailable`（503，agent 正在启动或切换，带 `Retry-After`）、`Internal`（500，内部错误，细节只进日志）、`NotDeletable`（409，资源的阶段不允许删除，见 03 第 2.2 节）、`NotInTrial`（409，确认升级时不在试用期或版本对不上，见 03 第 2.7 节）。claudam-control 对你的接口另用：`Unauthorized`（401，管理令牌缺失或不对；M9 起也指会话令牌查不到、过期、已撤销或换过管理令牌）、`Forbidden`（403，`Host` 头不在允许的值里；M9 起也指会话令牌调了没对会话放开的接口，`details.reason` 为 `NotOpenToSessions` 或 `ReadScope`，11 第 3.1 节）、`ConfirmationRequired`（400，破坏性操作缺 `confirm` 或值不是对象的名字）、`Conflict`（409，与当前状态冲突，`details.reason` 写明，例如宿主机还有组、指纹对不上）。
 
-claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对不上，全局只读）、`HostWriteBlocked`（某台宿主机对账冲突后停止了写入）、`IdempotencyKeyReused`（同一个幂等键而请求内容不同）。管理界面另用两个（M9）：`RateLimited`（429，连续出示错误的令牌登录后，一段时间内拒绝出示错误令牌的登录，带 `Retry-After`；出示对的令牌不受影响，11 第 3.6 节）；`PreconditionFailed`（412，`If-Match` 和对象现在的版本号不同，`details` 带现在的版本号；现在只有 `PATCH /hosts/{h}/config` 收这个头，03 第 4.9 节）。`AgentTooOld` 不是错误码，是宿主机不可调度的一种原因；带安装项的组没有修订号够的宿主机时，它也是这一组 `Unschedulable` 的原因，`PATCH`、`reset-work` 被挡时出现在 `Conflict` 的 `details.reason` 里（03 第 4.6 节）。《04-dataplane.md》第 6.5 节里自检各项的 `detail` 取值只在 `claudam-gw` 的输出里用，不是条件的原因码。
+claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对不上，全局只读）、`HostWriteBlocked`（某台宿主机对账冲突后停止了写入）、`IdempotencyKeyReused`（同一个幂等键而请求内容不同）。管理界面另用两个（M9）：`RateLimited`（429，连续出示错误的令牌登录后，一段时间内拒绝出示错误令牌的登录，带 `Retry-After`；出示对的令牌不受影响，11 第 3.6 节）；`PreconditionFailed`（412，`If-Match` 和对象现在的版本号不同，`details` 带现在的版本号；现在只有 `PATCH /hosts/{h}/config` 收这个头，03 第 4.9 节）。`AgentTooOld` 不是错误码，是宿主机不可调度的一种原因；带安装项的组没有修订号够的宿主机时，它也是这一组 `Unschedulable` 的原因，`PATCH`、`reset-work` 被挡时出现在 `Conflict` 的 `details.reason` 里（03 第 4.6 节）。
+
+开放服务端口（M13，`PUT /tenants/{id}/services`，03 第 4.6 节）被挡时都是 409 `Conflict`，`details.reason` 取：
+
+| `details.reason` | 何时 | 下一步 |
+|---|---|---|
+| `ServicesDisabled` | 控制面没设 `CLAUDAM_SERVICE_DOMAIN` | 先按 09 第 15 节打开这个功能 |
+| `NotDelivered` | 这一组还没交付过 | 等它第一次 `Ready` |
+| `AgentTooOld` | 宿主机的 agent 结构修订号不到 7，或升级还没确认 | 先升级 agent |
+| `GatewayTemplateTooOld` | 这一组的网关克隆自配方 4 以前的模板；`details.template` 写明是哪个 | 先用新模板重建网关 |
+| `PlainHttpUnavailable` | 这次有端口把 `plainHttp` 改成真（或新开就带着它），而宿主机没放行 80 | 先开 80（09 第 15 节），或者改回只收 HTTPS |
+
+已清除、在待删除或正在删除的组照别的接口一样回 409 `Conflict`。按上表的次序判断，先中先停。只关端口、不开新的时不受这张表限制（03 第 4.6 节）。
+
+服务网址上平台自己回的错误不用上面的格式，另有三个代码（`not_found`、`upstream_unreachable`、`route_unavailable`，03 第 4.11 节）：那是给租户的客户端看的。
+
+《04-dataplane.md》第 6.5 节里自检各项的 `detail` 取值只在 `claudam-gw` 的输出里用，不是条件的原因码。
 
 ---
 
@@ -677,6 +718,8 @@ details: {}
 | 安装查进度的间隔 | 5 秒（调和引擎对「进行中」的重排间隔），不计失败、不退避 | 否 |
 | 安装的失败上限 | 同一项连续 3 次（第 7.2 节） | 否 |
 | 安装失败带回的日志 | 最后 1 KiB，滤成可打印的 ASCII | 否 |
+| 开放的服务端口 | 每组至多 8 个，缺省没有；1024 到 65535，除去 1080、2222、5353、7890、7891（第 4.4 节） | 否 |
+| 服务端口的并发 | 每个网关合计 256 个并发连接、每秒 500 个新建（突发 1000），超过的回 RST（04 第 6.1 节；沙箱里定的，07 第 2.35 节） | 否 |
 | 平台接入点的巡检 | `claudam-ap status` 每 5 分钟；端口转发每 1 分钟；从宿主机连接入点上每个生效账号的 sshd（各自的端口）每 5 分钟，某个端口连续 2 次不过才让 `SSHReachable` 变假，一次通过就变回真；每个账号的中转核对在写入后做一次，之后每 30 分钟一次 | 否 |
 | 宿主机动作最小间隔 | 重启 30 分钟；软件包升级 60 分钟 | 否 |
 | 宿主机只报告项的阈值 | 固态盘磨损 80%；存储剩余不足 15%；agent 证书剩余不足 30 天；测过的 PVE 版本 `9.3.` 系列 | 否 |
@@ -908,3 +951,9 @@ status:
 2026-12-20：第 8 节加 `CP_LOGIN_OTP_CHANGED`（登录的一次性码可以关，08 第 8.11 条）。
 
 2026-12-20：第 3 节 `recipe.version`：网关的配方 3（工作 VM 能 ping 外网，08 第 5.19 条），要修订号 6；网关的配方 2 退役（第 7.3 节 `RecipeRetired`）。
+
+2026-12-21：从外面用工作 VM 里的服务（08 第 5.20 条，M13）：第 2.1 节 `extraRules` 写明 443、80 的用处；第 3.1 节网关的配方 4，要修订号 7；第 4.1 节加 `gateway.services.ports`，新加第 4.4 节；第 5 节两步的输入加它（没有时不参与摘要）；第 7.4 节加开端口被挡的 `details.reason`；第 9 节加两行。还没实现。
+
+2026-12-22：第 5、9 节：服务端口的新建速率从每秒 50 个改成 500 个；什么时候断已有的连接写细（M13 的沙箱核对，07 第 2.35 节）。
+
+2026-12-22：M13 的代码写完，第 3.1 节网关的配方 4 改成现在的；2026-12-21 那一条的「还没实现」作废。

@@ -1,0 +1,14 @@
+=== kernel 6.18.70-0-virt, 450 new connections/s for 50 s
+start: 0 entries, early_drop/drop/insert_failed summed: 0 0 0
+after 10 s: 9226 entries, early_drop/drop/insert_failed summed: 0 0 0
+after 20 s: 16384 entries, early_drop/drop/insert_failed summed: 0 1679 0
+after 30 s: 16384 entries, early_drop/drop/insert_failed summed: 0 23983 0
+after 40 s: 16384 entries, early_drop/drop/insert_failed summed: 0 47607 0
+hold {'ok': 20}
+probe {'ok': 386, 'TimeoutError': 550, 'slow': 4}
+churn {'ok': 8020, 'TimeoutError': 12567, 'ConnectionResetError': 563}
+end: 16384 entries, early_drop/drop/insert_failed summed: 2 68812 0
+CLOSE 139  TIME_WAIT 16080  
+[   56.555684] nf_conntrack: nf_conntrack: table full in netns 4026532130, dropping packet
+[   57.320288] nf_conntrack: nf_conntrack: table full in netns 4026532130, dropping packet
+=== done

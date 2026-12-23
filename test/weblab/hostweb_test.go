@@ -48,19 +48,49 @@ const pebbleConfig = `{"pebble": {
   "profiles": {"default": {"description": "weblab", "validityPeriod": 7776000}}
 }}`
 
+// runHostWeb starts Caddy as claudam-web runs it on the host: not root,
+// nothing but its state writable, no capabilities. CLAUDAM_ACME_CA and
+// SSL_CERT_FILE point it at Pebble; nothing else differs from the host.
+// extra are more docker arguments (services_test.go).
+func runHostWeb(t *testing.T, dir string, extra ...string) {
+	t.Helper()
+	args := append([]string{"run", "-d", "--name", project + "-hostweb", "--network", "container:" + project + "-claudam-control-1",
+		"--user", "10002:10002", "--read-only",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"-e", "CLAUDAM_PUBLIC_HOSTS=" + domain,
+		"-e", "CLAUDAM_ACME_CA=https://pebble:14000/dir",
+		"-e", "SSL_CERT_FILE=/pebble/minica.pem",
+		"-e", "XDG_DATA_HOME=/var/lib/claudam-web", "-e", "XDG_CONFIG_HOME=/var/lib/claudam-web",
+		"-v", filepath.Join(dir, "state") + ":/var/lib/claudam-web",
+		"-v", filepath.Join(dir, "host") + ":/opt/claudam/current/host:ro",
+		"-v", filepath.Join(dir, "web") + ":/opt/claudam/current/web:ro",
+		"-v", filepath.Join(dir, "pebble", "minica.pem") + ":/pebble/minica.pem:ro"}, extra...)
+	args = append(args, "--entrypoint", "caddy", caddyImage,
+		"run", "--config", "/opt/claudam/current/host/Caddyfile", "--adapter", "caddyfile")
+	if out, err := docker(args...); err != nil {
+		t.Fatalf("host web: %v %s", err, out)
+	}
+}
+
 // hostWeb runs deploy/host/Caddyfile with the shared site.caddy, laid out as
 // in the release package (/opt/claudam/current/host/, .../web/), in the
 // lab's claudam-control network namespace: 127.0.0.1:7080 is claudam-control
 // as on the host (11 §2.1, 09 §13.1). The certificate comes from Pebble by
 // TLS-ALPN-01. 06 M12 "Caddy" and "来源地址".
-func hostWeb(t *testing.T, l *lab, admin string, op *operator) {
+func hostWeb(t *testing.T, l *lab, admin string, op *operator, tn *tenant) {
 	dir := filepath.Join(l.tmp, "hostweb")
-	for _, d := range []string{"host", "pebble"} {
+	for _, d := range []string{"host", "pebble", "state"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for src, dst := range map[string]string{"deploy/host/Caddyfile": "host/Caddyfile", "web/admin/site.caddy": "host/site.caddy"} {
+	// Caddy's own state, writable for its user; kept when the services test
+	// starts it again.
+	if err := os.Chmod(filepath.Join(dir, "state"), 0o777); err != nil { //nolint:gosec // a temporary directory
+		t.Fatal(err)
+	}
+	for src, dst := range map[string]string{"deploy/host/Caddyfile": "host/Caddyfile", "web/admin/site.caddy": "host/site.caddy",
+		"deploy/host/services.caddy": "host/services.caddy", "deploy/host/cloudflare-ips.caddy": "host/cloudflare-ips.caddy"} {
 		b, err := os.ReadFile(filepath.Join(l.root, src))
 		if err != nil {
 			t.Fatal(err)
@@ -103,24 +133,10 @@ func hostWeb(t *testing.T, l *lab, admin string, op *operator) {
 		pebbleImage, "-config", "/config.json"); err != nil {
 		t.Fatalf("pebble: %v %s", err, out)
 	}
-	// As claudam-web on the host: not root, nothing but its state
-	// writable, no capabilities. CLAUDAM_ACME_CA and SSL_CERT_FILE point it
-	// at Pebble; nothing else differs from the host.
-	if out, err := docker("run", "-d", "--name", hostweb, "--network", "container:"+project+"-claudam-control-1",
-		"--user", "10002:10002", "--read-only",
-		"--tmpfs", "/var/lib/claudam-web:uid=10002,gid=10002,mode=0700",
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"-e", "CLAUDAM_PUBLIC_HOSTS="+domain,
-		"-e", "CLAUDAM_ACME_CA=https://pebble:14000/dir",
-		"-e", "SSL_CERT_FILE=/pebble/minica.pem",
-		"-e", "XDG_DATA_HOME=/var/lib/claudam-web", "-e", "XDG_CONFIG_HOME=/var/lib/claudam-web",
-		"-v", filepath.Join(dir, "host")+":/opt/claudam/current/host:ro",
-		"-v", filepath.Join(dir, "web")+":/opt/claudam/current/web:ro",
-		"-v", filepath.Join(dir, "pebble", "minica.pem")+":/pebble/minica.pem:ro",
-		"--entrypoint", "caddy", caddyImage,
-		"run", "--config", "/opt/claudam/current/host/Caddyfile", "--adapter", "caddyfile"); err != nil {
-		t.Fatalf("host web: %v %s", err, out)
-	}
+	// Without /etc/claudam-web and CLAUDAM_SERVICE_DOMAIN: the work VM
+	// services are off, and everything here is as before M13 (06 M13
+	// "功能没打开").
+	runHostWeb(t, dir)
 
 	// Pebble's root this run, from its management API.
 	var roots *x509.CertPool
@@ -353,4 +369,7 @@ func hostWeb(t *testing.T, l *lab, admin string, op *operator) {
 			}
 		}
 	})
+	// Last: it starts Caddy again with the services on and ends without
+	// claudam-control.
+	t.Run("services", func(t *testing.T) { services(t, l, tn, dir, roots, do) })
 }

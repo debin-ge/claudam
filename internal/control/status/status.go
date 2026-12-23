@@ -31,6 +31,8 @@ type Deriver struct {
 	// AccessPointChanged runs after a committed status batch that carried
 	// a host's AccessPoint status (the external check, 03 §3.2a).
 	AccessPointChanged func(host string)
+	// Routes is told when a tenant is purged (03 §4.11).
+	Routes *tenants.Routes
 
 	mu      sync.Mutex
 	pending map[string]*txState // per host, between OnStatus and AfterStatus
@@ -199,7 +201,11 @@ func (d *Deriver) OnPurged(ctx context.Context, host, kind, name string) error {
 	if kind != resources.KindTenant {
 		return nil
 	}
-	return d.DB.Tx(ctx, func(tx pgx.Tx) error { return tenants.Purge(ctx, tx, host, name) })
+	if err := d.DB.Tx(ctx, func(tx pgx.Tx) error { return tenants.Purge(ctx, tx, host, name) }); err != nil {
+		return err
+	}
+	d.Routes.Refresh(ctx, name)
+	return nil
 }
 
 // Evaluate re-derives one tenant in its own transaction.

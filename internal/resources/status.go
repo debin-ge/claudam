@@ -160,6 +160,13 @@ type AgentStatus struct {
 	LastFailure    *AgentFailure `json:"lastFailure,omitempty"`
 }
 
+// UpgradeConfirmed: the agent is running and its version is the last
+// confirmed one, so it cannot be rolled back to an older one (03 §3.2). An
+// empty section (no status yet) is not confirmed.
+func (a AgentStatus) UpgradeConfirmed() bool {
+	return a.State == AgentRunning && a.Version != "" && a.Version == a.LastConfirmed
+}
+
 type AgentFailure struct {
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`

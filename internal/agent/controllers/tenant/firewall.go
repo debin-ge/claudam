@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
+	"claudam/internal/agent/invariants"
 	"claudam/internal/agent/vmfw"
 	"claudam/internal/core"
 	"claudam/internal/reconcile"
@@ -26,6 +28,7 @@ const (
 	CommentProxyUDP = "proxy-udp"
 	CommentRelay    = "relay"
 	CommentICMP     = "icmp"
+	CommentService  = "svc"
 )
 
 // VMRule is one VM firewall rule as compared and digested.
@@ -41,10 +44,21 @@ var gatewayOptions = map[string]string{
 	"dhcp": "0", "ndp": "0", "radv": "0",
 }
 
-// DesiredGatewayFirewall computes the firewall of a tenant spec on a host
-// of naming family n. icmp adds rule 4, the work VM's ping (04 §5.5, 08
-// rule 5.19), for a gateway that lets it out.
-func DesiredGatewayFirewall(s *resources.TenantSpec, n core.Names, icmp bool) GatewayFirewall {
+// GatewayCaps is what a gateway can do beyond recipe 2, by the recipe of the
+// template it was cloned from.
+type GatewayCaps struct {
+	// ICMP: the work VM pings out (recipe 3, 08 rule 5.19).
+	ICMP bool
+	// Services: open service ports are forwarded (recipe 4, 08 rule 5.20).
+	Services bool
+}
+
+// DesiredGatewayFirewall computes the firewall of a tenant spec on host
+// number host of naming family n. caps.ICMP adds rule 4, the work VM's ping,
+// and caps.Services rule 5 when service ports are open (04 §5.5). Rule 5's
+// source is the host's own egress network address, from the host number and
+// never from the declaration (invariant 15).
+func DesiredGatewayFirewall(s *resources.TenantSpec, n core.Names, host int, caps GatewayCaps) GatewayFirewall {
 	g := s.Gateway
 	opts := map[string]string{}
 	for k, v := range gatewayOptions {
@@ -59,10 +73,27 @@ func DesiredGatewayFirewall(s *resources.TenantSpec, n core.Names, icmp bool) Ga
 			{Type: "in", Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: g.Relay.AllowFrom, DPort: strconv.Itoa(g.Relay.Port), Enable: true, Comment: n.Mark(CommentRelay)},
 		},
 	}
-	if icmp {
+	if caps.ICMP {
 		fw.Rules = append(fw.Rules, VMRule{Type: "out", Action: "ACCEPT", Iface: "net0", Proto: "icmp", ICMPType: "echo-request", Enable: true, Comment: n.Mark(CommentICMP)})
 	}
+	if ports := g.ServicePorts(); caps.Services && len(ports) > 0 {
+		list := make([]string, len(ports))
+		for i, p := range ports {
+			list[i] = strconv.Itoa(p)
+		}
+		fw.Rules = append(fw.Rules, VMRule{Type: "in", Action: "ACCEPT", Iface: "net0", Proto: "tcp", Source: core.GwoutGateway(host),
+			DPort: strings.Join(list, ","), Enable: true, Comment: n.Mark(CommentService)})
+	}
 	return fw
+}
+
+// inv15Firewall is invariant 15 on a firewall about to be written.
+func inv15Firewall(id invariants.Identity, s *resources.TenantSpec, f GatewayFirewall) error {
+	rules := make([]invariants.GatewayFirewallRule, 0, len(f.Rules))
+	for _, r := range f.Rules {
+		rules = append(rules, invariants.GatewayFirewallRule{Type: r.Type, Action: r.Action, Iface: r.Iface, Proto: r.Proto, Source: r.Source, DPort: r.DPort, Enable: r.Enable})
+	}
+	return invariants.Inv15GatewayFirewall(id, s, f.Options["policy_in"], rules)
 }
 
 // observedFirewall reads the gateway's VM firewall in the same shape.
@@ -97,7 +128,7 @@ func (c *Controller) checkFirewall(ctx context.Context, t *tn) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return have.Digest() == DesiredGatewayFirewall(&t.spec, t.names, c.icmpEgress(ctx, t)).Digest(), nil
+	return have.Digest() == DesiredGatewayFirewall(&t.spec, t.names, t.host, c.gwCaps(ctx, t)).Digest(), nil
 }
 
 // applyFirewall writes the VM firewall. Rule changes add the new rules on
@@ -111,8 +142,9 @@ func (c *Controller) applyFirewall(ctx context.Context, t *tn) error {
 // (the step or the health correction).
 func (c *Controller) writeFirewall(ctx context.Context, t *tn, op string) error {
 	w := vmfw.Writer{Engine: c.A.Engine, PVE: c.A.PVE, Op: op, Owner: t.owner, VMID: t.spec.Gateway.VMID,
-		There: func(ctx context.Context) error { return c.gatewayThere(ctx, t) }}
-	return w.Write(ctx, DesiredGatewayFirewall(&t.spec, t.names, c.icmpEgress(ctx, t)))
+		There: func(ctx context.Context) error { return c.gatewayThere(ctx, t) },
+		Check: func(want GatewayFirewall) error { return inv15Firewall(c.A.Identity(), &t.spec, want) }}
+	return w.Write(ctx, DesiredGatewayFirewall(&t.spec, t.names, t.host, c.gwCaps(ctx, t)))
 }
 
 // fwFile is the VM firewall file (04 §4.6 step 6).

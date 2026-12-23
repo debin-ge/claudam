@@ -531,7 +531,7 @@ func (s *Scheduler) Evaluate(ctx context.Context, q tenants.Querier, host string
 	var hcStatus resources.HostConfigStatus
 	_ = json.Unmarshal(statusB, &hcStatus)
 	hs.AgentRevision = schemaRev
-	hs.UpgradeConfirmed = UpgradeConfirmed(hcStatus.Agent)
+	hs.UpgradeConfirmed = hcStatus.Agent.UpgradeConfirmed()
 	if hcStatus.Firewall.State != resources.FirewallConfirmed {
 		reasons = append(reasons, "firewall is not Confirmed")
 	}
@@ -576,13 +576,6 @@ func (s *Scheduler) Evaluate(ctx context.Context, q tenants.Querier, host string
 	hs.Reasons = reasons
 	hs.Schedulable = len(reasons) == 0
 	return hs, nil
-}
-
-// UpgradeConfirmed reads a HostConfig status's agent section: Running and
-// the running version is the last confirmed one (03 §3.2). An empty
-// section (no status yet) is not confirmed.
-func UpgradeConfirmed(a resources.AgentStatus) bool {
-	return a.State == resources.AgentRunning && a.Version != "" && a.Version == a.LastConfirmed
 }
 
 // pending sums the declared VMs of host's tenants whose creation step is

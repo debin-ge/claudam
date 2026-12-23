@@ -36,9 +36,11 @@ type fakeSys struct {
 	// noListen: sing-box exits at once and supervise-daemon respawns it,
 	// so OpenRC says "started" but nothing listens (04 §6.8).
 	noListen bool
-	state    map[string]string
-	arping   bool
-	root     string
+	// serviceTaken: another program holds the service inbound's port.
+	serviceTaken bool
+	state        map[string]string
+	arping       bool
+	root         string
 }
 
 func (f *fakeSys) run(_ context.Context, name string, args ...string) (string, int, error) {
@@ -76,15 +78,22 @@ func (f *fakeSys) run(_ context.Context, name string, args ...string) (string, i
 			}
 			f.state[svc] = "started"
 			if svc == "sing-box" {
-				relay := 0
+				relay, service := 0, 0
 				if c, err := readSingBox(&env{root: f.root}); err == nil {
 					for _, in := range c.Inbounds {
-						if in.Tag == "mgmt-in" {
+						switch in.Tag {
+						case "mgmt-in":
 							relay = in.ListenPort
+						case "svc-in":
+							service = in.ListenPort
 						}
 					}
 				}
-				writeSockets(f.root, relay, 0, !f.noListen)
+				missing := 0
+				if f.serviceTaken {
+					missing = service
+				}
+				writeSockets(f.root, relay, missing, !f.noListen, service)
 			}
 			return "", 0, nil
 		case "stop":
@@ -386,15 +395,16 @@ const singBoxPID = "4242"
 
 // writeSockets writes /proc/net/{tcp,udp} with the five ports (but
 // missing) and, when owned, a sing-box process holding those sockets.
-// Without owned the ports are held by some other program.
-func writeSockets(root string, relay, missing int, owned bool) {
+// Without owned the ports are held by some other program. extra are further
+// TCP ports.
+func writeSockets(root string, relay, missing int, owned bool, extra ...int) {
 	line := func(port int, st string) string {
 		return fmt.Sprintf("   0: 00000000:%04X 00000000:0000 %s 00000000:00000000 00:00000000 00000000     0        0 %d 1\n", port, st, inode(port, st))
 	}
 	tcp := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 	udp := "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n"
 	var held []int
-	for _, p := range []int{gwapi.PortTCPRedirect, gwapi.PortDNS, gwapi.PortSelf, relay} {
+	for _, p := range append([]int{gwapi.PortTCPRedirect, gwapi.PortDNS, gwapi.PortSelf, relay}, extra...) {
 		if p != missing && p > 0 {
 			tcp += line(p, "0A")
 			held = append(held, inode(p, "0A"))
@@ -807,7 +817,7 @@ func TestApplyRestoresWhenSingBoxCrashLoops(t *testing.T) {
 	}
 	before := snapshot(t, e)
 	f.noListen = true
-	in := input(t, func(m map[string]any) { m["limits"].(map[string]any)["maxConnections"] = 1024 })
+	in := input(t, func(m map[string]any) { m["proxy"].(map[string]any)["password"] = secretPass + "2" })
 	o, code := doApply(t, e, out, in)
 	if code != gwapi.ExitSingBox || o.OK || o.Stage != gwapi.StageSingBox || !strings.Contains(o.Error, "not listening") {
 		t.Fatalf("crash loop: %d %+v", code, o)

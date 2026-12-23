@@ -98,8 +98,8 @@ type Controller struct {
 	// booted holds the work incarnation whose first boot (cloud-init)
 	// finished in this process.
 	booted map[string]int64
-	// verified holds the ProxyVerified inputs digest whose selfcheck
-	// passed in this process.
+	// verified holds, per tenant, what the selfcheck that passed in this
+	// process was run against (verifiedKey).
 	verified map[string]string
 	// due holds the next patrol times per tenant.
 	due map[string]patrolDue

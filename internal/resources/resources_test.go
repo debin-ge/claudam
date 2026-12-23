@@ -188,6 +188,12 @@ func TestHostConfigNamingFamily(t *testing.T) {
 	}
 }
 
+func tenantWithServices(ports ...int) resources.TenantSpec {
+	s := fixture.TenantSpec()
+	s.Gateway.Services = &resources.TenantServicesSpec{Ports: ports}
+	return s
+}
+
 // Golden digests: the inputs digest of every step for fixed inputs. These
 // values must never change across agent versions (02 §1.2). A failing test
 // here means an upgrade would redo steps on every running tenant.
@@ -202,6 +208,7 @@ func TestGoldenStepDigests(t *testing.T) {
 		spec any
 	}{
 		{resources.KindTenant, "tenant-step-digests.json", fixture.TenantSpec()},
+		{resources.KindTenant, "tenant-services-step-digests.json", tenantWithServices(3456, 8080)},
 		{resources.KindHostConfig, "hostconfig-step-digests.json", fixture.HostConfigSpec()},
 		{resources.KindTemplate, "template-step-digests.json", fixture.GatewayTemplateSpec()},
 		{resources.KindAccessPoint, "accesspoint-step-digests.json", fixture.AccessPointSpec()},
@@ -269,6 +276,8 @@ func TestRedoScope(t *testing.T) {
 		// work.software is in no step's inputs (02 §4.3): adding, changing
 		// or dropping it redoes nothing.
 		{"software added", func(s *resources.TenantSpec) { s.Work.Software = fixture.SoftwareItems() }, nil},
+		{"service port opened", func(s *resources.TenantSpec) { *s = tenantWithServices(3456) },
+			[]string{"GatewayConfigured", "GatewayFirewalled", "ProxyVerified"}},
 		{"disk limits", func(s *resources.TenantSpec) { s.Work.DiskLimits.IOPSRead = 100 }, nil},
 		{"template", func(s *resources.TenantSpec) { s.Templates.Gateway = "gw-2026.12.2" }, nil},
 		{"power", func(s *resources.TenantSpec) { s.Work.Power = "Running" }, nil},
@@ -317,6 +326,7 @@ func TestTenantMutability(t *testing.T) {
 		{"absent", func(s *resources.TenantSpec) { s.State = "Absent" }, true},
 		{"doh", func(s *resources.TenantSpec) { s.Gateway.DNS.DoH = "9.9.9.9" }, true},
 		{"software added", func(s *resources.TenantSpec) { s.Work.Software = fixture.SoftwareItems() }, true},
+		{"service port opened", func(s *resources.TenantSpec) { *s = tenantWithServices(3456) }, true},
 	}
 	for _, c := range cases {
 		s := fixture.TenantSpec()
@@ -610,14 +620,94 @@ func TestAliasCIDRFromPVE(t *testing.T) {
 	for in, want := range map[string]string{
 		"203.0.113.121":    "203.0.113.121/32",
 		"203.0.113.121/32": "203.0.113.121/32",
-		"10.0.0.0/8":         "10.0.0.0/8",
-		"2001:db8::1":        "2001:db8::1/128",
-		"2001:db8::/64":      "2001:db8::/64",
-		"":                   "",
-		"dc/other":           "dc/other",
+		"10.0.0.0/8":       "10.0.0.0/8",
+		"2001:db8::1":      "2001:db8::1/128",
+		"2001:db8::/64":    "2001:db8::/64",
+		"":                 "",
+		"dc/other":         "dc/other",
 	} {
 		if got := resources.AliasCIDRFromPVE(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestServicePorts is 02 §4.4: what gateway.services.ports may hold, that
+// opening, changing and closing ports are all allowed changes, and that a
+// tenant without the field is, byte for byte and digest for digest, what it
+// was before the field existed.
+func TestServicePorts(t *testing.T) {
+	spec := func(ports ...int) []byte {
+		s := fixture.TenantSpec()
+		if ports != nil {
+			s.Gateway.Services = &resources.TenantServicesSpec{Ports: ports}
+		}
+		b, err := resources.EncodeSpec(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	parse := func(raw []byte) (*resources.Parsed, error) {
+		return resources.ParseEnvelope(fixture.EnvelopeBytes(fixture.Envelope(resources.KindTenant, "aB3xQ9", 1, json.RawMessage(raw))))
+	}
+	eight := []int{1024, 3001, 3002, 3003, 3004, 3005, 3006, 65535}
+	for _, ok := range [][]int{{3456}, {3456, 8080}, eight} {
+		p, err := parse(spec(ok...))
+		if err != nil {
+			t.Fatalf("%v: %v", ok, err)
+		}
+		if !slices.Equal(p.Tenant.Gateway.ServicePorts(), ok) {
+			t.Fatalf("%v read back as %v", ok, p.Tenant.Gateway.ServicePorts())
+		}
+	}
+	none := string(spec())
+	with := func(services string) []byte {
+		return []byte(strings.Replace(none, `"gateway":{`, `"gateway":{"services":`+services+`,`, 1))
+	}
+	for name, c := range map[string]struct {
+		services, code string
+	}{
+		"empty list":    {`{"ports":[]}`, resources.CodeSchemaInvalidValue},
+		"not sorted":    {`{"ports":[8080,3456]}`, resources.CodeSchemaInvalidValue},
+		"nine":          {`{"ports":[3001,3002,3003,3004,3005,3006,3007,3008,3009]}`, resources.CodeInvariantViolation},
+		"twice":         {`{"ports":[3456,3456]}`, resources.CodeInvariantViolation},
+		"low":           {`{"ports":[1023]}`, resources.CodeInvariantViolation},
+		"high":          {`{"ports":[65536]}`, resources.CodeInvariantViolation},
+		"gateway's own": {`{"ports":[2222]}`, resources.CodeInvariantViolation},
+	} {
+		if _, err := parse(with(c.services)); resources.CodeOf(err) != c.code {
+			t.Errorf("%s: %v, want %s", name, err, c.code)
+		}
+	}
+	for name, services := range map[string]string{
+		"no ports": `{}`, "unknown field": `{"ports":[3456],"allowFrom":"10.200.1.1"}`, "text": `{"ports":["3456"]}`,
+	} {
+		if _, err := parse(with(services)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	if strings.Contains(none, "services") {
+		t.Fatalf("a tenant with no port open carries the field: %s", none)
+	}
+
+	for name, c := range map[string][2][]byte{
+		"open": {spec(), spec(3456)}, "add": {spec(3456), spec(3456, 8080)},
+		"remove": {spec(3456, 8080), spec(8080)}, "close all": {spec(3456), spec()},
+	} {
+		if err := resources.CheckMutability(resources.KindTenant, c[0], c[1]); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		old, err := resources.StepDigests(resources.KindTenant, c[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		redo, err := resources.StepsToRedo(resources.KindTenant, old, c[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(redo) != 3 || !redo[resources.CondGatewayFirewalled] || !redo[resources.CondGatewayConfigured] || !redo[resources.CondProxyVerified] {
+			t.Errorf("%s redoes %v", name, redo)
 		}
 	}
 }

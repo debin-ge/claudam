@@ -20,6 +20,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -27,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"claudam/internal/core"
 	"claudam/internal/guest"
 	"claudam/internal/guest/gwapi"
 	"claudam/internal/resources"
@@ -43,7 +46,9 @@ const (
 	innerMAC  = "BC:24:11:AA:BB:02"
 	workMAC   = "BC:24:11:AA:BB:03"
 	linkPort  = 37001
-	slow      = 3 // TCG factor on the recipe's own timeouts
+	svcPort   = 37002 // this Mac's way to the gateway's service port 3456
+	svcPort2  = 37003 // and to 3459
+	slow      = 3     // TCG factor on the recipe's own timeouts
 )
 
 type lab struct {
@@ -107,6 +112,7 @@ func TestGatewayLab(t *testing.T) {
 		{"apply", l.apply},
 		{"selfcheck", l.selfcheck},
 		{"forwarding", l.forwarding},
+		{"services", l.services},
 		{"restore", l.restore},
 		{"failures", l.failures},
 		{"secrets", l.secretsNotLogged},
@@ -279,7 +285,9 @@ func (l *lab) bootPair(t *testing.T) {
 	gwDisk := filepath.Join(l.dir, "gw.qcow2")
 	overlay(t, l.tpl, gwDisk, "")
 	l.gw = &VM{Name: "gw", Dir: l.dir, Disk: gwDisk, MiB: 512, Nets: []string{
-		"-netdev", "user,id=n0,net=203.0.113.0/24,host=" + hostAddr,
+		// QEMU hands this Mac's connections to the guest as coming from host=.
+		"-netdev", fmt.Sprintf("user,id=n0,net=203.0.113.0/24,host=%s,hostfwd=tcp:127.0.0.1:%d-203.0.113.17:3456,hostfwd=tcp:127.0.0.1:%d-203.0.113.17:3459",
+			hostAddr, svcPort, svcPort2),
 		"-device", "virtio-net-pci,netdev=n0,mac=" + strings.ToLower(egressMAC) + ",romfile=",
 		"-netdev", fmt.Sprintf("socket,id=n1,listen=127.0.0.1:%d", linkPort),
 		"-device", "virtio-net-pci,netdev=n1,mac=" + strings.ToLower(innerMAC) + ",romfile="}}
@@ -447,6 +455,103 @@ if curl -s -m 15 -o /dev/null http://10.0.2.2/; then echo "private: reachable"; 
 	}
 	if !strings.Contains(out, "ping: blocked") || !strings.Contains(out, "aaaa: []") || strings.Contains(out, "dns: \n") {
 		t.Fatalf("work VM checks:\n%s", out)
+	}
+}
+
+// ---------- 06 M13: service ports, opened, added and closed ----------
+
+func (l *lab) services(t *testing.T) {
+	sh(t, l.wk, time.Minute, `for p in 3456 3459; do
+	(while true; do printf 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nport\n' | nc -l -p $p >/dev/null 2>&1; done </dev/null >/dev/null 2>&1 &)
+done`)
+	get := func(port int) string {
+		c := http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		var last string
+		for range 3 { // nc serves one connection at a time
+			r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
+			if err == nil {
+				b, err := io.ReadAll(r.Body)
+				r.Body.Close()
+				if err == nil {
+					return strings.TrimSpace(string(b))
+				}
+			}
+			last = "no answer"
+			time.Sleep(time.Second)
+		}
+		return last
+	}
+	pid := func() string { return strings.TrimSpace(sh(t, l.gw, time.Minute, `pidof sing-box`)) }
+	open := func(ports ...int) gwapi.ApplyInput {
+		return l.input(func(in *gwapi.ApplyInput) {
+			if len(ports) > 0 {
+				in.Services = &gwapi.Services{AllowFrom: hostAddr, Ports: ports}
+			}
+		})
+	}
+	apply := func(what string, in gwapi.ApplyInput, wantListener bool) {
+		t.Helper()
+		out, code := l.applyIn(t, in)
+		if code != 0 || !out.OK {
+			t.Fatalf("%s: exit %d %+v", what, code, out)
+		}
+		st := l.status(t)
+		if st.Listeners["7892"] != wantListener || !st.FilesIntact || *st.ConfigDigest != in.ConfigDigest {
+			t.Fatalf("%s: status %+v", what, st)
+		}
+		l.note("services: %s: changed %v in %d ms, 7892 listens: %v", what, out.Changed, out.DurationMs, st.Listeners["7892"])
+	}
+	closed := sh(t, l.gw, time.Minute, filesHash)
+	if g := get(svcPort); g != "no answer" {
+		t.Fatalf("3456 answers before it is open: %q", g)
+	}
+	apply("open 3456", open(3456), true)
+	if a, b := get(svcPort), get(svcPort2); a != "port" || b != "no answer" {
+		t.Fatalf("3456 open, 3459 not: got %q and %q", a, b)
+	}
+	before := pid()
+	apply("add 3459", open(3456, 3459), true)
+	if after := pid(); after != before {
+		t.Fatalf("adding a port restarted sing-box: %s then %s", before, after)
+	}
+	if a, b := get(svcPort), get(svcPort2); a != "port" || b != "port" {
+		t.Fatalf("both open: got %q and %q", a, b)
+	}
+
+	// The gateway comes back by itself with the ports open and recipe 4's
+	// connection tracking.
+	boot := sh(t, l.gw, time.Minute, `cat /proc/sys/kernel/random/boot_id`)
+	_ = shR(t, l.gw, time.Minute, `(sleep 2; reboot) >/dev/null 2>&1 </dev/null &`)
+	deadline := time.Now().Add(10 * time.Minute)
+	for {
+		time.Sleep(5 * time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		r, err := l.gw.QGA.Sh(ctx, `[ "$(cat /proc/sys/kernel/random/boot_id)" != "`+strings.TrimSpace(boot)+`" ] && pidof sing-box`)
+		cancel()
+		if err == nil && r.Exit == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the gateway did not come back\nconsole:\n%s", l.gw.Console())
+		}
+	}
+	time.Sleep(5 * time.Second)
+	if a, b := get(svcPort), get(svcPort2); a != "port" || b != "port" {
+		t.Fatalf("after a reboot: got %q and %q", a, b)
+	}
+	ct := strings.Join(strings.Fields(sh(t, l.gw, time.Minute, `cd /proc/sys/net
+cat netfilter/nf_conntrack_max netfilter/nf_conntrack_buckets netfilter/nf_conntrack_tcp_timeout_time_wait ipv4/tcp_max_syn_backlog`)), " ")
+	l.note("services: after a reboot both answer; conntrack max, buckets, TIME_WAIT and the SYN backlog: %s", ct)
+	if ct != "65536 16384 30 1024" {
+		t.Fatalf("connection tracking after a reboot: %s", ct)
+	}
+
+	apply("close both", open(), false)
+	if a, b := get(svcPort), get(svcPort2); a != "no answer" || b != "no answer" {
+		t.Fatalf("closed: got %q and %q", a, b)
+	}
+	if now := sh(t, l.gw, time.Minute, filesHash); now != closed {
+		t.Fatalf("closing the last port does not bring the files back:\n%s\n%s", closed, now)
 	}
 }
 

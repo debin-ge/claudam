@@ -58,6 +58,7 @@ func renderNftables(in *gwapi.ApplyInput, egIf, lanIf string) []byte {
 		udpOut = "    ip daddr $PROXY_IP meta l4proto udp accept\n"
 	}
 	icmp := renderICMP(in)
+	svc := renderServices(in)
 	return []byte(fmt.Sprintf(`#!/usr/sbin/nft -f
 # Written by claudam-gw apply. Do not edit.
 flush ruleset
@@ -69,7 +70,7 @@ define PROXY_IP = %s
 define PROXY_PORT = %d
 define RELAY_FROM = %s
 define RELAY_PORT = %d
-%s
+%s%s
 table inet claudam-gw {
   chain pre_filter {
     type filter hook prerouting priority mangle; policy accept;
@@ -81,7 +82,7 @@ table inet claudam-gw {
   }
   chain pre_nat {
     type nat hook prerouting priority dstnat; policy accept;
-    iifname != $LAN_IF return
+%s    iifname != $LAN_IF return
     meta l4proto { tcp, udp } th dport 53 redirect to :%d
     meta l4proto tcp redirect to :%d
   }
@@ -96,7 +97,7 @@ table inet claudam-gw {
     iifname $LAN_IF meta l4proto udp meta mark 1 accept
     iifname $LAN_IF meta l4proto icmp accept
     iifname $EG_IF ip saddr $RELAY_FROM tcp dport $RELAY_PORT accept
-  }
+%s  }
   chain forward {
     type filter hook forward priority filter; policy drop;
 %s  }
@@ -109,11 +110,11 @@ table inet claudam-gw {
 %s  }
 %s}
 `, egIf, lanIf, innerIP, in.Inner.WorkAddress, in.Proxy.Address, in.Proxy.Port, in.Relay.AllowFrom, in.Relay.Port,
-		icmp.define, icmp.pre,
+		icmp.define, svc.define, icmp.pre,
 		l.NewUDPPerSecond, 2*l.NewUDPPerSecond, gwapi.PortUDPTproxy,
-		gwapi.PortDNS, gwapi.PortTCPRedirect,
+		svc.nat, gwapi.PortDNS, gwapi.PortTCPRedirect,
 		l.MaxConnections, l.NewTCPPerSecond, 2*l.NewTCPPerSecond, gwapi.PortTCPRedirect, gwapi.PortDNS, gwapi.PortDNS,
-		icmp.forward, udpOut, icmp.post))
+		svc.input, icmp.forward, udpOut, icmp.post))
 }
 
 // icmpRules are the parts of the rules that differ with ping egress
@@ -146,7 +147,43 @@ func renderICMP(in *gwapi.ApplyInput) icmpRules {
 	}
 }
 
+// serviceRules are the parts of the rules that exist only with open service
+// ports (04 §6.1, 08 rule 5.20).
+type serviceRules struct{ define, nat, input string }
+
+// renderServices: connections from the host to an open port are redirected
+// to sing-box's one service inbound, which hands them to the work VM on the
+// same port. sing-box does not listen on the service ports themselves: a
+// high one may be the local port of a connection it just made, and then it
+// could not bind it (07 §2.35). Connections past the limits are refused with
+// a reset, so the caller learns at once; the count is apart from the work
+// VM's own connections.
+func renderServices(in *gwapi.ApplyInput) serviceRules {
+	if in.Services == nil {
+		return serviceRules{}
+	}
+	ports := make([]string, len(in.Services.Ports))
+	for i, p := range in.Services.Ports {
+		ports[i] = strconv.Itoa(p)
+	}
+	from := fmt.Sprintf("    iifname $EG_IF ip saddr $SERVICE_FROM tcp dport %d ", gwapi.PortService)
+	return serviceRules{
+		define: fmt.Sprintf("define SERVICE_FROM = %s\ndefine SERVICE_PORTS = { %s }\n", in.Services.AllowFrom, strings.Join(ports, ", ")),
+		nat:    fmt.Sprintf("    iifname $EG_IF ip saddr $SERVICE_FROM tcp dport $SERVICE_PORTS redirect to :%d\n", gwapi.PortService),
+		input: from + fmt.Sprintf("ct state new ct count over %d counter reject with tcp reset\n", gwapi.ServiceMaxConnections) +
+			from + fmt.Sprintf("ct state new limit rate over %d/second burst %d packets counter reject with tcp reset\n",
+			gwapi.ServiceNewPerSecond, 2*gwapi.ServiceNewPerSecond) +
+			from + "accept\n",
+	}
+}
+
 type obj = map[string]any
+
+// Tags of the inbounds status looks up again in the file.
+const (
+	tagRelay   = "mgmt-in"
+	tagService = "svc-in"
+)
 
 // renderSingBox is the configuration structure of 04 §6.1 (validated in
 // the gateway lab, guest-files/sing-box-config-relay.json). It is built
@@ -154,6 +191,33 @@ type obj = map[string]any
 func renderSingBox(in *gwapi.ApplyInput) ([]byte, error) {
 	host, portS, _ := strings.Cut(in.Relay.Target, ":")
 	port, _ := strconv.Atoi(portS)
+	inbounds := []obj{
+		{"type": "redirect", "tag": "tcp-in", "listen": "0.0.0.0", "listen_port": gwapi.PortTCPRedirect},
+		{"type": "tproxy", "tag": "udp-in", "listen": "0.0.0.0", "listen_port": gwapi.PortUDPTproxy, "network": "udp"},
+		{"type": "direct", "tag": "dns-in", "listen": "0.0.0.0", "listen_port": gwapi.PortDNS},
+		{"type": "mixed", "tag": "self", "listen": "127.0.0.1", "listen_port": gwapi.PortSelf},
+		{"type": "direct", "tag": tagRelay, "listen": "0.0.0.0", "listen_port": in.Relay.Port, "network": "tcp"},
+	}
+	// The relay and service rules come before sniffing and before the
+	// private-address reject: these connections are passed on unread.
+	rules := []obj{
+		{"inbound": tagRelay, "action": "route-options", "override_address": host, "override_port": port},
+		{"inbound": tagRelay, "action": "route", "outbound": "to-work"},
+	}
+	if in.Services != nil {
+		// Nothing here depends on which ports are open, so opening another
+		// one leaves this file, and every open connection, alone.
+		inbounds = append(inbounds, obj{"type": "redirect", "tag": tagService,
+			"listen": netip.MustParsePrefix(in.Egress.Address).Addr().String(), "listen_port": gwapi.PortService})
+		rules = append(rules,
+			obj{"inbound": tagService, "action": "route-options", "override_address": in.Inner.WorkAddress},
+			obj{"inbound": tagService, "action": "route", "outbound": "to-work"})
+	}
+	rules = append(rules,
+		obj{"inbound": "dns-in", "action": "hijack-dns"},
+		obj{"action": "sniff"},
+		obj{"protocol": "bittorrent", "action": "reject"},
+		obj{"ip_is_private": true, "action": "reject"})
 	cfg := obj{
 		"log": obj{"level": "info", "timestamp": true},
 		"dns": obj{
@@ -162,28 +226,14 @@ func renderSingBox(in *gwapi.ApplyInput) ([]byte, error) {
 			"final":    "doh",
 			"strategy": "ipv4_only",
 		},
-		"inbounds": []obj{
-			{"type": "redirect", "tag": "tcp-in", "listen": "0.0.0.0", "listen_port": gwapi.PortTCPRedirect},
-			{"type": "tproxy", "tag": "udp-in", "listen": "0.0.0.0", "listen_port": gwapi.PortUDPTproxy, "network": "udp"},
-			{"type": "direct", "tag": "dns-in", "listen": "0.0.0.0", "listen_port": gwapi.PortDNS},
-			{"type": "mixed", "tag": "self", "listen": "127.0.0.1", "listen_port": gwapi.PortSelf},
-			{"type": "direct", "tag": "mgmt-in", "listen": "0.0.0.0", "listen_port": in.Relay.Port, "network": "tcp"},
-		},
+		"inbounds": inbounds,
 		"outbounds": []obj{
 			{"type": "socks", "tag": "exit", "server": in.Proxy.Address, "server_port": in.Proxy.Port, "version": "5",
 				"username": in.Proxy.Username, "password": in.Proxy.Password},
 			{"type": "direct", "tag": "to-work"},
 		},
 		"route": obj{
-			"rules": []obj{
-				// The relay rules come before the private-address reject.
-				{"inbound": "mgmt-in", "action": "route-options", "override_address": host, "override_port": port},
-				{"inbound": "mgmt-in", "action": "route", "outbound": "to-work"},
-				{"inbound": "dns-in", "action": "hijack-dns"},
-				{"action": "sniff"},
-				{"protocol": "bittorrent", "action": "reject"},
-				{"ip_is_private": true, "action": "reject"},
-			},
+			"rules": rules,
 			"final": "exit",
 		},
 	}

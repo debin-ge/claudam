@@ -152,6 +152,10 @@ export const scenarios = {
       "PUT /api/v1/tenants/aB3xQ9/access-key": err(400, "SchemaInvalidValue", "RSA keys are not accepted", { field: "publicKey", hint: "ssh-keygen -t ed25519" }),
       "PATCH /api/v1/tenants/aB3xQ9": err(409, "Conflict", `tenant is Updating ${hostile}`),
       "POST /api/v1/tenants/aB3xQ9/actions/rebuild-gateway": err(403, "Forbidden", "tier 2 is not open to sessions", { reason: "NotOpenToSessions" }),
+      "PUT /api/v1/tenants/aB3xQ9/services": err(409, "Conflict", "the gateway was cloned from gw-2026-12, which cannot serve ports; rebuild it from a newer template", {
+        reason: "GatewayTemplateTooOld",
+        template: "gw-2026-12",
+      }),
       "DELETE /api/v1/templates/work-2027-01?host=metal-test01": err(409, "TemplateInUse", "template work-2027-01 is used by tenant aB3xQ9", { tenant: "aB3xQ9" }),
       "PUT /api/v1/software/node": err(400, "SchemaInvalidValue", "script: looks like it holds a secret (AnthropicKey); keep secrets out of install items", {
         field: "script",

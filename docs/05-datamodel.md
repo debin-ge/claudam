@@ -155,6 +155,7 @@
 | `idempotency_key` | text，可空 | |
 | `note` | text | |
 | `software` | jsonb，默认 `[]` | M10 加。这一组选的安装项的名字，按安装的次序。还没调度的组没有声明，重装时也要按它重新取内容，所以单独存一份；内容以调度、`PATCH`、重装时 `software_items` 里的为准（03 第 3.2、4.6 节） |
+| `service_ports` | jsonb，默认 `[]` | M13 加。这一组开放的服务端口（08 第 5.20 条，02 第 4.4 节），按端口从小到大。每项 `{"port", "protocol", "plainHttp", "note"}`，四个键都写。只有端口号写进 `spec`（`gateway.services.ports`），其余三样只在这里。进入待删除时留着，撤销删除后照旧生效；清除时置成 `[]` |
 | `purged_at` | timestamptz，可空 | 已清除（`Deleted` 之后从 agent 删掉）；「未清除的行」指它为空 |
 | `created_at`、`updated_at` | timestamptz | |
 
@@ -319,7 +320,8 @@
 | 重新生成登录密钥（`generate-access-key`） | 生成新的一对，`access_key`、`access_key_source`、私钥的密文一起换掉，其余同上一行（重算账号列表、写 `audit_log`，审计只记新公钥的指纹） |
 | 删掉存着的登录私钥 | 私钥的两列置空、写 `audit_log`。不动 `access_key`，不重算账号列表 |
 | 组进入待删除、撤销删除、重装工作 VM | 原有的改动，加上重算接入点的账号列表（同上）。重装时另按 `tenants.software`（或请求里给的新列表）读 `software_items` 的当前内容重抄进 `spec` |
-| 改一组的安装项（`PATCH` 带 `software`） | 改 `tenants.software`；已调度的组按当前内容重抄进 `spec`、`resources` 版本加一、`min_schema_revision` 按列表空不空记 1 或 3、写 `resource_history`；写 `audit_log` |
+| 改一组的安装项（`PATCH` 带 `software`） | 改 `tenants.software`；已调度的组按当前内容重抄进 `spec`、`resources` 版本加一、`min_schema_revision` 按列表空不空记 1 或 3（开着服务端口的记 7，见下一行）、写 `resource_history`；写 `audit_log` |
+| 改一组的服务端口（`PUT …/services`，M13） | 先锁住这一组的 `tenants` 行，再核 02 第 7.4 节的那张表。改 `tenants.service_ports`；端口的集合变了的，另把端口号写进 `spec`（空的就去掉整个字段）、`resources` 版本加一、`min_schema_revision` 重算（有端口记 7，没有就按安装项记 1 或 3）、写 `resource_history`；写 `audit_log`。只改 `protocol`、`plainHttp`、`note` 的不动 `resources`。提交之后更新内存里的路由表（03 第 4.11 节） |
 | 新建、修改、删除安装项 | 改 `software_items` 的一行、更新 `software_revisions`、写 `audit_log`。不动任何组的 `spec` |
 | 第一次设置接入点 | `ap_next_seq` 加一、插入接入点的 `resources` 和它引用的各条 `secrets`（各组的平台私钥、主机私钥都取自 `tenants`，这里不生成密钥） |
 | 重算账号列表（上面几行里的「重算」） | 先取这台宿主机的接入点锁（`pg_advisory_xact_lock`，键由宿主机名算出；第一次设置、重建、删除接入点也取它），再读这台宿主机的各组，两个同时提交的改动不会互相盖掉对方的账号。锁总在锁住组的那一行之后取，取了它之后不再锁组；接入点的 `min_schema_revision` 记 2（03 第 3.2a 节） |
@@ -556,3 +558,7 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-18：实现 M12-03 时补：`admin_credential` 加 `key_id`、`pending_key_id`（主密钥编号，第 1 节「密文」要求密文旁边存它，原表里漏了）；写明待确认的密文和正式的绑定同一个名字，确认时原样搬过去。
 
 2026-12-20：迁移 14 加 `admin_credential.otp_required`（登录的一次性码可以关，08 第 8.11 条）。
+
+2026-12-21：从外面用工作 VM 里的服务（08 第 5.20 条，M13）：第 2.3 节 `tenants` 加 `service_ports`；第 2.6 节加「改一组的服务端口」。迁移 15 只加这一列。agent 的本地库不用改。还没实现。
+
+2026-12-22：迁移 15 做了（M13-06），和 2026-12-21 写的一样。

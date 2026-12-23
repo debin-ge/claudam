@@ -17,6 +17,7 @@ depend() {
 start_pre() {
 	checkpath -d -m 0700 /var/lib/sing-box
 	ip rule show | grep -q "fwmark 0x1 lookup 100" || ip rule add fwmark 1 lookup 100
-	sysctl -qw net.netfilter.nf_conntrack_max=16384 net.ipv4.tcp_max_syn_backlog=1024
+	sysctl -qw net.netfilter.nf_conntrack_max=65536 net.netfilter.nf_conntrack_buckets=16384 \
+		net.netfilter.nf_conntrack_tcp_timeout_time_wait=30 net.ipv4.tcp_max_syn_backlog=1024
 	ip route replace local 0.0.0.0/0 dev lo table 100
 }

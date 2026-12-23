@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,9 @@ type appliedRecord struct {
 	SecretVersion int64  `json:"secretVersion"`
 	FilesDigest   string `json:"filesDigest"`
 	AppliedAt     string `json:"appliedAt"`
+	// ServicePorts are the service ports of that input: closing one of
+	// them needs a sing-box restart (04 §6.2).
+	ServicePorts []int `json:"servicePorts,omitempty"`
 }
 
 // managed are the three rendered files with the service each belongs to.
@@ -104,7 +108,12 @@ func apply(ctx context.Context, e *env, stdin io.Reader) (gwapi.ApplyOutput, int
 	want := map[string][]byte{FileInterfaces: files.interfaces, FileNftables: files.nftables, FileSingBox: files.singBox}
 
 	// Idempotent: the same digest and intact files change nothing.
-	if rec, ok := readApplied(e); ok && rec.ConfigDigest == in.ConfigDigest && rec.FilesDigest == filesDigest(e) && filesEqual(e, want) {
+	rec, ok := readApplied(e)
+	// settled: the files in place are those of the last apply that finished,
+	// so the services run with them. Otherwise an earlier apply was cut
+	// short, or the files were touched, and what runs is not known.
+	settled := ok && rec.FilesDigest == filesDigest(e)
+	if settled && rec.ConfigDigest == in.ConfigDigest && filesEqual(e, want) {
 		return gwapi.ApplyOutput{Schema: gwapi.Schema, OK: true, ConfigDigest: in.ConfigDigest, Changed: []string{},
 			Services: services(ctx, e), DurationMs: e.now().Sub(start).Milliseconds()}, gwapi.ExitOK
 	}
@@ -138,7 +147,7 @@ func apply(ctx context.Context, e *env, stdin io.Reader) (gwapi.ApplyOutput, int
 		return fail(gwapi.StagePrecheck, "sing-box check rejected the configuration: %s", scrub.clean(out)), gwapi.ExitPrecheck
 	}
 
-	if len(changed) > 0 {
+	if len(changed) > 0 || !settled {
 		backups, err := backup(e)
 		if err != nil {
 			return fail(gwapi.StageInternal, "backing up the current files failed"), gwapi.ExitInternal
@@ -150,18 +159,29 @@ func apply(ctx context.Context, e *env, stdin io.Reader) (gwapi.ApplyOutput, int
 			}
 			delete(tmp, m.path)
 		}
-		networkChanged := changed[0] == "network"
-		if stage, code, msg := restartAll(ctx, e, networkChanged); stage != "" {
+		what := restarts{network: slices.Contains(changed, "network")}
+		// sing-box carries every connection of this group, the work VM's own
+		// too, so it is only restarted when it has to be (04 §6.2). A port
+		// that was closed is such a case although its configuration does not
+		// name the ports: connections already open no longer pass the rules
+		// and would go on for as long as they like.
+		what.singBox = what.network || !settled || slices.Contains(changed, "sing-box") ||
+			portClosed(rec.ServicePorts, in.Services) || !singBoxUp(ctx, e)
+		if stage, code, msg := restartServicesOf(ctx, e, what); stage != "" {
 			restore(e, backups)
-			_, _, _ = restartAll(ctx, e, networkChanged)
+			what.singBox = true
+			_, _, _ = restartServicesOf(ctx, e, what)
 			return fail(stage, "%s; the previous files were restored", scrub.clean(msg)), code
 		}
 	}
 	if err := enableSingBox(ctx, e); err != nil {
 		return fail(gwapi.StageSingBox, "enabling sing-box at boot failed"), gwapi.ExitSingBox
 	}
-	rec := appliedRecord{ConfigDigest: in.ConfigDigest, SecretVersion: in.Proxy.SecretVersion, FilesDigest: filesDigest(e),
+	rec = appliedRecord{ConfigDigest: in.ConfigDigest, SecretVersion: in.Proxy.SecretVersion, FilesDigest: filesDigest(e),
 		AppliedAt: e.now().UTC().Format(time.RFC3339)}
+	if in.Services != nil {
+		rec.ServicePorts = in.Services.Ports
+	}
 	b, _ := json.Marshal(rec)
 	if err := writeFile(e.abs(FileApplied), append(b, '\n'), 0o600); err != nil {
 		return fail(gwapi.StageInternal, "writing the applied record failed"), gwapi.ExitInternal
@@ -205,19 +225,40 @@ func findInterfaces(e *env, egMAC, lanMAC string) (string, string, error) {
 	return eg, lan, nil
 }
 
-// restartAll restarts in the order network (only when changed), nftables,
-// sing-box. It returns the failing stage, its exit code and a message.
-func restartAll(ctx context.Context, e *env, network bool) (string, int, string) {
-	steps := []struct {
-		svc, stage string
-		code       int
-	}{
-		{"networking", gwapi.StageNetwork, gwapi.ExitNetwork},
-		{"nftables", gwapi.StageNftables, gwapi.ExitNftables},
-		{"sing-box", gwapi.StageSingBox, gwapi.ExitSingBox},
-	}
-	for _, s := range steps {
-		if s.svc == "networking" && !network {
+// portClosed reports whether a port open at the last apply no longer is.
+func portClosed(before []int, now *gwapi.Services) bool {
+	return slices.ContainsFunc(before, func(p int) bool { return now == nil || !slices.Contains(now.Ports, p) })
+}
+
+// singBoxUp reports whether sing-box runs with everything the configuration
+// in place wants it to listen on.
+func singBoxUp(ctx context.Context, e *env) bool {
+	stage, _, _ := servicesUp(ctx, e, serviceSteps[2:])
+	return stage == ""
+}
+
+// restarts says which of the optional restarts an apply needs; nftables is
+// always restarted.
+type restarts struct{ network, singBox bool }
+
+type serviceStep struct {
+	svc, stage string
+	code       int
+}
+
+// serviceSteps are the services in start order.
+var serviceSteps = []serviceStep{
+	{"networking", gwapi.StageNetwork, gwapi.ExitNetwork},
+	{"nftables", gwapi.StageNftables, gwapi.ExitNftables},
+	{"sing-box", gwapi.StageSingBox, gwapi.ExitSingBox},
+}
+
+// restartServicesOf restarts in the order network, nftables, sing-box and
+// waits until they are up. It returns the failing stage, its exit code and a
+// message.
+func restartServicesOf(ctx context.Context, e *env, what restarts) (string, int, string) {
+	for _, s := range serviceSteps {
+		if s.svc == "networking" && !what.network || s.svc == "sing-box" && !what.singBox {
 			continue
 		}
 		out, code, err := e.run(ctx, "rc-service", s.svc, "restart")
@@ -228,7 +269,7 @@ func restartAll(ctx context.Context, e *env, network bool) (string, int, string)
 	// supervise-daemon reports a start before the program has read its
 	// configuration, and keeps reporting "started" while it respawns a
 	// sing-box that exits at once (respawn_max=0; 04 §6.8). Up means: both
-	// services "started" and sing-box itself listening on its five ports.
+	// services "started" and sing-box itself listening on its ports.
 	wait := func(d time.Duration) bool {
 		if d <= 0 {
 			return ctx.Err() == nil
@@ -243,7 +284,7 @@ func restartAll(ctx context.Context, e *env, network bool) (string, int, string)
 	deadline := e.now().Add(e.settle + e.upWait)
 	wait(e.settle)
 	for {
-		stage, code, msg := servicesUp(ctx, e, steps[1:])
+		stage, code, msg := servicesUp(ctx, e, serviceSteps[1:])
 		if stage == "" {
 			return "", 0, ""
 		}
@@ -253,11 +294,8 @@ func restartAll(ctx context.Context, e *env, network bool) (string, int, string)
 	}
 }
 
-// servicesUp checks the services once; see restartAll.
-func servicesUp(ctx context.Context, e *env, steps []struct {
-	svc, stage string
-	code       int
-}) (string, int, string) {
+// servicesUp checks the services once; see restartServicesOf.
+func servicesUp(ctx context.Context, e *env, steps []serviceStep) (string, int, string) {
 	for _, s := range steps {
 		if st := serviceState(ctx, e, s.svc); st != "started" {
 			return s.stage, s.code, s.svc + " is " + st
@@ -278,7 +316,7 @@ func servicesUp(ctx context.Context, e *env, steps []struct {
 
 // restartServices is `claudam-gw restart-services` (04 §6.6).
 func restartServices(ctx context.Context, e *env) (gwapi.RestartOutput, int) {
-	stage, code, msg := restartAll(ctx, e, false)
+	stage, code, msg := restartServicesOf(ctx, e, restarts{singBox: true})
 	out := gwapi.RestartOutput{Schema: gwapi.Schema, OK: stage == "", Services: services(ctx, e)}
 	if stage != "" {
 		// Service output never holds the password, but scrub anyway.

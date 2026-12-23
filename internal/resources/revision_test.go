@@ -24,7 +24,10 @@ func TestMinSchemaRevision(t *testing.T) {
 		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":2}}`, 4},
 		// Recipe 3 gateways let ping out (08 rule 5.19).
 		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":3}}`, 6},
+		// Recipe 4 gateways forward the open service ports (08 rule 5.20).
+		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":4}}`, 7},
 		{resources.KindTemplate, `{"role":"Access","recipe":{"version":3}}`, 4},
+		{resources.KindTemplate, `{"role":"Access","recipe":{"version":4}}`, 4},
 		{resources.KindTemplate, `{"role":"Work"}`, 1},
 		{resources.KindTemplate, `{"role":"Access"}`, 2},
 		{resources.KindTemplate, `{"role":"Access","recipe":{"version":1}}`, 2},
@@ -36,6 +39,12 @@ func TestMinSchemaRevision(t *testing.T) {
 		{resources.KindTenant, `{"work":{"vmid":11007}}`, 1},
 		{resources.KindTenant, `{"work":{"software":[{"name":"nodejs"}]}}`, 3},
 		{resources.KindTenant, `{"work":{"software":[]}}`, 1},
+		// Open service ports need 7 (02 §4.4), also next to install items;
+		// once the last one is closed the rest of the spec decides again.
+		{resources.KindTenant, `{"gateway":{"services":{"ports":[3456]}}}`, 7},
+		{resources.KindTenant, `{"gateway":{"services":{"ports":[3456]}},"work":{"software":[{"name":"nodejs"}]}}`, 7},
+		{resources.KindTenant, `{"gateway":{"vmid":12007},"work":{"software":[{"name":"nodejs"}]}}`, 3},
+		{resources.KindTenant, `{"gateway":{"vmid":12007}}`, 1},
 	} {
 		if got := resources.MinSchemaRevision(c.kind, []byte(c.spec)); got != c.want {
 			t.Errorf("%s %s: %d, want %d", c.kind, c.spec, got, c.want)
@@ -47,8 +56,8 @@ func TestMinSchemaRevision(t *testing.T) {
 		}
 	}
 	// The agent built from this tree knows everything the control plane
-	// from this tree declares, install items included (M10-05).
-	if version.SchemaRevision < resources.RevisionWorkSoftware {
-		t.Fatalf("version.SchemaRevision %d is below RevisionWorkSoftware %d", version.SchemaRevision, resources.RevisionWorkSoftware)
+	// from this tree declares, open service ports included (M13-05).
+	if version.SchemaRevision < resources.RevisionServicePorts {
+		t.Fatalf("version.SchemaRevision %d is below RevisionServicePorts %d", version.SchemaRevision, resources.RevisionServicePorts)
 	}
 }

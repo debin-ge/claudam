@@ -1,0 +1,10 @@
+3459 before it is opened on the gateway: 502 upstream_unreachable
+sing-box: unchanged, not restarted
+3459 after: 200 , 40000: 200 
+sing-box: unchanged, not restarted
+3459 closed again: 200 
+streams of 3456 open all along:
+01:38:30 true SSE, silent: 2 of 2 events, ended after 14s: <nil>
+01:38:30 true WebSocket, silent for 14s, then one message: "still here" <nil>
+01:38:30 true SSE, one event every 500ms: 28 of 28 events, ended after 14s: <nil>
+== hold: 1 streams of each kind for 14s, 0 bad

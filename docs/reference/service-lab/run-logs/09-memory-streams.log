@@ -1,0 +1,19 @@
+IDLE=10s KEEP=64 MAXC=0 CT_MAX=100000 NEW_RATE=100000 OVER=drop
+--- 80 of each kind = 240 streams
+    while open: RSS MiB caddy 103 sing-box 64; peak caddy 103
+== hold: 80 streams of each kind for 14s, 0 bad
+    CPU s (1/100): caddy 111 sing-box 79 route 2; RSS MiB: caddy 103 sing-box 64; refused by count/rate: before 0 0  after 0 0 
+--- 330 of each kind = 990 streams
+    while open: RSS MiB caddy 239 sing-box 76; peak caddy 243
+== hold: 330 streams of each kind for 14s, 0 bad
+    CPU s (1/100): caddy 385 sing-box 252 route 8; RSS MiB: caddy 239 sing-box 76; refused by count/rate: before 0 0  after 0 0 
+--- 800 of each kind = 2400 streams
+awk: /proc/164/status: No such file or directory
+awk: /proc/164/status: No such file or directory
+    while open: RSS MiB caddy  sing-box 80; peak caddy 
+== hold: 800 streams of each kind for 14s, 2400 bad
+      2 SSE, one event every 100ms: 0 of 140 events, ended after 5s: <nil>
+     17 SSE, one event every 100ms: 1 of 140 events, ended after 8s: unexpected EOF
+      1 SSE, one event every 100ms: 10 of 140 events, ended after 8s: unexpected EOF
+      2 SSE, one event every 100ms: 12 of 140 events, ended after 8s: unexpected EOF
+    CADDY IS GONE: oom_kill 1

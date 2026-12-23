@@ -1,0 +1,8 @@
+IDLE=2m KEEP=256 MAXC=0 CT_MAX=256 NEW_RATE=200 OVER=reject with tcp reset
+--- port 3456 with 200 in flight
+68024 requests in 4.0s = 16929/s, map[200:68024], p50 10.48ms p95 24.08ms p99 33.32ms max 161.81ms
+    CPU s (1/100): caddy 1358 sing-box 193 route 271; RSS MiB: caddy 111 sing-box 62; refused by count/rate: before 0 0  after 0 0 
+    connections counted: 200
+--- then port 3459 with 150 in flight, 300 ms each
+1987 requests in 5.3s = 375/s, map[200:944 502 upstream_unreachable:1043], p50 870µs p95 302.18ms p99 303.78ms max 316.87ms
+    CPU s (1/100): caddy 128 sing-box 14 route 24; RSS MiB: caddy 85 sing-box 62; refused by count/rate: before 0 0  after 1048 0 

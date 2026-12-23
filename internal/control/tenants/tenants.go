@@ -89,6 +89,9 @@ type Tenant struct {
 	// Software is the install items chosen, by name, in install order
 	// (05 §2.3); never nil.
 	Software []string
+	// Services are the work VM ports open to the outside, by port (05
+	// §2.3); never nil.
+	Services []ServicePort
 }
 
 // HostName is the host or "".
@@ -100,7 +103,7 @@ func (t Tenant) HostName() string {
 }
 
 const cols = `id, host, slot, phase, phase_reason, proxy_id, proxy_swaps, ever_ready, delivered_at, delete_after,
-	power_before_delete, phase_before_delete, idempotency_key, note, purged_at, created_at, software`
+	power_before_delete, phase_before_delete, idempotency_key, note, purged_at, created_at, software, service_ports`
 
 // Querier is a pool or a transaction.
 type Querier interface {
@@ -111,9 +114,12 @@ type Querier interface {
 func scan(r pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := r.Scan(&t.ID, &t.Host, &t.Slot, &t.Phase, &t.PhaseReason, &t.ProxyID, &t.ProxySwaps, &t.EverReady, &t.DeliveredAt,
-		&t.DeleteAfter, &t.PowerBeforeDelete, &t.PhaseBeforeDelete, &t.IdempotencyKey, &t.Note, &t.PurgedAt, &t.CreatedAt, &t.Software)
+		&t.DeleteAfter, &t.PowerBeforeDelete, &t.PhaseBeforeDelete, &t.IdempotencyKey, &t.Note, &t.PurgedAt, &t.CreatedAt, &t.Software, &t.Services)
 	if t.Software == nil {
 		t.Software = []string{}
+	}
+	if t.Services == nil {
+		t.Services = []ServicePort{}
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return t, pg.ErrNotFound

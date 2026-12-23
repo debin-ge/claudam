@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +26,10 @@ type Deployer struct {
 	// WaitTimeout bounds the wait for claudam-control to answer with the
 	// expected version after a start (default 2 minutes).
 	WaitTimeout time.Duration
+	// Dial and Roots are how services-check connects from this computer
+	// and which CAs it trusts there; tests set them.
+	Dial  func(ctx context.Context, network, addr string) (net.Conn, error)
+	Roots *x509.CertPool
 
 	facts  facts
 	unlock func()

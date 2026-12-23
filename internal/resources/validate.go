@@ -463,6 +463,11 @@ func ValidateTenant(name string, s *TenantSpec) error {
 	if !core.IsPublicUnicast(doh) {
 		return invalid("gateway.dns.doh", "must be a public address")
 	}
+	if g.Services != nil {
+		if err := validateServicePorts("gateway.services.ports", g.Services.Ports); err != nil {
+			return err
+		}
+	}
 	w := s.Work
 	if w.Incarnation < 1 {
 		return invalid("work.incarnation", "must be positive")
@@ -500,6 +505,22 @@ func ValidateTenant(name string, s *TenantSpec) error {
 		return invalid("work.diskLimits.burstSeconds", "must be positive")
 	}
 	return ValidateSoftware("work.software", w.Software)
+}
+
+// validateServicePorts checks gateway.services.ports (02 §4.4): never
+// empty, ascending, and only ports invariant 15 allows.
+func validateServicePorts(field string, ports []int) error {
+	if len(ports) == 0 {
+		return invalid(field, "must not be empty; leave gateway.services out when no port is open")
+	}
+	if i, why := core.CheckServicePorts(ports); why != "" {
+		return Errf(CodeInvariantViolation, "%s[%d]: %s", field, i, why).
+			WithDetail("invariant", 15).WithDetail("field", fmt.Sprintf("%s[%d]", field, i))
+	}
+	if !slices.IsSorted(ports) {
+		return invalid(field, "must be in ascending order")
+	}
+	return nil
 }
 
 // inv14 is an invariant 14 violation found while validating (01 §6.8):

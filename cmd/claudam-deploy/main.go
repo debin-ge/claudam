@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"claudam/internal/deploy"
 )
@@ -35,6 +36,12 @@ const usage = `usage: claudam-deploy [--config .local/deploy.env] <command> [fla
   credential --otp on|off                turn the login's one-time code on or off (09 §13.2)
   rotate-admin-token                     new admin token on the host and in KEYS (09 §11)
   fetch-backup [--dir D]                 copy the host's backups here (09 §8; default deploy/backups)
+
+  Work VM services from outside (09 §15.3, §15.6):
+  services-cert                          make the keys and the signing request in KEYS/services (this computer only)
+  services-on                            install the certificates and turn the services on
+  services-check                         read-only check: DNS, the host's 443 and 80, the way through Cloudflare
+  services-off                           turn them off again
 `
 
 func main() {
@@ -119,6 +126,14 @@ func run() int {
 		do = func(ctx context.Context, d *deploy.Deployer) error { return d.RotateAdminToken(ctx) }
 	case "fetch-backup":
 		do = func(ctx context.Context, d *deploy.Deployer) error { return d.FetchBackup(ctx, *dir) }
+	case "services-cert":
+		// Local: no connection to the host.
+	case "services-on":
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.ServicesOn(ctx) }
+	case "services-check":
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.ServicesCheck(ctx) }
+	case "services-off":
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.ServicesOff(ctx) }
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return 2
@@ -128,6 +143,13 @@ func run() int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "claudam-deploy:", err)
 		return 2
+	}
+	if cmd == "services-cert" {
+		if err := deploy.ServicesCert(cfg, os.Stdout, time.Now()); err != nil {
+			fmt.Fprintln(os.Stderr, "\nclaudam-deploy:", err)
+			return 1
+		}
+		return 0
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

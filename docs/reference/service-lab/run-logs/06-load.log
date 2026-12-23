@@ -1,0 +1,21 @@
+idle: caddy 52 MiB, sing-box 56 MiB
+--- 300/s, 50 in flight, HTTP/1.1
+2994 requests in 10.0s = 299/s, map[200:2994], p50 1ms p95 1.54ms p99 2.55ms max 10.49ms
+    CPU s (1/100): caddy 246 sing-box 48 route 52; RSS MiB: caddy 54 sing-box 57; refused by count/rate: before 0 0  after 0 0 
+--- 300/s, 50 in flight, HTTP/2
+2994 requests in 10.0s = 299/s, map[200:2994], p50 1.01ms p95 1.49ms p99 2.33ms max 31.64ms
+    CPU s (1/100): caddy 270 sing-box 42 route 49; RSS MiB: caddy 55 sing-box 57; refused by count/rate: before 0 0  after 0 0 
+--- 300/s of requests that take 300 ms, 100 in flight
+3000 requests in 10.3s = 291/s, map[200:3000], p50 301.39ms p95 302.17ms p99 303.28ms max 311.03ms
+    CPU s (1/100): caddy 209 sing-box 49 route 42; RSS MiB: caddy 75 sing-box 59; refused by count/rate: before 0 0  after 0 0 
+--- as fast as possible, 32 in flight
+127735 requests in 8.0s = 15945/s, map[200:127735], p50 1.78ms p95 3.89ms p99 5.1ms max 21.63ms
+    CPU s (1/100): caddy 2455 sing-box 439 route 414; RSS MiB: caddy 68 sing-box 59; refused by count/rate: before 0 0  after 0 0 
+--- as fast as possible, 200 in flight
+79508 requests in 8.0s = 9891/s, map[200:76536 502 upstream_unreachable:2972], p50 16.72ms p95 41.43ms p99 70.74ms max 185.69ms
+    CPU s (1/100): caddy 3520 sing-box 298 route 346; RSS MiB: caddy 970 sing-box 62; refused by count/rate: before 0 0  after 52785 120334 
+--- 20 of each kind = 60 streams
+    while open: RSS MiB caddy 970 sing-box 62; peak caddy 973
+== hold: 20 streams of each kind for 14s, 13 bad
+     13 WebSocket, silent: failed to WebSocket dial: expected handshake response status code 101 but got 502
+    CPU s (1/100): caddy 136 sing-box 46 route 0; RSS MiB: caddy 970 sing-box 62; refused by count/rate: before 52785 120334  after 61058 125364 

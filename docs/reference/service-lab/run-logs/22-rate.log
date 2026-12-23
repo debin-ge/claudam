@@ -1,0 +1,36 @@
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=64 MAXC=0 CT_MAX=256 NEW_RATE=1000 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight
+115741 requests in 8.0s = 14416/s, map[200:86221 502 upstream_unreachable:29520], p50 11.92ms p95 30.15ms p99 45.54ms max 158.74ms
+    CPU s (1/100): caddy 2806 sing-box 494 route 503; RSS MiB: caddy 102 sing-box 38; refused by count/rate: before 0 0  after 20 37447 
+--- port 3456 with 200 in flight
+48066 requests in 4.0s = 11947/s, map[200:35725 502 upstream_unreachable:12341], p50 14.45ms p95 38.36ms p99 60.42ms max 116.33ms
+    CPU s (1/100): caddy 1339 sing-box 228 route 226; RSS MiB: caddy 112 sing-box 39; refused by count/rate: before 20 37447  after 20 52994 
+    connections counted: 64
+--- then port 3459 with 150 in flight, 300 ms each
+1998 requests in 5.3s = 377/s, map[200:1998], p50 301.13ms p95 302.49ms p99 303.22ms max 309.45ms
+    CPU s (1/100): caddy 115 sing-box 28 route 22; RSS MiB: caddy 89 sing-box 39; refused by count/rate: before 20 52994  after 20 52994 
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=128 MAXC=0 CT_MAX=256 NEW_RATE=200 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight
+122089 requests in 8.0s = 15178/s, map[200:95040 502 upstream_unreachable:27049], p50 11.13ms p95 29.71ms p99 48.54ms max 175.3ms
+    CPU s (1/100): caddy 2838 sing-box 377 route 528; RSS MiB: caddy 102 sing-box 38; refused by count/rate: before 0 0  after 0 33261 
+--- port 3456 with 200 in flight
+46828 requests in 4.0s = 11622/s, map[200:37506 502 upstream_unreachable:9322], p50 13.26ms p95 43.41ms p99 98.2ms max 238.27ms
+    CPU s (1/100): caddy 1348 sing-box 181 route 237; RSS MiB: caddy 117 sing-box 38; refused by count/rate: before 0 33261  after 0 44715 
+    connections counted: 128
+--- then port 3459 with 150 in flight, 300 ms each
+1997 requests in 5.3s = 377/s, map[200:1997], p50 301.23ms p95 302.81ms p99 304.35ms max 312.81ms
+    CPU s (1/100): caddy 129 sing-box 29 route 22; RSS MiB: caddy 92 sing-box 38; refused by count/rate: before 0 44715  after 0 44715 
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=128 MAXC=0 CT_MAX=256 NEW_RATE=500 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight
+108098 requests in 8.0s = 13463/s, map[200:101428 502 upstream_unreachable:6670], p50 13.12ms p95 31.86ms p99 46.06ms max 156.79ms
+    CPU s (1/100): caddy 2517 sing-box 443 route 505; RSS MiB: caddy 112 sing-box 39; refused by count/rate: before 0 0  after 0 7920 
+--- port 3456 with 200 in flight
+55069 requests in 4.1s = 13559/s, map[200:48335 502 upstream_unreachable:6734], p50 12.93ms p95 32.12ms p99 50.88ms max 153.94ms
+    CPU s (1/100): caddy 1309 sing-box 203 route 245; RSS MiB: caddy 110 sing-box 39; refused by count/rate: before 0 7920  after 0 15776 
+    connections counted: 128
+--- then port 3459 with 150 in flight, 300 ms each
+1989 requests in 5.3s = 375/s, map[200:1989], p50 301.12ms p95 302.77ms p99 304.2ms max 315.29ms
+    CPU s (1/100): caddy 113 sing-box 27 route 22; RSS MiB: caddy 92 sing-box 39; refused by count/rate: before 0 15776  after 0 15776 

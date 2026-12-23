@@ -1,0 +1,24 @@
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=64 MAXC=0 CT_MAX=256 NEW_RATE=200 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight, 5 ms each
+19274 requests in 6.9s = 2780/s, map[200:13456 502 upstream_unreachable:5818], p50 30.52ms p95 288.35ms p99 635.71ms max 1.66932s
+    CPU s (1/100): caddy 1801 sing-box 434 route 328; RSS MiB: caddy 103 sing-box 37; refused by count/rate: before 0 0  after 0 7603 
+--- as fast as possible, 200 in flight, 50 ms each
+15115 requests in 6.1s = 2472/s, map[200:10754 502 upstream_unreachable:4361], p50 62.54ms p95 221.44ms p99 631.83ms max 716.1ms
+    CPU s (1/100): caddy 1354 sing-box 303 route 213; RSS MiB: caddy 103 sing-box 40; refused by count/rate: before 0 7603  after 8 12435 
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=128 MAXC=0 CT_MAX=256 NEW_RATE=500 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight, 5 ms each
+73746 requests in 6.0s = 12217/s, map[200:73746], p50 14.37ms p95 29.64ms p99 43.14ms max 181.93ms
+    CPU s (1/100): caddy 1933 sing-box 348 route 373; RSS MiB: caddy 104 sing-box 39; refused by count/rate: before 0 0  after 0 0 
+--- as fast as possible, 200 in flight, 50 ms each
+21561 requests in 6.1s = 3522/s, map[200:21561], p50 52.81ms p95 68.92ms p99 120.12ms max 216.3ms
+    CPU s (1/100): caddy 643 sing-box 137 route 113; RSS MiB: caddy 101 sing-box 39; refused by count/rate: before 0 0  after 0 0 
+sing-box: unchanged, not restarted
+MEM=256M IDLE=4s KEEP=128 MAXC=0 CT_MAX=256 NEW_RATE=200 OVER=reject with tcp reset
+--- as fast as possible, 200 in flight, 5 ms each
+105524 requests in 6.0s = 17506/s, map[200:88243 502 upstream_unreachable:17281], p50 11.35ms p95 19.86ms p99 25.66ms max 108.85ms
+    CPU s (1/100): caddy 2208 sing-box 304 route 429; RSS MiB: caddy 105 sing-box 37; refused by count/rate: before 0 0  after 0 20965 
+--- as fast as possible, 200 in flight, 50 ms each
+25263 requests in 6.1s = 4144/s, map[200:21847 502 upstream_unreachable:3416], p50 52.4ms p95 67.57ms p99 91.17ms max 112.78ms
+    CPU s (1/100): caddy 736 sing-box 135 route 137; RSS MiB: caddy 105 sing-box 37; refused by count/rate: before 0 20965  after 0 24655 

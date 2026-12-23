@@ -65,6 +65,21 @@ func TestConfigFromEnv(t *testing.T) {
 		t.Setenv(k, "")
 	}
 
+	// The service domain is a bare lower-case domain or the start stops.
+	for _, bad := range []string{"*.claudam.example", "claudam.example:443", "https://claudam.example", "Claudam.example",
+		"claudam.example.", ".claudam.example", "claudam", "1.2.3.4", "claudam..example", "-a.example", "claudam.example ", "a_b.example", "claudam.example,x.example"} {
+		t.Setenv("CLAUDAM_SERVICE_DOMAIN", bad)
+		if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "CLAUDAM_SERVICE_DOMAIN") {
+			t.Fatalf("CLAUDAM_SERVICE_DOMAIN=%q: %v", bad, err)
+		}
+	}
+	for _, good := range []string{"claudam.example", "svc.claudam-1.example", "a.b.c.example", ""} {
+		t.Setenv("CLAUDAM_SERVICE_DOMAIN", good)
+		if c, err := FromEnv(); err != nil || c.ServiceDomain != good {
+			t.Fatalf("CLAUDAM_SERVICE_DOMAIN=%q: %v %q", good, err, c.ServiceDomain)
+		}
+	}
+
 	// A name in both classes stops the start (03 §4.1), case aside.
 	t.Setenv("CLAUDAM_PUBLIC_HOSTS", "claudam.localhost:7088,LOCALHOST:7080")
 	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "both") {

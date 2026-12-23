@@ -426,6 +426,9 @@ ALTER TABLE audit_log ADD COLUMN source text NOT NULL DEFAULT '';
 	// 14: whether the login wants a one-time code (08 rule 8.11, 05 §2.5);
 	// on, as before, until changed.
 	`ALTER TABLE admin_credential ADD COLUMN otp_required boolean NOT NULL DEFAULT true;`,
+	// 15: the work VM ports a tenant has open to the outside (08 rule 5.20,
+	// 05 §2.3): [{"port", "protocol", "plainHttp", "note"}], by port.
+	`ALTER TABLE tenants ADD COLUMN service_ports jsonb NOT NULL DEFAULT '[]';`,
 }
 
 // The two install items migration 11 inserts (03 §4.10, 09 §12). The

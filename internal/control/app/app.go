@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -73,6 +74,9 @@ type Config struct {
 	// token (03 §5).
 	SessionIdle, SessionMax         time.Duration
 	ReadSessionIdle, ReadSessionMax time.Duration
+	// ServiceDomain is CLAUDAM_SERVICE_DOMAIN, the domain under which work
+	// VM ports get their names (03 §4.11); empty turns them off.
+	ServiceDomain string
 }
 
 // legacyEnv are the variables read before the rename to claudam (08 rule
@@ -158,6 +162,9 @@ func FromEnv() (Config, error) {
 			return c, err
 		}
 	}
+	if c.ServiceDomain = os.Getenv("CLAUDAM_SERVICE_DOMAIN"); c.ServiceDomain != "" && !serviceDomainRe.MatchString(c.ServiceDomain) {
+		return c, fmt.Errorf("CLAUDAM_SERVICE_DOMAIN must be a bare domain in lower case such as claudam.example, not %q", c.ServiceDomain)
+	}
 	switch v := os.Getenv("CLAUDAM_EXTERNAL_CHECKS"); v {
 	case "", "on":
 	case "off":
@@ -169,6 +176,10 @@ func FromEnv() (Config, error) {
 	}
 	return c, nil
 }
+
+// serviceDomainRe is a domain name of at least two labels: no wildcard, no
+// port, no scheme, no dot at the end.
+var serviceDomainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])$`)
 
 // allowedHostsGone is the hint for the Host list read before M12.
 const allowedHostsGone = "split it into CLAUDAM_LOCAL_HOSTS (the names the admin token is taken on, default " +
@@ -244,6 +255,8 @@ type App struct {
 	Tenants  *tenants.Service
 	Status   *status.Deriver
 	Backups  *backup.Backups
+	// Routes answers where a service name leads (03 §4.11).
+	Routes *tenants.Routes
 	// Access checks the access points' public ports (03 §3.2a).
 	Access *accesspoint.Checker
 
@@ -295,14 +308,16 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 		log.Info("filled access point host public keys", "tenants", n)
 	}
 	a.Access = &accesspoint.Checker{DB: db, Vault: k.Master, Log: log, Off: cfg.ExternalChecksOff}
+	a.Routes = &tenants.Routes{DB: db, Log: log}
 	a.Status = &status.Deriver{DB: db, Vault: k.Master, Log: log, Kick: kick, MaxSwaps: cfg.ProxyMaxSwaps, Breaker: cfg.ProxyBreaker,
-		AccessPointChanged: a.Access.Changed}
+		AccessPointChanged: a.Access.Changed, Routes: a.Routes}
 	a.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick}
-	a.Tenants = &tenants.Service{DB: db, Vault: k.Master, Log: log, Kick: kick}
+	a.Tenants = &tenants.Service{DB: db, Vault: k.Master, Log: log, Kick: kick, ServiceDomain: cfg.ServiceDomain, Routes: a.Routes}
 	sc := ccsync.Config{DB: db, Keys: k, Log: log, Proxy: cfg.AgentProxy, ReconcileInterval: cfg.ReconcileInterval,
 		LocalConfirm: cfg.ExternalChecksOff,
 		Hooks: ccsync.Hooks{OnStatus: a.Status.OnStatus, AfterStatus: a.Status.AfterStatus, OnDelivered: a.Status.OnDelivered,
-			OnRejected: a.Status.OnRejected, OnPurged: a.Status.OnPurged, OnImport: importHook}}
+			OnRejected: a.Status.OnRejected, OnPurged: a.Status.OnPurged, OnImport: importHook,
+			AfterTakeover: a.reloadRoutes}}
 	if cfg.TuneSync != nil {
 		cfg.TuneSync(&sc)
 	}
@@ -416,7 +431,15 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// runJobs runs the tenant jobs once a minute (01 §5.6): rescheduling,
+// reloadRoutes reads the service routes again after a takeover brought
+// tenants back; if that fails, the next minute's job does it.
+func (a *App) reloadRoutes(ctx context.Context, host string) {
+	if err := a.Routes.Reload(ctx); err != nil {
+		a.Log.Error("service routes: reading them after a takeover failed", "host", host, "err", err)
+	}
+}
+
+// runJobs runs the tenant jobs once a minute (01 §5.6): the service routes, rescheduling,
 // expired deletion grace, re-evaluation, idempotency key cleanup, event
 // retention and dead session cleanup.
 func (a *App) runJobs(ctx context.Context) {
@@ -442,6 +465,8 @@ func (a *App) RunJobsOnce(ctx context.Context) {
 		name string
 		run  func(context.Context) error
 	}{
+		// First: until it ran once, every service address answers 503.
+		{"service-routes", a.Routes.Reload},
 		{"reschedule", a.Sched.Reschedule}, {"expire-deletions", a.Tenants.ExpireDeletions},
 		{"reevaluate", a.Status.ReevaluateAll}, {"idempotency-cleanup", a.Sched.CleanupKeys},
 		{"event-retention", a.PruneEvents}, {"session-cleanup", a.API.PruneSessions},

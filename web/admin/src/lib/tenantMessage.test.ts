@@ -18,6 +18,10 @@ describe("tenantMessage", () => {
         "running a remote command, scp/sftp and port forwarding are not available.",
         "Use git or curl inside the VM to fetch files.",
         "",
+        "Running tunnels or similar tools on the VM (cloudflared, ngrok, frp, etc.) is",
+        "not allowed. If you need a service to be reachable from outside, ask us to",
+        "open a port.",
+        "",
       ].join("\n"),
     );
   });
@@ -41,6 +45,10 @@ describe("tenantMessage", () => {
         "running a remote command, scp/sftp and port forwarding are not available.",
         "Use git or curl inside the VM to fetch files.",
         "",
+        "Running tunnels or similar tools on the VM (cloudflared, ngrok, frp, etc.) is",
+        "not allowed. If you need a service to be reachable from outside, ask us to",
+        "open a port.",
+        "",
       ].join("\n"),
     );
     // A registered key, or no id: the plain text.
@@ -48,7 +56,36 @@ describe("tenantMessage", () => {
     expect(tenantMessage(a)).not.toContain("-i ");
   });
 
-    it("has nothing to send without both lines", () => {
+  it("with ports open, adds their addresses and what to know about them (09 §9.3)", () => {
+    const a = { knownHosts: "[192.0.2.10]:20007 ssh-ed25519 AAAAexample", login: "ssh -p 20007 aB3xQ9@192.0.2.10" };
+    const text = tenantMessage(a, "aB3xQ9", [
+      { port: 3456, url: "https://ab3xq93456.claudam.example", plainHttp: false },
+      { port: 9000, url: "https://ab3xq99000.claudam.example", plainHttp: true },
+      { port: 9001, url: "" },
+    ])!;
+    expect(text).toContain(
+      [
+        "Use git or curl inside the VM to fetch files.",
+        "",
+        "Services on your VM can be reached from the internet at:",
+        "   https://ab3xq93456.claudam.example   -> port 3456 on your VM",
+        "   https://ab3xq99000.claudam.example   -> port 9000 on your VM",
+        "   http://ab3xq99000.claudam.example   -> port 9000 on your VM, unencrypted",
+        "",
+        "- These addresses are open to the whole internet. We do not add any login in",
+        "  front of them: your service must require its own password or key.",
+        "  For Meridian, always set MERIDIAN_API_KEY.",
+      ].join("\n"),
+    );
+    expect(text).toContain("- To open another port or close one, ask us.\n\nRunning tunnels");
+    expect(text).not.toContain("9001");
+    expect(text.endsWith("open a port.\n")).toBe(true);
+    // None open, or none with an address: nothing about services.
+    for (const ports of [[], [{ port: 9001, url: "" }]]) expect(tenantMessage(a, "aB3xQ9", ports)).toBe(tenantMessage(a, "aB3xQ9"));
+    expect(tenantMessage(a, "aB3xQ9")).not.toContain("Services on your VM");
+  });
+
+  it("has nothing to send without both lines", () => {
     expect(tenantMessage({ knownHosts: "x", login: "" })).toBeNull();
     expect(tenantMessage({ login: "ssh x" })).toBeNull();
     expect(tenantMessage(null)).toBeNull();

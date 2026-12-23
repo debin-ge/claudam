@@ -1,7 +1,7 @@
 // The tenants of the overview: one per step, per Blocked reason and per case
 // of 11 §8.2, with install items (M10-07).
 import type { TenantDetail, TenantList } from "../api/types";
-import { ago, conditionTypes, meta, tenant, tenantRow } from "./build";
+import { ago, conditionTypes, meta, servicePort, tenant, tenantRow } from "./build";
 import { hostile, unknownReason } from "./common";
 
 const tenantSteps = conditionTypes("Tenant", "Step");
@@ -51,6 +51,11 @@ const ready = tenant({
     { name: "node", revision: 2, state: "Done", seconds: 95 },
     { name: "meridian", revision: 1, state: "Done", seconds: 210 },
   ],
+  services: {
+    ports: [servicePort("aB3xQ9", 3456, { note: "meridian" }), servicePort("aB3xQ9", 8443, { protocol: "https" })],
+    blocked: null,
+    plainHttpAvailable: false,
+  },
 });
 export const readyWithKey: TenantDetail = {
   ...ready,
@@ -116,6 +121,7 @@ const pendingDeletion = tenant({
   controlPhase: "PendingDeletion",
   phase: "Ready",
   deleteAfter: ago(-6 * 60),
+  services: { ports: [servicePort("pD4lTn", 3456)], blocked: null, plainHttpAvailable: false },
   status: { work: { vmid: 1301, incarnation: 1, power: "stopped", template: "work-2026-12" } },
 });
 
@@ -235,6 +241,46 @@ const pending = tenant({ id: "pN1ag0", slot: next(), controlPhase: "Declared", p
 const agentUpdating = tenant({ id: "uP3agt", slot: next(), controlPhase: "Updating", phase: "Updating", generation: 6, cond: { stoppedAt: "GatewayConfigured", stepStatus: "Unknown" } });
 const deleted = tenant({ id: "dL9gne", slot: next(), controlPhase: "Deleted", phase: "Deleted", cond: {} });
 
+// ---------- work VM services (M13): every reason no port can be opened, and http:// taken ----------
+
+/** Port 80 let through: one port takes http:// too, one is not on the gateway yet, its note untrusted. */
+const servicesPlain = tenant({
+  id: "sVpLnA",
+  slot: next(),
+  controlPhase: "Updating",
+  phase: "Updating",
+  generation: 6,
+  cond: { stoppedAt: "GatewayConfigured", stepStatus: "Unknown" },
+  services: {
+    ports: [servicePort("sVpLnA", 3456, { plainHttp: true, note: "meridian", live: false }), servicePort("sVpLnA", 50051, { protocol: "h2c", note: hostile, live: false })],
+    blocked: null,
+    plainHttpAvailable: true,
+  },
+});
+const servicesOldTemplate = tenant({
+  id: "sVtPLd",
+  slot: next(),
+  controlPhase: "Ready",
+  phase: "Ready",
+  services: { ports: [], blocked: { reason: "GatewayTemplateTooOld", template: "gw-2026-12" }, plainHttpAvailable: false },
+});
+/** An agent gone back to an older version: what is open stays, nothing new. */
+const servicesOldAgent = tenant({
+  id: "sVaGtD",
+  slot: next(),
+  controlPhase: "Ready",
+  phase: "Ready",
+  services: { ports: [servicePort("sVaGtD", 3456)], blocked: { reason: "AgentTooOld" }, plainHttpAvailable: false },
+});
+/** Turned off with a port still recorded: no address. */
+const servicesOff = tenant({
+  id: "sVoFfX",
+  slot: next(),
+  controlPhase: "Ready",
+  phase: "Ready",
+  services: { ports: [servicePort("sVoFfX", 3456, { url: "" })], blocked: { reason: "ServicesDisabled" }, plainHttpAvailable: false },
+});
+
 /** A tenant with 45 phase changes: the detail has the latest 20, /history the rest. */
 export const longHistoryEntries = Array.from({ length: 45 }, (_, i) => ({
   id: 5000 + i,
@@ -265,6 +311,10 @@ export const allTenants: TenantDetail[] = [
   installing,
   installFailed,
   softwareDeleted,
+  servicesPlain,
+  servicesOldTemplate,
+  servicesOldAgent,
+  servicesOff,
   ...atStep,
   ...blocked,
 ];
