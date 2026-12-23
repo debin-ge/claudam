@@ -53,7 +53,7 @@ services:
     volumes:
       - ../deploy/data/postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cc -d cc"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U cc -d cc"]
       interval: 2s
       timeout: 3s
       retries: 30
