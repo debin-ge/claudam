@@ -273,16 +273,17 @@ POST /v1/agent/release/confirm           → Running
 |---|---|
 | 地址 | `http://127.0.0.1:7080`。你电脑上的 Compose 里端口映射写成 `127.0.0.1:7080:7080`；数据库端口不发布。装在宿主机上时 claudam-control 直接听 `127.0.0.1:7080`，外面连不到；你经 SSH 端口转发（`ssh -L 7080:127.0.0.1:7080`）用它，浏览器经 Caddy 在域名的 443 用界面（09 第 13 节） |
 | 认证 | `Authorization: Bearer <管理令牌>`。令牌在密钥目录的 `admin.token` 里，首次启动时生成。M9 起也认会话令牌（`cls_` 开头，同样放在 `Authorization: Bearer` 里，第 4.9 节），只能调已对会话放开的接口。2026-12-18 起能改的会话用密码加一次性码换（08 第 8.11 条），只读的会话用管理令牌换。claudam-control 不读 cookie |
-| `Host` 头 | 分两类（08 第 8.3 条）。**本机名字**（`CLAUDAM_LOCAL_HOSTS`，缺省 `127.0.0.1:7080,localhost:7080`）：只有本机或经 SSH 端口转发才发得出，管理令牌和会话都认。**公网名字**（`CLAUDAM_PUBLIC_HOSTS`，缺省为空）：界面的地址，宿主机上是域名，你电脑上的 Compose 是 `claudam.localhost:7088`；只认会话，出示管理令牌返回 401 `Unauthorized` 并记一条审计。两类都不是的返回 403，防止网页借浏览器访问本机端口。同一个名字不能两类都写，否则拒绝启动。公网的请求都经 Caddy，Caddy 只接受域名，别的名字返回 421（11 第 2.1 节），所以外面发 `Host: 127.0.0.1:7080` 到不了 claudam-control。`/internal/` 下的接口（M13，第 4.11 节）不要认证，只在本机名字上收，公网名字上返回 404 |
+| `Host` 头 | 分两类（08 第 8.3 条）。**本机名字**（`CLAUDAM_LOCAL_HOSTS`，缺省 `127.0.0.1:7080,localhost:7080`）：只有本机或经 SSH 端口转发才发得出，管理令牌和会话都认。**公网名字**（`CLAUDAM_PUBLIC_HOSTS`，缺省为空）：界面的地址，宿主机上是域名，你电脑上的 Compose 是 `claudam.localhost:7088`；只认会话，出示管理令牌返回 401 `Unauthorized` 并记一条审计。两类都不是的返回 403，防止网页借浏览器访问本机端口。同一个名字不能两类都写，否则拒绝启动。公网的请求都经 Caddy，Caddy 只接受域名，别的名字返回 421（11 第 2.1 节），所以外面发 `Host: 127.0.0.1:7080` 到不了 claudam-control。`/internal/` 下的接口（M13，第 4.11 节）不要认证，只在本机名字上收，公网名字上返回 404。M14 起有第三类，**用户端的名字**（`CLAUDAM_USER_ORIGIN` 里的那一个）：只有 `/api/user/v1`（第 4.12 节），只认用户会话的 cookie；本机和公网名字上没有这一套。管理接口、`/internal/` 在用户端的名字上都是 404 |
 | 跨域 | 不返回任何跨域许可头。管理界面和接口经 `web` 容器同源，不需要跨域许可（11 第 2.1 节） |
 | 缓存 | 所有响应带 `Cache-Control: no-store` 和 `X-Content-Type-Options: nosniff`（M9 加；之前只有 `credentials` 有前一个） |
+| 请求正文 | 从收到头算起 30 秒内到齐，不然断开；到齐以后处理多久不受它限。用户端的接口（第 4.12 节）同样。不设的话，一点一点地发正文就能一直占着请求 |
 | 幂等 | `POST /api/v1/tenants` 必须带 `Idempotency-Key` 头；同一个键 24 小时内返回第一次的结果 |
 | 确认 | 破坏性操作要在请求里带 `confirm`，值一般是对象的名字；例外写在各接口那一行（接管是 `takeover`，删备份上传的配置是 `backup-remote`，删接入点是宿主机名）。各接口要的值汇总在 11 第 6 节 |
 | 只读模式 | 代际号对不上时，或 agent 以 `StaleController`、`UnknownController` 拒绝过这个控制面的任何请求（接管请求本身除外，它的结果在接管的返回里）时，所有修改类接口返回 503 `ReadOnly`；后一种记一条 `CP_EPOCH_MISMATCH`（Critical，`details` 带宿主机、错误码、agent 的代际号），一直只读到下一次接管做完。例外是 `POST /api/v1/system/takeover` 和 `POST /api/v1/system/backup`（备份不改动任何资源，接管之前先备一份）。某一台宿主机对账冲突时，只有涉及这台宿主机的修改返回 409 `HostWriteBlocked`。`details` 写明原因和处理办法 |
 | 错误 | 同第 1.3 节的格式 |
 | 时间 | RFC 3339，UTC |
 | 分页 | 列表接口支持 `limit`、`after` |
-| 审计 | 每个修改请求记一条：时间、接口、对象、请求摘要、结果。请求体里的 `rootPassword`、代理密码不记。M9 起另记 `actor`：`token`，或 `session:<会话标识>`；登录、退出也各记一条，登录那一条只记固定的摘要（第 4.9 节）。2026-12-18 起另记 `source`：请求的来源地址（第 4.9 节「来源地址」），经本机名字来的记 `local` |
+| 审计 | 每个修改请求记一条：时间、接口、对象、请求摘要、结果。请求体里的 `rootPassword`、代理密码不记。M9 起另记 `actor`：`token`，或 `session:<会话标识>`；登录、退出也各记一条，登录那一条只记固定的摘要（第 4.9 节）。2026-12-18 起另记 `source`：请求的来源地址（第 4.9 节「来源地址」），经本机名字来的记 `local`。M14 起 `actor` 另有 `user:<用户标识>`，以及 `system`：控制面自己做的，现在只有交接完成（05 第 2.8 节）；邮箱、密码、链接里的令牌、验证码、授权码都不进摘要 |
 
 ### 4.2 总览与系统
 
@@ -368,7 +369,8 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 | `POST …/{id}/actions/generate-access-key` | `{confirm: "<编号>"}` | 2026-12-18 加。平台替这一组生成一对新的登录密钥：公钥替换登记的那把（和 `PUT access-key` 是同一段：规范化、补生成主机私钥、重算账号列表），私钥加密存，替换存着的旧私钥。返回 `{access}`，**不返回私钥**，看私钥用 `credentials/access-key`。旧私钥从此登不进新连接，已经建立的会话不断（04 第 14.8 节）；怀疑泄露时先 `DELETE access-key` 断开会话再生成。已开好、没有平台生成的密钥的组也用它生成第一把。组已清除、在待删除或正在删除时 409 `Conflict`；还没调度的组只记下。审计只记类型和新公钥的指纹 |
 | `PUT …/{id}/access-key` | `{publicKey: "ssh-ed25519 AAAA… alice@laptop"}` | 登记这一组租户的 SSH 公钥，替换已有的那把（本期每组一把）。这一组还没有接入点主机私钥时（08 第 5.14 条之前开通的组）在同一个事务里补生成。一行 OpenSSH 公钥：不带选项；类型限 02 第 10.1 节那六种，不收 RSA（返回 400 `SchemaInvalidValue`，`details` 提示用 `ssh-keygen -t ed25519`）；内容按 base64 解开后里面写的类型要和开头一致；注释可选，最长 100 个字符，不能有控制字符，只存在控制面。同一把公钥可以登记给几组（用户名区分）。和已登记的相同（类型和内容）就不动账号列表，只有注释不同时改注释。登记之后来源是 `registered`，存着的登录私钥在同一个事务里删掉（和已登记的相同时也删：你登记它就表示租户自己保管）。组已清除、在待删除或正在删除时 409 `Conflict`。还没调度的组只记下公钥，主机私钥照常在调度时生成。返回 `{access}`；审计只记类型和公钥指纹 |
 | `DELETE …/{id}/access-key` | — | 撤销。接入点上这一组的账号被撤掉，正在进行的会话立即断开；存着的登录私钥一起删掉。没登记过也返回 204 |
-| `PUT …/{id}/services` | `{ports: [{port: 3456, protocol?: "http", plainHttp?: false, note?: "meridian"}]}` | M13 加。整份替换这一组开放的服务端口（02 第 4.4 节，08 第 5.20 条）；空列表就是全关。端口不合 02 第 4.4 节的范围、重复、超过 8 个，`protocol` 不认识，`note` 太长（100 个字符）或有控制字符：400 `SchemaInvalidValue`；有不认识的字段、缺 `port`，照别的接口回 `SchemaUnknownField`、`SchemaMissingField`；都在 `details.field` 写明是哪一项（如 `ports[1].port`）。列表不用排好序。现在开不了的返回 409 `Conflict`，`details.reason` 按 02 第 7.4 节的表。端口的集合变了，声明的版本加一下发；只改 `protocol`、`plainHttp`、`note` 不加版本，马上生效；什么都没变返回 200、什么也不改。返回 `{generation, services}`，还没调度的组 `generation` 为空，`services` 的写法见下。审计照记正文（里面没有密钥） |
+| `PUT …/{id}/services` | `{ports: [{port: 3456, protocol?: "http", plainHttp?: false, note?: "meridian"}]}` | M13 加。整份替换这一组开放的服务端口（02 第 4.4 节，08 第 5.20 条）；空列表就是全关。端口不合 02 第 4.4 节的范围、重复、超过 8 个，`protocol` 不认识，`note` 太长（100 个字符）或有控制字符：400 `SchemaInvalidValue`；有不认识的字段、缺 `port`，照别的接口回 `SchemaUnknownField`、`SchemaMissingField`；都在 `details.field` 写明是哪一项（如 `ports[1].port`）。列表不用排好序。现在开不了的返回 409 `Conflict`，`details.reason` 按 02 第 7.4 节的表。端口的集合变了，声明的版本加一下发；只改 `protocol`、`plainHttp`、`note` 不加版本，马上生效；什么都没变返回 200、什么也不改。返回 `{generation, services}`，还没调度的组 `generation` 为空，`services` 的写法见下。审计照记正文（里面没有密钥）。M14 起每一项另有两个可选的：`meridian: true` 把它标成 Meridian，要 `protocol` 是 `http`、不收明文，一组至多一个，否则 400；标了的不能改回去，给 `false` 是 409（`MeridianPort`），要当普通服务开就先关掉。`held: false` 放开恢复之后停着的端口（13 第 5 节），标成 Meridian 的同时放开。两个都不给就保持原样。标了的端口不在新列表里，就是关掉它，这一组的密钥全部作废 |
+| `PUT …/{id}/meridian/frozen` | `{frozen}` | M14 加。停掉或恢复这一组的 Meridian 入口，马上生效，不动密钥，不加版本，宿主机停止写入时也能做。没有标成 Meridian 的端口时 409（`NoMeridianPort`）。返回 `{services}` |
 | `DELETE /api/v1/tenants/{id}?confirm=<编号>&grace=<秒>` | — | 默认保留 86400 秒；`grace=0` 立即删除 |
 | `POST …/{id}/actions/undelete` | — | 保留期内撤销；工作 VM 的电源恢复为之前的设置 |
 
@@ -390,10 +392,14 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 ```
 {ports: [{port: 3456, protocol: "http", plainHttp: false, note: "meridian",
-          url: "https://ab3xq93456.claudam.example", live: true}],
+          url: "https://ab3xq93456.claudam.example", live: true,
+          meridian: true}],
  blocked: null | {reason: "GatewayTemplateTooOld", template: "gw-…"},
- plainHttpAvailable: false}
+ plainHttpAvailable: false,
+ meridianKeys: null | {count: 2, lastUsedAt: "2026-12-26T09:12:00Z"}}
 ```
+
+每个端口另有三个只在为真时才给的字段（M14）：`meridian`，平台核对密钥；`frozen`，你停掉了它的入口；`held`，恢复或接管之后还没核对，停着。`frozen` 和 `held` 的端口从外面都是 404。`meridianKeys` 在有 Meridian 端口时给：几把密钥、最近一次使用（没用过是空的），不给名称和内容。
 
 `ports` 按端口从小到大。`url` 总是 `https://` 的；没设 `CLAUDAM_SERVICE_DOMAIN` 时为空。`live` 为真表示这个端口已经在网关上生效：agent 采纳到的就是当前版本，`GatewayFirewalled`、`GatewayConfigured` 都为真、条件自己的版本号也等于当前版本。它不说明 VM 里有没有服务在听，平台不去测。`blocked` 是现在为什么开不了新端口，和 `PUT` 会回的 `details` 一样，能开时为空，界面据此灰掉按钮并写原因；组已清除、在待删除或正在删除时也为空，按 `phase` 看。`plainHttpAvailable` 是 `plainHttp` 现在能不能选：这台宿主机的 `HostConfig` 里 `firewall.extraRules` 有一条 `iface` 为对外网桥、tcp、`dport` 含 80、不限来源的，`FirewallConfirmed` 为真、`firewall.pendingChange` 为假，agent 采纳到的和条件自己的版本号都是当前版本。
 
@@ -405,7 +411,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 ### 4.7 对你隐藏的东西
 
-接口从不返回：代理密码、密钥目录里的任何内容、SSH 私钥、各组的平台私钥、各组在平台接入点上的主机私钥、宿主机的 root 密码。工作 VM 的密码只有 `credentials` 这一个接口返回；平台替租户生成的登录私钥只有 `credentials/access-key` 这一个接口返回（08 第 8.5 条的两处例外）。
+接口从不返回：代理密码、密钥目录里的任何内容、SSH 私钥、各组的平台私钥、各组在平台接入点上的主机私钥、宿主机的 root 密码。工作 VM 的密码只有 `credentials` 这一个接口返回；平台替租户生成的登录私钥只有 `credentials/access-key` 这一个接口返回（08 第 8.5 条的管理端例外）。管理端不可读取用户的 Meridian 密钥。
 
 ### 4.8 平台接入点
 
@@ -427,7 +433,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 | 接口 | 请求 | 说明 |
 |---|---|---|
-| `POST /api/v1/session` | `{password, code?, label?}` | 登录，发一个 `operate` 会话。2026-12-20 起一次性码可以关（08 第 8.11 条，`admin-credential/otp`）：关着时只比密码，`code` 可以不给，给了也不看；开着时不给 `code` 和给错一样（401）。不要求认证；**只在公网名字上收**，本机名字上返回 403 `Forbidden`，`details.reason` 为 `PublicHostOnly`。只收 `Content-Type: application/json`，别的返回 400 `SchemaInvalidValue`，`details.field` 为 `Content-Type`；正文最多 4 KiB。`password` 是你设的密码，`code` 是验证器上的 6 位一次性码，两样一次提交、都对才发会话；对不上只说「密码或一次性码不对」（401 `Unauthorized`），不说是哪一样。还没设过密码时同样是 401。正文带 `token` 或 `scope`（改之前的写法）返回 400 `SchemaInvalidValue`。限速见下面「限速」：被限速时 429 `RateLimited`，带 `Retry-After`，这时连比较都不做。成功返回 200 `{sessionToken, session}`，`session` 是 `{id, actor, scope, auth, label, createdAt, expiresAt, idleExpiresAt, reauthUntil}`，`auth` 为 `password`，`reauthUntil` 是登录时刻加 5 分钟。请求头里带着一个有效的会话令牌时，那个旧会话撤掉。只读时照常可用。审计只记固定的摘要 `{result, label}`：`result` 是 `ok`、`wrongCredential`、`invalid`、`limited`（被限速，不比较）或 `error` |
+| `POST /api/v1/session` | `{password, code?, label?}` | 登录，发一个 `operate` 会话。2026-12-20 起一次性码可以关（08 第 8.11 条，`admin-credential/otp`）：关着时只比密码，`code` 可以不给，给了也不看；开着时不给 `code` 和给错一样（401）。不要求认证；**只在公网名字上收**，本机名字上返回 403 `Forbidden`，`details.reason` 为 `PublicHostOnly`。只收 `Content-Type: application/json`，别的返回 400 `SchemaInvalidValue`，`details.field` 为 `Content-Type`；正文最多 4 KiB。`password` 是你设的密码，`code` 是验证器上的 6 位一次性码，两样一次提交、都对才发会话；对不上只说「密码或一次性码不对」（401 `Unauthorized`），不说是哪一样。还没设过密码时同样是 401。正文带 `token` 或 `scope`（改之前的写法）返回 400 `SchemaInvalidValue`。限速见下面「限速」：被限速时 429 `RateLimited`，带 `Retry-After`，这时连比较都不做。成功返回 200 `{sessionToken, session}`，`session` 是 `{id, actor, scope, auth, label, createdAt, expiresAt, idleExpiresAt, reauthUntil}`，`auth` 为 `password`，`reauthUntil` 是登录时刻加 5 分钟。请求头里带着一个有效的会话令牌时，那个旧会话撤掉。只读时照常可用。审计只记固定的摘要 `{result, label}`：`result` 是 `ok`、`wrongCredential`、`invalid`、`limited`（被限速，不比较）、`busy`（密码计算排不上，下面「密码计算的并发」）或 `error` |
 | `POST /api/v1/session/read` | `{label?}` | 用管理令牌换一个 `read` 会话（开发环境用，11 第 8.1 节）。**只认管理令牌，只在本机名字上收**（公网名字上出示管理令牌本来就是 401）。`auth` 为 `token`，有效期按 `CLAUDAM_READ_SESSION_IDLE`、`CLAUDAM_READ_SESSION_MAX`。返回同上。审计摘要 `{result, label}` |
 | `GET /api/v1/session/login-options` | — | 2026-12-20 加。不要求认证，登录页用：`{otpRequired}`，登录要不要一次性码。还没设过账号时为真。不记审计 |
 | `POST /api/v1/session/reauth` | `{code}` | 重新验证：只认 `auth` 为 `password` 的会话（别的返回 403 `Forbidden`，`details.reason` 为 `SessionOnly`）。一次性码关着时返回 409 `Conflict`（关着时不要求重新验证，下面第 4 步）。码对了把这个会话的 `reauthUntil` 改成现在加 5 分钟，返回 200 `{session}`；不对返回 401 `Unauthorized`，**不撤销会话**。和登录共用限速和失败计数。正文的要求和登录一样（只收 `application/json`，最多 4 KiB；实现时定）。只读时照常可用。审计摘要 `{result}`：`ok`、`wrongCode`、`invalid`、`limited`、`error` |
@@ -465,6 +471,8 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 限速期间不做比较，直接 429，带 `Retry-After`。计数在内存里，按单调时钟；claudam-control 重启后清零。
 
+**密码计算的并发**（M14-03，2026-12-25 实现）。一次 argon2id 占 64 MiB，claudam-control 的内存上限是 512 MiB（`MemoryMax`），而限速只数已经算完的失败，挡不住同时来的一批。所以管理端的密码计算同时最多 2 个，另外最多排 8 个、等 5 秒；登录、设密码、没设过密码时的那次假计算都算在内。排不上的返回 503 `Unavailable`，带 `Retry-After`，不算登录失败，审计摘要的 `result` 为 `busy`。用户端另有自己的一份同样大小的额度（12 第 5 节），两份都占满是 256 MiB。
+
 **第一批**，界面的骨架和只读页面要用：
 
 | 接口 | 改动 |
@@ -473,7 +481,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 | `CLAUDAM_ALLOWED_HOSTS` | 每项去掉首尾的空白（第 5 节）；现在 `a, b` 里的 ` b` 永远匹配不上 |
 | `GET /api/v1/meta` | 新加。02 里的几张表，从 `internal/resources` 给出，界面不另抄一份：`{resources: {<种类>: {phases, conditions: [{type, class, reasons}], blockedReasons}}, genericStepReasons, events: {<代码>: <级别>}, proxyStates}`。四种资源各一项；`phases` 是这种资源 `status.phase` 的全部阶段（02 第 7 节、01 第 4.3 节）；`Tenant`、`HostConfig` 另给 `controlPhases`：组列表、宿主机列表里的 `phase` 是控制面的阶段（组的 `Requested` 到 `Purged`，第 4.6 节；宿主机的 `Registered`、`Enrolling`、`EnrollFailed` 加上 `HostConfig` 的阶段，第 4.3 节），和 `status.phase` 不是同一套；`conditions` 按 02 第 7 节的顺序，`class` 标明是步骤条件还是健康条件。只读，内容随程序版本固定 |
 | `GET /api/v1/status` | `attention` 加上阶段为 `Unschedulable` 的组，和组列表一致；另给 `attentionTotal`（`attention` 按组号列，最多 100 组）。`hosts` 每一项加 `tenants`（这台宿主机上没清除的组数）、`capacity: {slotsFree, tenantsFit}`、`writeBlocked`（第 4.1 节「只读模式」那一行的原因，没有时为空）、`proxySwap: {suspended, failStreak}`。`backup` 加 `lastOkAt`：最近一次成功的备份的时间（`lastAt` 照旧是最近一次，含失败的）。`backup` 里的时间一律是 UTC |
-| `GET /api/v1/status/brief` | 新加。状态栏用的轻接口，每 15 秒取一次：`{controller: {id, epoch, epochLabel, readOnly, version}, backup: {lastOkAt}}` |
+| `GET /api/v1/status/brief` | 新加。状态栏用的轻接口，每 15 秒取一次：`{controller: {id, epoch, epochLabel, readOnly, version}, backup: {lastOkAt}}`。M14 加 `portal: {enabled, pendingRequests}`，侧边栏的待批数用它 |
 | `GET /api/v1/hosts`、`GET /api/v1/hosts/{h}` | 加 `writeBlocked`、`proxySwap: {suspended, failStreak}`、`firewallConfirm: {running, attempt}`（第 3.3 节的确认流程在不在跑，只在控制面的内存里，重启后为空）、`agentUpgrade: {running, version}`（第 3.4 节，同样只在内存里）。详情的 `facts` 改为带 `?facts=1` 才向 agent 现取，平时为空：现在每次取详情都要等 agent，最长 10 秒 |
 | `PATCH /api/v1/hosts/{h}/config` | 收 `If-Match: "<generation>"`：和现在的版本号不同时不改，返回 412 `PreconditionFailed`，`details.generation` 是现在的版本号。合并之前比一次，在事务里锁住那一行后再比一次。写法只认带双引号的十进制数，别的返回 400 `SchemaInvalidValue`，`details.field` 为 `If-Match`。还没有 `HostConfig` 时版本号算 0。不带这个头照旧（脚本不受影响）。响应带 `ETag: "<generation>"`，`GET /api/v1/hosts/{h}` 也带，没有 `HostConfig` 时是 `"0"`（08 第 7.21 条） |
 | `GET /api/v1/events` | 加 `order=desc`：按事件的时间从新到旧，时间相同按编号；返回 `{items, nextCursor}`，翻页用 `nextCursor` 作下一页的 `cursor`（不透明的字符串），不用 `after`；这一页不满 `limit` 条时 `nextCursor` 为空。缺省照旧按编号从小到大，返回的样子不变。`order` 不是 `asc`、`desc`，正序带 `cursor`，倒序带 `after`，`cursor` 解不开，都返回 400。另加两个筛选参数，两种顺序都能用：`code`（事件代码）、`since`（RFC 3339，只要事件的时间在这之后的） |
@@ -485,7 +493,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/v1/audit?before=&limit=&target=&actor=` | 审计日志，按编号从新到旧。每一项 `{id, at, actor, source, method, path, target: {kind, name}, status, errorCode, summary, digest}`：`actor` 是 `token` 或 `session:<会话标识>`；`source` 是来源地址或 `local`（第 4.1 节，2026-12-18 加；之前的行为空串）；没有对象时 `target` 为空；`summary` 是记下来的正文摘要（已去掉密钥，第 4.1 节；不是 JSON 的正文只记字节数），`digest` 是这份摘要的 SHA-256（`sha256:` 加十六进制，和 05 第 2.5 节的 `request_digest` 同一个值），没有正文时为空串。`target` 筛对象的名字（组编号、宿主机名等），`actor` 筛整串相等。`before` 是审计的编号 |
+| `GET /api/v1/audit?before=&limit=&target=&actor=` | 审计日志，按编号从新到旧。每一项 `{id, at, actor, source, method, path, target: {kind, name}, status, errorCode, summary, digest}`：`actor` 是 `token`、`session:<会话标识>`，或 M14 起的 `user:<用户标识>`、`system`（第 4.1 节）；`source` 是来源地址或 `local`（第 4.1 节，2026-12-18 加；之前的行为空串）；没有对象时 `target` 为空；`summary` 是记下来的正文摘要（已去掉密钥，第 4.1 节；不是 JSON 的正文只记字节数），`digest` 是这份摘要的 SHA-256（`sha256:` 加十六进制，和 05 第 2.5 节的 `request_digest` 同一个值），没有正文时为空串。`target` 筛对象的名字（组编号、宿主机名等），`actor` 筛整串相等。`before` 是审计的编号 |
 | `GET /api/v1/system/backups?before=&limit=` | 备份记录，按编号从新到旧：`{id, at, file, sizeBytes, sha256, result, epoch, remote}`，`file` 是文件名，不带目录；加 `remote: {at, result}`，是这一份上传到兼容 S3 的存储的时间和结果（`result` 是 `ok` 或错误的第一行，和 `status` 的 `backup.remote.lastResult` 同一种写法），取自 `backups.remote_at`、`remote_result`（05 第 2.5 节）。没上传过的为空。只传最新一份成功的备份（08 第 2.16 条）：备份本身失败的不传；没配置上传或只读时做的，等到能传时如果已经不是最新的一份，就一直不传。上传失败后每小时补传最新一份，更新的是同一行。存储桶里的对象名不逐行记，最近一次的在 `status` 的 `backup.remote.lastObject` |
 | `GET /api/v1/artifacts?host=` | M9-08 加（第三档的升级 agent 要用）。读接口。返回 `{installVersion, items, failed}`。`items` 是 `artifacts` 表里登记的 agent 版本，从新到旧（按登记时间，同时登记的按版本号倒序）：`{version, sha256, sizeBytes, schemaRevision, minControllerVersion, addedAt}`，不给签名和文件路径；`schemaRevision`、`minControllerVersion` 表里没填时为空。`installVersion` 是接入和重装（带 `bundledVersion`）时会装的版本，和 `ForInstall` 同一个规则：这个 claudam-control 自己带的版本登记了就是它，否则是最新登记的；一个都没有时为空。`failed` 是 `failed_releases` 表，从新到旧：`{host, version, sha256, reason, at}`；带 `host` 时只给这台宿主机的。升级 agent 时界面列 `items` 供挑选，标出在这台宿主机上失败过的（要勾 `force` 才发，第 4.3 节） |
 | `GET /api/v1/actions?host=&target=&kind=&state=&before=&limit=` | 动作记录，按发出的先后从新到旧（动作号是 ULID，按它排）。每一项和 `GET /api/v1/actions/{id}` 一样，另加 `issuedAt`、`finishedAt`（没结束时为空）。`target` 筛对象的名字；`before` 是动作号 |
@@ -530,12 +538,27 @@ M13（08 第 5.20 条；方案 `proposals/work-service-access.md`）。从外面
 | 请求 | `X-Forwarded-Uri` | 原来的路径和查询，跳转时用 |
 | 200 | `X-Claudam-Upstream` | `<网关的出口地址>:<端口>`，如 `10.200.1.17:3456` |
 | 200 | `X-Claudam-Proto` | `http`、`h2c`、`https` |
+| 200 | `X-Claudam-Auth` | 只有 Meridian 端口带，值是 `meridian`：转发之前要核对密钥 |
 | 308 | `Location` | 端口只收 HTTPS 而来的是 `http`：`https://<编号的小写><端口>.<服务域名>` 加原来的路径和查询。名字按解析出来的编号和端口重新拼，不照抄请求里的；路径不以一个 `/` 开头的（比如 `//` 开头、整个网址）换成 `/` |
 | 404 | — | 下面的 `not_found` |
 
-Caddy 总是用 `GET` 问，不带正文。客户端的头它一个都不带过来，所以租户的凭据不经过 claudam-control；它也不记这些请求的日志。
+Caddy 总是用 `GET` 问，不带正文。这一问里客户端的头它一个都不带过来，所以租户的凭据不经过 claudam-control；它也不记这些请求的日志。
 
 答案取自内存里的一张表（编号的小写 → 网关的出口地址和各端口的设置），不查库。启动时从库里读出来，读好之前回 503；改服务端口、删除和撤销删除、清除、接管的事务提交之后更新；另外每分钟整个重读一遍兜底。提交之后重读这一组没读成的，先把它从表里去掉（刚关的端口不能还通着），等下一次整个重读补回来。表里只有交付过、没清除、不在待删除、声明为 `Present`、至少开了一个端口的组。端口刚加上、网关还没改完时照样回 200，这时 Caddy 连不上网关，客户端得到 `upstream_unreachable`。
+
+**Meridian 端口**（M14，08 第 8.16 条，13 第 3 节）。这种端口的 200 另带 `X-Claudam-Auth: meridian`，Caddy 看到它就再问一次。路径不在 13 第 3 节的清单里的，第一次就回 404 `path_not_open`。停用了的用户、你停掉的入口、恢复之后还没核对的端口，不在表里，回 404 `not_found`。各组密钥的摘要和路由读在同一张表里，用同一条 SQL 读。
+
+**内部接口** `GET /internal/service-key`。规矩同上一个，只对 Meridian 端口问：
+
+| | 头 | 内容 |
+|---|---|---|
+| 请求 | `X-Claudam-Service-Host` | 同上 |
+| 请求 | `X-Api-Key`、`Authorization` | 客户端带来的，原样。后者只认 `Bearer` |
+| 200 | — | 对。Caddy 去掉客户端的这两个头再转给 Meridian |
+| 401 | — | 没带或不对，见下面的 `invalid_key` |
+| 404 | — | 这时已经不是开着的 Meridian 端口，`not_found` |
+
+普通端口不问这一次，所以普通服务的凭据照旧不经过 claudam-control。密钥不进日志，出错时 Caddy 记的那一行也不带请求头。
 
 **平台自己回的错误。** 服务网址上的错误要让调用方分得清是平台回的还是服务回的。平台回的带头 `X-Claudam-Error: <代码>`，正文是 `application/json`：
 
@@ -546,10 +569,132 @@ Caddy 总是用 `GET` 问，不带正文。客户端的头它一个都不带过�
 | 代码 | 状态码 | 何时 | 谁回的 |
 |---|---|---|---|
 | `not_found` | 404 | 名字不合格式；没有这一组；端口没开；组在删除 | claudam-control，Caddy 原样转给客户端 |
-| `upstream_unreachable` | 502 | 连不上：VM 关着，服务没起或只听了 `127.0.0.1`，到 VM 的协议选错了，网关在改配置或在重建，这一组的并发连接或新建速率到了上限（04 第 6.1 节） | Caddy |
-| `route_unavailable` | 502 | claudam-control 没有回答，或者回了 5xx（启动没读好的 503 在内）。它的 5xx 不转给调用方 | Caddy |
+| `path_not_open` | 404 | Meridian 端口上，路径不在 13 第 3 节的清单里 | claudam-control，Caddy 原样转 |
+| `invalid_key` | 401 | Meridian 端口上，没带密钥或密钥不对 | 同上。正文例外，用 Anthropic 接口的格式：`{"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}` |
+| `upstream_unreachable` | 503 | 连不上：VM 关着，服务没起或只听了 `127.0.0.1`，到 VM 的协议选错了，网关在改配置或在重建，这一组的并发连接或新建速率到了上限（04 第 6.1 节） | Caddy |
+| `route_unavailable` | 503 | claudam-control 没有回答，或者回了 5xx（启动没读好的 503 在内）。它的 5xx 不转给调用方 | Caddy |
 
-`not_found` 的几种情况回得一模一样，不让人借它探哪些组存在。`message` 是固定的英文，不带上游地址。服务自己写的 `X-Claudam-` 开头的响应头由 Caddy 去掉。gRPC 的调用方看到的是 502 对应的 `Unavailable`、404 对应的 `Unimplemented`。Cloudflare 自己回的错误（524、52x）不带这个头。
+`not_found` 的几种情况回得一模一样，不让人借它探哪些组存在。`message` 是固定的英文，不带上游地址。服务自己写的 `X-Claudam-` 开头的响应头由 Caddy 去掉。用 503 不用 502，是因为 Cloudflare 会把源站的 502、504 换成它自己的页面（07 第 2.36 节，08 第 5.22 条）；服务自己回的 502、504 照旧会被换掉。gRPC 的调用方看到的是 503 对应的 `Unavailable`、404 对应的 `Unimplemented`。Cloudflare 自己回的错误（524、52x）不带这个头。
+
+<a id="meridian-api"></a>
+
+### 4.12 用户端的接口
+
+M14（08 第 8.13 条，《12-user-portal.md》）。下面的都有了；开关机、重装、改服务端口前期不开放，只有拒绝。以 `api/user/openapi.yaml` 里有的为准。只在 `CLAUDAM_USER_ORIGIN` 的名字上收，前缀 `/api/user/v1`，另写一份 `api/user/openapi.yaml`。
+
+| 项 | 规定 |
+|---|---|
+| 认证 | cookie `__Host-claudam_user`（12 第 3.5 节）。不认 `Authorization` 头 |
+| 改动请求 | 正文只收 `application/json`，最多 64 KiB；`Origin` 要正好等于 `CLAUDAM_USER_ORIGIN`，不等或没带返回 403（`OriginMismatch`） |
+| 检查的顺序 | `Host` → 来源限速 → 写请求的 `Origin` 和内容类型 → 认证、会话限速和账号状态 → 条款版本 → 归属 → 功能开放 → 重新验证 → 只读 → 读正文、参数及事务内复核。公开入口按下表豁免相应步骤。|
+| 归属 | 别人的组、已失去归属、已清除和不存在的一律 404 `NotFound`，密钥也一样。改动和返回敏感值时，在同一个事务里再核一次归属、账号状态和会话 |
+| 只读 | 修改和取明文（包括登录私钥和 Meridian 密钥）返回 503 `ReadOnly`。登录已有账号、退出、撤销会话、重新验证、普通只读查询保留 |
+| 错误 | 第 1.3 节的格式，`details.reason` 在 02 第 7.4 节 |
+
+通用例外和优先级：
+
+- **审计**：写请求记一条，`actor` 是 `user:<用户标识>`，没登录成的为空。摘要只有固定的结果词和标识，不含填的邮箱、正文。`Origin` 不对或正文类型不对的（不是用户自己做的）和被限速的 429 不记：这两样谁都能无限地发，记了只会把审计撑大。
+- 条款过期仍可取 `options`、`GET …/me`、`PUT …/me/terms` 和退出，公开法律页可读。其他受保护接口返回 403 `TermsNotAccepted`。只读时不得更新条款。登录结果带已接受版本，页面对比 `options.termsVersion`。
+- `canManage=false` 只挡开关机、重装、改服务端口，返回 403 `ViewOnly`，不先弹验证。Meridian 的密钥不受它限制。写操作包含有副作用的 POST、PUT、PATCH、DELETE。无业务正文的写请求发 JSON `{}`。所有用户接口响应均 `Cache-Control: no-store`，禁止记录敏感请求和响应正文。
+- `registrationOpen=false` 时只有 09 第 16.3 节的受限演练能建新账号。注册起点和最终建账号事务均核对开放范围及条款版本，拒绝仅因之前已发链接就越过暂停。Google 已有账号登录与已验证绑定不依赖新账号开关。
+
+公开入口（`purpose=link` 及完成绑定仍需原登录用户授权）：
+
+| 接口 | 说明 |
+|---|---|
+| `GET …/options` | `{registrationOpen, pilotEnabled, emailEnabled, googleEnabled, termsVersion, contact}`，页面据此决定显示什么。`contact` 是联系邮箱（`CLAUDAM_USER_CONTACT`），没设时为 null |
+| `POST …/registrations` | `{email, termsVersion}`。开放或演练时统一 202，演练名单外不发注册信；完全关闭时 409（`RegistrationClosed`），没配置 SMTP 时 409（`NotAvailable`） |
+| `POST …/registrations/complete` | `{token, password}`。建账号并登录，201。令牌不对、过期、用过都是 400 `SchemaInvalidValue`，`details.field` 为 `token` |
+| `POST …/session` | `{email, password}`。登录，种 cookie，200 `{user}`。不对返回 401 `Unauthorized` |
+| `POST …/password-resets`、`POST …/password-resets/complete` | `{email}`，一律 202，没配置 SMTP 时 409（`NotAvailable`）；`{token, password}`，204，不自动登录。令牌不对时同上一行；账号已停用的 403（`AccountDisabled`） |
+| `POST …/google/start` | `{purpose: login|link}`，返回 `{url}`；`link` 要登录着并验证过，已经绑着一个的 409（`IdentityInUse`）。没配置 Google 时 409（`NotAvailable`） |
+| `GET …/google/pending` | 回调之后还差一步时，页面据此显示：`{step, email, passwordAvailable, codeAvailable}`。`step` 是 12 第 3.4 节那张表里的 `terms`、`code`、`prove`、`confirm`；后两项说能用哪种办法证明。靠待办 cookie，没有待办 404 |
+| `GET …/google/callback` | Google 跳回来的地址。不看 `Origin`，靠 `state` 和 cookie。总是 303 跳回自己的页面，结果写在 `#google=` 后面，只取 12 第 3.4 节那张表里的值，不带 Google 给的文字 |
+| `POST …/google/complete` | `{termsVersion?, password?, code?}`。12 第 3.4 节表里要多一步的几种：同意条款、验证码、证明已有账号是自己的。`{sendCode: true}` 是发验证码。由 12 第 3.4 节的短期待办 cookie 关联，成功或取消即清除。登录着绑定时正文是 `{}`，要登录着、10 分钟内验证过。成功 200 `{user}`，除绑定外同时种会话 cookie；`sendCode` 一律 202；取消用 `{cancel: true}`，返回 204。验证码不对 400 `SchemaInvalidValue`（`details.field` 为 `code`）；密码不对 401 `Unauthorized`；待办没有、过期、用过或情况已变 400 `SchemaInvalidValue`（`details.field` 为 `pending`），页面请他重新开始；`RegistrationClosed`、`AccountDisabled`、`IdentityInUse` 按 02 第 7.4 节 |
+
+要登录的：
+
+| 接口 | 说明 |
+|---|---|
+| `GET …/me`、`DELETE …/me` | `{id, email, hasPassword, googleLinked, termsVersion, tenantLimit, verifiedUntil}`；注销账号（重新验证，正文 `confirm` 为自己的邮箱） |
+| `DELETE …/session`；`GET …/sessions`、`DELETE …/sessions/{id}` | 退出；登录中的设备、撤销 |
+| `POST …/reauth/code`、`POST …/reauth` | 发验证码，202，只给没有密码的账号，有密码的和没配置 SMTP 时 409（`NotAvailable`）；`{password}` 或 `{code}`，只给一样，对了从现在起 10 分钟有效 |
+| `PUT …/me/password`、`DELETE …/me/google`、`PUT …/me/terms` | 设或改密码（`{password}`，200 返回和 `GET …/me` 一样的）、解绑 Google（200，返回同上；没绑过 404）（都要重新验证）；同意新版条款 |
+| `GET …/software` | 能选的安装项：`{items:[{name, description}]}` |
+| `GET …/requests`、`POST …/requests`、`DELETE …/requests/{id}` | 自己的申请，新的在前，最近 50 条；提交 `{purpose, software}`，201 返回申请；撤回，204，不是待批的 409（`AlreadyDecided`）。用途 1 到 500 个字符，除了换行和制表不许有控制字符 |
+| `GET …/environments`、`GET …/environments/{id}` | 自己的组。环境对象字段见下表。申请、准备、已交付、删除中的可用信息分别显示 |
+| `GET …/environments/{id}/meridian` | `{state, baseUrl, maxKeys}`，见下文。没有标记过端口也返回 |
+| `GET …/environments/{id}/subscriptions` | `{observedAt, items}`，见下文。没有能用的入口，或者连不上、读不成，都是 503 `Unavailable`（`MeridianUnavailable`）；确认没有订阅才返回空列表 |
+| `GET …/environments/{id}/api-keys` | `{items}`，新的在前，不含内容 |
+| `POST …/environments/{id}/api-keys` | 创建，`{name}`，201 返回 `{key, value}`。重新验证。名称不合 13 第 4 节的 400，`details.field` 为 `name`；满 10 把 409（`KeyLimitReached`）；没有能用的入口 409（`NotAvailable`） |
+| `POST …/environments/{id}/api-keys/{keyId}/rotate` | 换一个值，200 返回 `{key, value}`，旧值当即无效。重新验证。没有能用的入口 409（`NotAvailable`） |
+| `POST …/environments/{id}/api-keys/{keyId}/reveal` | 再看一次，200 返回 `{key, value}`。重新验证，先写审计再给 |
+| `DELETE …/environments/{id}/api-keys/{keyId}` | 删除，204，当即无效。重新验证。入口停着时也能删 |
+| `PUT`、`DELETE …/environments/{id}/access-key` | 登记自己的公钥（`{publicKey}`，200 返回 `{access}`）、撤销（204，没有也算成功）。重新验证。公钥不合规矩 400，`details.field` 为 `publicKey`。组在删除中、所在宿主机停止写入时 409（`NotAvailable`），下一行也一样 |
+| `POST …/environments/{id}/actions/generate-access-key`；`POST …/environments/{id}/credentials/access-key/reveal`；`DELETE …/environments/{id}/credentials/access-key` | 重新生成（200 返回 `{access}`，不含私钥）；看存着的私钥；删掉它（204，没有也算成功）。都要重新验证。看私钥先写审计再给，返回 `{fingerprint, privateKey}`，没有存着的 404（`NoStoredKey`）。用 `POST` 而不是管理端的 `GET`：租户的网页和用户端同站，`GET` 不核 `Origin`，它们能替登录着的用户触发，私钥虽读不到，审计会被写乱 |
+| `POST …/environments/{id}/actions/start`、`stop` | 开机、关机，202。开机的做法在 12 第 7 节 |
+| `POST …/environments/{id}/actions/reset` | 重装。正文 `{confirm: <编号>, software?}`，重新验证。次数到了 429（`ResetLimit`） |
+| `PUT …/environments/{id}/services` | 同第 4.6 节的整表替换。有新开的端口、或改成收明文时要重新验证。被 02 第 7.4 节那张表挡住的返回 409（`NotAvailable`） |
+| `GET …/activity`、`GET …/announcements` | 自己的操作记录，新的在前，最近 100 条，来自审计；公告 |
+
+**环境字段**（M14-04 固化到用户 OpenAPI，M14-09 生成前端类型）。时间为 UTC 的 RFC 3339，`?` 表示响应允许省略，`null` 表示字段存在但值未知或不适用。原型中的手写类型随后同步。
+
+| 项 | 用户端返回 |
+|---|---|
+| 基本 | `id, state, power, egressIP, resources:{cores,memoryMiB,diskGiB}, software, deliveredAt, deleteAfter?`。状态取 12 第 6 节。未分配时电源、出口、规格或交付时间可为 null。安装项只给名称数组：没交付时是选了的，交付后是这台工作 VM 里真装成的，管理员后来改了选择、还没重装的不算 |
+| 连接 | `access:{state,login,knownHosts,keyFingerprint,keySource,privateKeyStored}`。状态为 `Connectable`、`Preparing`、`Unavailable`。没有连接资料时 login、knownHosts 为 null，没交付的也是。来源为 `generated`、`own` 或 null，撤销后指纹为 null、私钥标记为假 |
+| 服务 | `services:[{port,protocol,plainHttp,note,url,live}]`、`canManage,canOpenPorts,plainHttpAvailable`。未开端口为空数组。没设 `CLAUDAM_SERVICE_DOMAIN` 时 `url` 为 null。首期前两个开关为假。停着的端口 `live` 为假，标成 Meridian 的另有 `meridian: true` |
+| 后续 | 开放重装后才给 `resetsLeft,resetAvailableAt?`，未返回不能解释为次数耗尽 |
+
+`access.state` 和 `power` 怎么从现有状态换算，见 12 第 7 节的表。
+
+**其余对象**，和已确认的原型一致：
+
+| 对象 | 字段 |
+|---|---|
+| 登录中的设备 | `{id, client, address, lastUsedAt, current}`。`client` 由控制面从 `User-Agent` 归成「浏览器 · 系统」，认不出的写「未知设备」 |
+| 申请 | `{id, state, purpose, software, createdAt, decidedAt?, reason?, environmentId?}`。批准后给 `environmentId` |
+| 公告 | `{id, title, body, publishedAt}`。`publishedAt` 是开始时间；没到开始时间、过了结束时间的不给 |
+| 操作记录 | `{id, at, text, address}`。`text` 由控制面从审计的接口和结果换成固定的一句话，不带请求摘要；没有对应句子的不给，没做成的也不给，只有验证身份时填错的例外（可能是别人在试）。`id` 不是审计的编号：那是全平台连着数的，会让人看出别处有多忙 |
+
+**Meridian 字段**（13 第 2～6 节）：
+
+| 对象 | 字段与含义 |
+|---|---|
+| 入口 | `{state, baseUrl, maxKeys}`。`state`：`NotSet`，没有标成 Meridian 的端口；`Preparing`，端口刚开，网关还没改完；`Ready`；`Closed`，入口停着（你停掉的、恢复后没核对的、环境在删除的，不告诉用户是哪一种）。`baseUrl` 是 HTTPS 根地址，`Preparing` 和 `Ready` 时给，其余为 null。`maxKeys` 是 10。平台不查 VM 里的 Meridian 起没起来 |
+| 密钥 | `{id, name, suffix, createdAt, rotatedAt, lastUsedAt}`。`suffix` 是当前值的最后 4 个字符。后两个可空，轮换之后 `lastUsedAt` 清空 |
+| 订阅 | `{id, name, current, plan, account, connected, fiveHour, sevenDay}`。`id` 只在这一次回答里用来区分，不是账号标识。`plan`、`account`（遮住的邮箱）可空。窗口为 null，或 `{utilization, resetsAt}`，两个值都可空，比例 0 到 1，超过 1 按 1 给 |
+
+`observedAt` 取各订阅真正取数的时刻里最早的一个；一个都没有时是这次读的时刻。改动都是当场做完的，没有「处理中」；请求发出后没收到回答的，页面重新取列表看结果。
+
+### 4.13 管用户端的接口
+
+M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用户端关着时这些照常能用。管理写路由仍受第 4.1 节只读与重新验证规则约束。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/v1/users?state=&q=&before=&limit=`、`GET /api/v1/users/{id}` | 用户，新的在前：`{id, email, hasPassword, googleLinked, disabledAt, tenantLimit, tenants:[{id, phase, ownershipState}], createdAt, lastLoginAt}`。`state` 是 `Active` 或 `Disabled`；`q` 是邮箱的一段，或完整的标识；`before` 是上一页最后一个的标识。`tenants` 是归在他名下、没删掉的，交接中的也列 |
+| `PATCH /api/v1/users/{id}` | `{disabled?, tenantLimit?}`。停用在同一个事务里作废全部会话和他名下各组的 Meridian 密钥，这些组的 Meridian 入口停着。恢复账号不恢复旧密钥。组数上限 0 到 20 |
+| `DELETE /api/v1/users/{id}?confirm=<用户标识>` | 删除账号，规则同用户自己注销 |
+| `GET /api/v1/environment-requests?state=&user=&before=&limit=` | 申请，新的在前：`{id, user:{id, email}|null, purpose, software, state, reason, tenant, createdAt, decidedAt, decidedBy}`。注销了的用户，`user` 是 `null`，用途和理由是空的 |
+| `POST /api/v1/environment-requests/{id}/approve` | `{software?}`。建组、写归属、改申请在一个事务里，返回 `{tenant:{id, phase}}`。已经批准过的返回同一组；首次批准复核停用（409 `UserDisabled`）和配额（409 `TenantLimitReached`），再按现在的目录核安装项：申请里的项已经删掉的，400，`details.unknown` 列出名字，带上 `software` 重新批准；拒绝、撤回过的 409（`AlreadyDecided`） |
+| `POST /api/v1/environment-requests/{id}/reject` | `{reason?}`，给用户看，最多 500 个字符 |
+| `PUT /api/v1/tenants/{id}/owner` | `{user: <用户标识>或 null}`。手动指派不受组数上限限制，不能给停用用户。相同归属幂等。现在没有归属的直接生效，200。跨用户转交或解除进入交接，202；重复提交相同目标返回进度，换目标 409 `OwnershipPending`；完成后再提交是 200。交接中只能把目标改成 `null`。`user` 必须给，不给的 400。返回 `{owner, ownership}`，同组详情。待删除、正在删除、已清除的组 409。这一组的内容怎么处理见 05 第 2.8 节 |
+| 组的 Meridian 入口 | 在第 4.6 节：`PUT …/services` 里标记，`PUT …/meridian/frozen` 停掉和恢复，`services.meridianKeys` 看有几把。没有管理员创建、查看、删除用户密钥的接口 |
+| `GET`、`PUT`、`DELETE /api/v1/system/mail`；`POST /api/v1/system/mail/test` | SMTP 的配置：`{host, port, security, username, password, from, fromName?}`。密码只写不读，返回里是 `passwordSet`；没配置时 `GET` 返回 `null`。修改时不给密码就沿用；换了服务器（`host`）或用户名必须重给密码，否则 400 `SchemaMissingField`。`DELETE` 要 `?confirm=mail`。测试：同样的正文加 `to`，发一封到这个地址，不保存配置，返回 `{result, code?}` |
+| `GET`、`PUT`、`DELETE /api/v1/system/google-login` | Google 的客户端标识和密钥：`{clientId, clientSecret}`。密钥只写不读，标识没变时可以不给，沿用原来的。返回 `{clientId, secretSet, redirectUri}`：没配置时 `clientId` 是 `null`；`redirectUri` 是要在 Google 那边登记的回调地址，没设 `CLAUDAM_USER_ORIGIN` 时是 `null`。`DELETE` 要 `?confirm=google-login` |
+| `GET`、`PUT /api/v1/system/registration` | `PUT` 正文 `{open}`，`GET` 返回 `{open,pilotEnabled}`。默认关闭。演练期间拒绝设为公开（409 `NotAvailable`）。只挡新账号，不影响已有的 |
+| `GET`、`POST /api/v1/announcements`；`PATCH`、`DELETE /api/v1/announcements/{id}` | 公告：`{id, title, body, startsAt, endsAt, createdAt, updatedAt}`。`GET` 返回 `{items, recipients}`，`recipients` 是现在勾发邮件会发给几个人（没停用的用户）。新建给 `{title, body, startsAt?, endsAt?, sendMail?}`，开始时间不给就是现在，201。修改给要改的，`endsAt` 给 `null` 是去掉结束时间。标题 1 到 100 个字符、一行；正文 1 到 5000 个字符，纯文本。邮件只在新建时勾，到开始时间才发；发出之前改了公告，发改过的，删掉或已经结束的不发 |
+
+**邮件的结果**：测试的 `result` 和 `CP_MAIL_FAILED` 的 `details.class` 取同一组值：`ok`（只有测试有）、`Unreachable`（连不上）、`Timeout`（30 秒内没做完）、`TLSFailed`（证书不对或握手失败）、`NoStartTLS`（服务器不给 `STARTTLS`）、`AuthFailed`（不认用户名和密码，或没有能用的认证方式）、`Refused`（服务器拒收发件人、收件人或正文）、`ProtocolError`（回的不是 SMTP，或中途断开）。事件另有 `Internal`（控制面自己的问题，例如解不开存着的密码，原因在日志里）。`code` 是服务器回的三位数字，没有就不给。服务器回的文字不给，也不记
+
+另外：`GET /api/v1/status` 和 `status/brief` 加 `portal: {enabled, pendingRequests}`；组列表和详情加 `owner: {id, email}|null`，列表可按 `owner` 筛。组详情还给 `ownership: {state, version, startedAt, nextOwner: {id, email}|null, cleanup: {ssh, services, data}|null}`（05 第 2.8 节）。`cleanup` 只在交接中有，三项各是 `Done` 或 `Pending`。管理端路由权限见 11 第 6 节。
+
+### 4.14 控制面读 Meridian
+
+读哪三个路径、怎么连、怎么整理，在 13 第 6 节。这是 claudam-control 自己发出去的请求，不是给别人调的接口。连的是本组网关的服务端口（07 第 2.35 节），所以控制面要在宿主机上；在你电脑上跑的那一份读不到，回 `MeridianUnavailable`。
+
+---
 
 ## 5. 控制面的配置
 
@@ -571,7 +716,12 @@ Caddy 总是用 `GET` 问，不带正文。客户端的头它一个都不带过�
 | `CLAUDAM_RECORDINGS_DIR` | 空（不录制） | 接入时预检录制的 PVE 响应存到这里（《04》第 10.1 节第 9 步）。Compose 里给 `/recordings`，挂载你电脑上的目录 |
 | `CLAUDAM_LOCAL_HOSTS` | `127.0.0.1:7080,localhost:7080` | 2026-12-18 加。第 4.1 节的本机名字：管理令牌和会话都认。逗号分隔，每项去掉首尾的空白 |
 | `CLAUDAM_PUBLIC_HOSTS` | 空 | 2026-12-18 加。第 4.1 节的公网名字：只认会话，登录只在这里收。宿主机上是域名；你电脑上的 Compose 是 `claudam.localhost:7088`。和上一项不能有重复 |
-| `CLAUDAM_SERVICE_DOMAIN` | 空 | M13 加。服务网址用的域名（第 4.11 节），只写域名本身，如 `claudam.example`：不带通配、端口和协议，小写；写错了拒绝启动。空着就是整个功能关着。宿主机上 `claudam-web` 也读它。和 `CLAUDAM_PUBLIC_HOSTS` 互不相干，现在两者是同一个域名 |
+| `CLAUDAM_SERVICE_DOMAIN` | 空 | M13 加。服务网址用的域名（第 4.11 节），只写域名本身，如 `claudam.example`：不带通配、端口和协议，小写；写错了拒绝启动。空着就是整个功能关着。宿主机上 `claudam-web` 也读它。和 `CLAUDAM_PUBLIC_HOSTS` 互不相干：界面没搬到 `admin.` 之前两者是同一个域名 |
+| `CLAUDAM_MAIN_DOMAIN`、`CLAUDAM_MAIN_SITE` | 空 | M14 加，只有宿主机上的 `claudam-web` 读，claudam-control 不看。界面有自己的名字时，主域名是哪个、现在给什么（`closed` 是「还没开放」的页面，`portal` 是用户端），由部署器写（11 第 2.4 节） |
+| `CLAUDAM_USER_ORIGIN` | 空 | M14 加。用户端的地址，协议加名字加可有的端口，如 `https://claudam.example`，不带路径（第 4.12 节）。空着就是用户端整个关着。`http://` 只许名字是 `localhost` 或以 `.localhost` 结尾；和 `CLAUDAM_LOCAL_HOSTS`、`CLAUDAM_PUBLIC_HOSTS` 有重复时拒绝启动 |
+| `CLAUDAM_USER_CONTACT` | 空 | M14 加。用户端页面上「联系我们」用的邮箱，任何人都看得到，所以不要填你平时用的那个。只写一个地址，写错了拒绝启动；空着时页面不显示这个按钮，只写「联系管理员」 |
+| `CLAUDAM_USER_PILOT_EMAILS_FILE` | 空 | 09 第 16.3 节。受限演练允许的已核验邮箱，来自本地只读文件，不进仓库、构建产物、响应或日志。文件读不了、有一行不是地址、一个地址都没有时，控制面照常启动，但谁也注册不了，原因（不带内容）在日志里。设了它就不能打开公开注册 |
+| `CLAUDAM_USER_SESSION_IDLE`、`CLAUDAM_USER_SESSION_MAX` | `168h`、`720h` | M14 加。用户会话的空闲期限、最长期限 |
 | `CLAUDAM_ALLOWED_HOSTS` | — | 2026-12-18 起不再读：设了它 claudam-control 拒绝启动，提示改成上面两项（它原来的值都是本机名字，界面的那个要挪到 `CLAUDAM_PUBLIC_HOSTS`） |
 | `CLAUDAM_SESSION_IDLE` | `30m` | 能改的会话（密码登录的）空闲多久失效，Go 的时长写法。M9 时缺省 `168h`，2026-12-18 改（08 第 8.11 条） |
 | `CLAUDAM_SESSION_MAX` | `12h` | 能改的会话从建立起最长多久。M9 时缺省 `720h`，2026-12-18 改 |
@@ -579,7 +729,7 @@ Caddy 总是用 `GET` 问，不带正文。客户端的头它一个都不带过�
 | `CLAUDAM_READ_SESSION_MAX` | `720h` | 2026-12-18 加。只读的会话最长多久 |
 | `CLAUDAM_EXTERNAL_CHECKS` | `on` | 2026-12-18 加。`off` 时防火墙事务和 agent 升级只在本机确认、结果标明，接入点各组端口的探测不跑（第 3.2a、3.3、3.4 节，08 第 1.17 条）。装在宿主机上时是 `off`。只收 `on`、`off`。代码里留 `TODO(owner)`：以后做外部确认时改回 `on` |
 
-备份上传到兼容 S3 的存储的配置不用环境变量：存在数据库里（05 第 2.5 节），经第 4.2 节的 `system/backup-remote` 改，改了不用重启。只读时不上传，也不能改（08 第 2.16 条）。
+备份上传到兼容 S3 的存储的配置不用环境变量：存在数据库里（05 第 2.5 节），经第 4.2 节的 `system/backup-remote` 改，改了不用重启。只读时不上传，也不能改（08 第 2.16 条）。M14 的 SMTP 和 Google 登录的配置同样在数据库里（第 4.13 节）。
 
 密钥目录的内容：`master.key`（数据库里密钥列的加密密钥）、`ca-agents.key`、`ca-agents.crt`、`ca-control.key`、`ca-control.crt`、`client.key`、`client.crt`、`ssh/id_ed25519`、`release-signing.key`、`admin.token`、`instance.json`（实例标识与代际号）、`backup.pub`（备份加密用的公钥）；客户端证书续期没走完时还有 `client-prev.crt`、`client-prev.key`（第 3.6 节，可选）。首次启动时如果目录是空的就全部生成；目录非空而缺文件则拒绝启动。首次生成时，备份的恢复密钥（`backup.pub` 对应的私钥）在启动日志里显示一次，由你抄走另存，之后不留在这台电脑上。
 
@@ -742,3 +892,37 @@ Caddy 总是用 `GET` 问，不带正文。客户端的头它一个都不带过�
 2026-12-22：第 4.11 节按沙箱核对补（07 第 2.35 节）：claudam-control 的任何 5xx 都算 `route_unavailable`；`upstream_unreachable` 加协议选错和到了上限；写明 Caddy 用 `GET` 问；gRPC 调用方看到的状态。
 
 2026-12-22：M13-06 做了（第 3.7、4.6、4.11、5 节）。第 4.6 节 `PUT …/services` 按实现写准：不认识的、缺的字段照别的接口用 `SchemaUnknownField`、`SchemaMissingField`；还没调度的组 `generation` 为空；`plainHttpAvailable` 也要版本号对得上。第 4.11 节写明提交之后重读失败时先从表里去掉。
+
+2026-12-24：用户端（M14，08 第 8.12 到 8.15 条）：第 4.1 节 `Host` 加第三类、审计加 `user:`；加第 4.12 节（用户端的接口）、第 4.13 节（管用户端的接口）；第 5 节加 `CLAUDAM_USER_ORIGIN` 等三项。还没实现。
+
+2026-12-24：第 4.12 节 `canManage` 改了意思：只管开关机、重装、改服务端口，连接方式和登录密钥前期就开放（08 第 1.20 条）。
+
+2026-12-25：第 4.12 节补充按环境查询订阅摘要的接口设计，尚未实现。
+
+2026-12-25：第 4.12 节加 Meridian 访问密钥拟定接口，尚未实现。
+
+2026-12-25：第 4.12～4.14、5 节统一用户端校验、环境字段、Meridian 配对、异步密钥操作、管理权限和演练范围。均为待实现的协议。
+
+2026-12-25：第二轮审查（M14）。第 4.9 节补密码计算的并发（M14-03 的依据，原来没有写）；第 4.11、4.14 节受管入口改为并进内存路由表，不逐个请求查库；第 4.12 节写明 Google 完成接口的返回、看登录私钥改用 `POST`、补四种对象的字段；第 4.13 节交接状态从 Meridian 摘要挪到组详情。
+
+2026-12-25：M14-03、M14-04 实现。第 4.9 节 `session` 的审计结果加 `busy`；第 4.12 节写明实现到哪、只读时另放行撤销会话和重新验证、审计记什么不记什么。
+
+2026-12-25：M14-05 实现。第 4.12 节写明没配置 SMTP 时的回答、`reauth/code` 只给没有密码的账号、`me/password` 的正文；第 4.13 节写明 `system/mail` 的字段和邮件结果的固定取值。
+
+2026-12-25：M14-06 实现。第 4.12 节加 `google/pending`（已确认的原型在这几步显示邮箱，而网址里不能带），写明 `google/start` 和解绑的回答；第 4.13 节写明 `system/google-login` 的字段。
+
+2026-12-25：M14-07 实现。第 4.12 节写明安装项、申请的返回和用途的长度；第 4.13 节写明用户、申请、公告的字段和排序，批准时安装项已删掉的怎么答，改归属的返回和拒收，公告的邮件什么时候发；`ownership` 加 `startedAt`。
+
+2026-12-25：M14-08 实现。第 4.12 节写明登录密钥各接口的返回和拒收、没交付的组不给登录命令、`software` 在交付前后各是什么、`url` 什么时候为 null、操作记录的 `id` 和没做成的怎么处理。
+
+2026-12-25：第 5 节加 `CLAUDAM_MAIN_DOMAIN`、`CLAUDAM_MAIN_SITE`（M14-12）。
+
+2026-12-25：第 4.12 节 `options` 加 `contact`，第 5 节加 `CLAUDAM_USER_CONTACT`（M14-09）：页面要显示联系邮箱，而仓库是公开的，不能写死在页面里。
+
+2026-12-25：M14-11 实现。`status/brief` 也给 `portal`：侧边栏每一页都显示待批数，不为它取整个 `/status`（第 4.9、4.13 节）。
+
+2026-12-25：第 4.1 节加请求正文到齐的期限：用户端谁都能发请求（M14）。
+
+2026-12-25：第 4.11 节 `upstream_unreachable`、`route_unavailable` 从 502 改成 503（08 第 5.22 条）；第 4.14 节标明待重写。
+
+2026-12-26：Meridian 按 13 的新做法改（08 第 8.16 条）：第 4.6 节 `PUT …/services` 加 `meridian`、`held`，加 `PUT …/meridian/frozen`；第 4.11 节加第二次问的 `GET /internal/service-key` 和 `path_not_open`、`invalid_key`；第 4.12 节的密钥接口改成当场做完，去掉配对、绑定和操作核对；第 4.13 节 `cleanup` 去掉 `meridian`；第 4.14 节的管理协议作废。

@@ -166,6 +166,9 @@ describe("loginErrorText", () => {
     expect(text).not.toContain("不受影响");
     expect(loginErrorText(new ApiError(429, "RateLimited", ""))).toContain("60 秒后再试");
   });
+  it("does not call a login that was not compared a wrong one", () => {
+    expect(loginErrorText(new ApiError(503, "Unavailable", "", {}, 5))).toBe("登录的人太多，几秒后再试");
+  });
   it("explains a local name that takes no logins", () => {
     expect(loginErrorText(new ApiError(403, "Forbidden", "", { reason: "PublicHostOnly" }))).toContain("这个地址不收登录");
     expect(loginErrorText(new ApiError(403, "Forbidden", "nope", { reason: "Other" }))).toBe("登录被拒：nope");

@@ -2,15 +2,16 @@
 // "系统"): every backup with its upload, the agent versions the control
 // plane carries, the audit log, and the live sessions, another of which can
 // be revoked (first tier).
-import { useQueryClient, type InfiniteData, type UseInfiniteQueryResult } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useArtifacts } from "../api/queries";
-import { revokeSession, useAudit, useBackups, useSessions, type AuditEntry, type AuditFilter, type Page } from "../api/secondbatch";
+import { revokeSession, useAudit, useBackups, useSessions, type AuditEntry, type AuditFilter } from "../api/secondbatch";
+import { Actor, Paging } from "../components/lists";
 import { OpBar, OpButton, OpOutcome, useOps, useWriteGate } from "../components/ops";
 import { Code, Loaded, RawJSON, Time } from "../components/status";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { PickUser } from "../components/UserPicker";
 import { BackupResult } from "./Overview";
 
 const th = "py-1.5 pr-3 font-normal";
@@ -31,34 +32,6 @@ function Short({ hex }: { hex: string | undefined }) {
     <code title={hex} className="text-xs">
       {hex.slice(0, 12)}
     </code>
-  );
-}
-
-/** "更早的" and "回到最新的" under a paged list (as EventTable). */
-function Paging<T>({ q, queryKey }: { q: UseInfiniteQueryResult<InfiniteData<Page<T>, string | undefined>>; queryKey: unknown[] }) {
-  const client = useQueryClient();
-  const paged = (q.data?.pages.length ?? 0) > 1;
-  const newest = () => {
-    client.setQueryData<InfiniteData<Page<T>, string | undefined>>(queryKey, (d) => d && { pages: d.pages.slice(0, 1), pageParams: d.pageParams.slice(0, 1) });
-    void q.refetch();
-  };
-  if (!q.hasNextPage && !paged) return null;
-  return (
-    <div className="mt-2 flex items-center gap-2">
-      {q.hasNextPage && (
-        <Button variant="outline" size="sm" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-          更早的
-        </Button>
-      )}
-      {paged && (
-        <>
-          <Button variant="outline" size="sm" onClick={newest}>
-            回到最新的
-          </Button>
-          <span className="text-xs text-muted-foreground">翻到更早的之后不自动刷新</span>
-        </>
-      )}
-    </div>
   );
 }
 
@@ -187,19 +160,6 @@ export function AgentVersions() {
 
 // ---------- audit log ----------
 
-/** token, session:<id>, or empty on records older than sessions. */
-function Actor({ actor }: { actor: string | undefined }) {
-  if (!actor) return <span className="text-muted-foreground">—</span>;
-  if (actor === "token") return <span>管理令牌</span>;
-  if (actor.startsWith("session:"))
-    return (
-      <span>
-        会话 <code className="text-xs">{actor.slice("session:".length)}</code>
-      </span>
-    );
-  return <code>{actor}</code>;
-}
-
 /** Where the request came from (03 §4.9): local on a local name; none before M12. */
 function Source({ source }: { source: string | undefined }) {
   if (!source) return null;
@@ -264,6 +224,12 @@ function AuditFilters({ from, apply }: { from: AuditFilter; apply: (f: AuditFilt
         谁（完全一致）
         <Input className="h-8 w-52" value={actor} onChange={(e) => setActor(e.target.value)} placeholder="token 或 session:<会话标识>" />
       </label>
+      <PickUser
+        onPick={(u) => {
+          setActor(`user:${u.id}`);
+          apply({ ...(target.trim() && { target: target.trim() }), actor: `user:${u.id}` });
+        }}
+      />
       <Button type="submit" variant="outline" size="sm">
         筛选
       </Button>
@@ -271,13 +237,15 @@ function AuditFilters({ from, apply }: { from: AuditFilter; apply: (f: AuditFilt
   );
 }
 
-export function AuditLog() {
-  const [filter, setFilter] = useState<AuditFilter>({});
+/** `actor`: the records of one actor only, without the filters (a user's page). */
+export function AuditLog({ actor }: { actor?: string } = {}) {
+  const [chosen, setFilter] = useState<AuditFilter>({});
+  const filter = actor === undefined ? chosen : { actor };
   const q = useAudit(filter);
   const items = q.data?.pages.flatMap((p) => p.items ?? []);
   return (
     <div>
-      <AuditFilters from={filter} apply={setFilter} />
+      {actor === undefined && <AuditFilters from={filter} apply={setFilter} />}
       <Loaded q={{ data: items, error: q.error, isError: q.isError }}>
         {(rows) =>
           rows.length === 0 ? (

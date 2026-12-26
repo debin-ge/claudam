@@ -13,6 +13,14 @@ export interface PortRow {
   protocol: Protocol;
   plainHttp: boolean;
   note: string;
+  /** Requests need one of the tenant's keys (13 §2). */
+  meridian: boolean;
+  /** It was marked already: there is no way back but closing it. */
+  marked: boolean;
+  /** Closed since a restore or a takeover, until somebody says what it is (13 §5). */
+  held: boolean;
+  /** "Not a Meridian": opens it as it was. */
+  release: boolean;
 }
 
 /** What PUT /tenants/{id}/services takes for one port. */
@@ -21,6 +29,10 @@ export interface PortSetting {
   protocol: Protocol;
   plainHttp: boolean;
   note: string;
+  /** Only ever true: left out, a port stays as it is. */
+  meridian?: true;
+  /** Only ever false, which opens it. */
+  held?: false;
 }
 
 export const MAX_PORTS = 8;
@@ -61,20 +73,54 @@ export function rowsProblem(rows: PortRow[]): string | null {
     const p = portProblem(rows, i) ?? noteProblem(rows[i]!.note);
     if (p) return `第 ${i + 1} 行：${p}`;
   }
+  if (rows.filter((r) => r.meridian).length > 1) return "一组最多一个 Meridian：换一个端口的话，在这一次里去掉原来那一行";
   return null;
 }
 
+/** A new line. */
+export const emptyRow = (key: number): PortRow => ({ key, port: "", protocol: "http", plainHttp: false, note: "", meridian: false, marked: false, held: false, release: false });
+
 export const toSettings = (rows: PortRow[]): PortSetting[] =>
-  rows.map((r) => ({ port: Number(r.port.trim()), protocol: r.protocol, plainHttp: r.plainHttp, note: r.note })).sort((a, b) => a.port - b.port);
+  rows
+    .map((r) => ({
+      port: Number(r.port.trim()),
+      // The platform reads what it lets through (13 §2).
+      ...(r.meridian ? { protocol: "http" as const, plainHttp: false } : { protocol: r.protocol, plainHttp: r.plainHttp }),
+      note: r.note,
+      ...(r.meridian && { meridian: true as const }),
+      ...(r.held && !r.meridian && r.release && { held: false as const }),
+    }))
+    .sort((a, b) => a.port - b.port);
 
 export const toRows = (ports: TenantServicePort[]): PortRow[] =>
-  ports.map((p, i) => ({ key: i, port: String(p.port ?? ""), protocol: p.protocol ?? "http", plainHttp: p.plainHttp ?? false, note: p.note ?? "" }));
+  ports.map((p, i) => ({
+    key: i,
+    port: String(p.port ?? ""),
+    protocol: p.protocol ?? "http",
+    plainHttp: p.plainHttp ?? false,
+    note: p.note ?? "",
+    meridian: p.meridian ?? false,
+    marked: p.meridian ?? false,
+    held: p.held ?? false,
+    release: false,
+  }));
 
 export interface Change {
+  /** New, a Meridian too. */
+  added: number[];
+  /** New, and open to anybody: a new Meridian is in `marked`. */
   opened: number[];
   closed: number[];
   /** Ports that take http:// after the change and did not before. */
   plain: number[];
+  /** Newly marked as the Meridian, open before or not. */
+  marked: number[];
+  /** Closed since a restore, now open again to anybody. */
+  released: number[];
+  /** The Meridian that closes, and with it every key; null when none does. */
+  keysOf: number | null;
+  /** The list of ports itself changes: the gateway has to follow. */
+  moves: boolean;
   /** Anything different at all. */
   any: boolean;
   /** The tenant's existing connections are cut once: the first port, or one closed (04 §6.2). */
@@ -85,18 +131,27 @@ export interface Change {
 export function changeOf(before: TenantServicePort[], after: PortSetting[]): Change {
   const was = new Map(before.map((p) => [p.port, p]));
   const is = new Set(after.map((p) => p.port));
-  const opened = after.filter((p) => !was.has(p.port)).map((p) => p.port);
+  const added = after.filter((p) => !was.has(p.port)).map((p) => p.port);
+  const opened = after.filter((p) => !was.has(p.port) && !p.meridian).map((p) => p.port);
+  const marked = after.filter((p) => p.meridian && !was.get(p.port)?.meridian).map((p) => p.port);
+  const released = after.filter((p) => p.held === false).map((p) => p.port);
   const closed = before.flatMap((p) => (p.port !== undefined && !is.has(p.port) ? [p.port] : []));
   const plain = after.filter((p) => p.plainHttp && !was.get(p.port)?.plainHttp).map((p) => p.port);
   const other = after.some((p) => {
     const w = was.get(p.port);
     return w !== undefined && (w.protocol !== p.protocol || (w.plainHttp ?? false) !== p.plainHttp || (w.note ?? "") !== p.note);
   });
+  const moves = added.length + closed.length > 0;
   return {
+    added,
     opened,
     closed,
     plain,
-    any: opened.length + closed.length > 0 || other,
-    cuts: closed.length > 0 || (before.length === 0 && opened.length > 0),
+    marked,
+    released,
+    keysOf: before.find((p) => p.meridian && closed.includes(p.port ?? 0))?.port ?? null,
+    moves,
+    any: moves || marked.length + released.length > 0 || other,
+    cuts: closed.length > 0 || (before.length === 0 && added.length > 0),
   };
 }

@@ -13,6 +13,7 @@ import (
 
 	"claudam/internal/control/keys"
 	ccsync "claudam/internal/control/sync"
+	"claudam/internal/control/tenants"
 	"claudam/internal/faults"
 	"claudam/internal/resources"
 	"claudam/internal/store/pg"
@@ -86,6 +87,9 @@ func (s *Server) postTakeover(w http.ResponseWriter, r *http.Request) error {
 		if _, err := pg.DeleteAllSessions(ctx, tx); err != nil {
 			return err
 		}
+		if err := tenants.DistrustEntrances(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `UPDATE agents a SET write_blocked_reason = $1 FROM hosts h
 			WHERE h.name = a.host AND h.phase <> 'Removed' AND a.cert_spki_fp <> '' RETURNING a.host`, pending)
 		if err != nil {
@@ -98,6 +102,12 @@ func (s *Server) postTakeover(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	faults.Point("takeover:db-committed")
+	if s.Tenants != nil {
+		if err := s.Tenants.Routes.Reload(ctx); err != nil {
+			s.Tenants.Routes.Forget() // what it holds is not to be trusted any more
+			s.Log.Error("service routes: reading them for a takeover failed; no port is reachable until the next read, within a minute", "err", err)
+		}
+	}
 	reason := req.Reason
 	if reason == "" {
 		reason = "takeover"

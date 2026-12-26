@@ -37,6 +37,15 @@ const usage = `usage: claudam-deploy [--config .local/deploy.env] <command> [fla
   rotate-admin-token                     new admin token on the host and in KEYS (09 §11)
   fetch-backup [--dir D]                 copy the host's backups here (09 §8; default deploy/backups)
 
+  move-admin                             give the web admin the name ADMIN_DOMAIN in deploy.env (09 §16.2)
+
+  The user portal on DOMAIN (09 §16.3, §16.5):
+  portal-check [--smtp HOST:PORT]        read-only check: Google and SMTP from the host; once open, the view from outside
+  portal-on                              open it; shows USER_CONTACT; registration stays as it is, closed at first
+  portal-pilot --emails F                let only the addresses in F register: the restricted trial
+  portal-pilot --off                     end the trial
+  portal-off                             close it; accounts stay
+
   Work VM services from outside (09 §15.3, §15.6):
   services-cert                          make the keys and the signing request in KEYS/services (this computer only)
   services-on                            install the certificates and turn the services on
@@ -69,6 +78,9 @@ func run() int {
 	save := fs.String("save", "", "file for the authenticator link (credential)")
 	otp := fs.String("otp", "", "on or off: whether the login wants a one-time code (credential)")
 	dir := fs.String("dir", "deploy/backups", "where fetch-backup puts the backups")
+	emails := fs.String("emails", "", "file with the addresses of the restricted trial, one on each line (portal-pilot); never printed")
+	off := fs.Bool("off", false, "end the restricted trial (portal-pilot)")
+	smtp := fs.String("smtp", "", "SMTP server to reach from the host, name:port (portal-check)")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return 2
 	}
@@ -126,6 +138,35 @@ func run() int {
 		do = func(ctx context.Context, d *deploy.Deployer) error { return d.RotateAdminToken(ctx) }
 	case "fetch-backup":
 		do = func(ctx context.Context, d *deploy.Deployer) error { return d.FetchBackup(ctx, *dir) }
+	case "move-admin":
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.MoveAdmin(ctx) }
+	case "portal-check":
+		if *smtp != "" {
+			if err := deploy.ParseSMTP(*smtp); err != nil {
+				fmt.Fprintln(os.Stderr, "claudam-deploy portal-check:", err)
+				return 2
+			}
+		}
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.PortalCheck(ctx, *smtp) }
+	case "portal-on":
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.PortalOn(ctx) }
+	case "portal-off":
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.PortalOff(ctx) }
+	case "portal-pilot":
+		if (*emails == "") == !*off {
+			fmt.Fprintln(os.Stderr, "claudam-deploy portal-pilot: either --emails <file> or --off")
+			return 2
+		}
+		if *off {
+			do = func(ctx context.Context, d *deploy.Deployer) error { return d.PortalPilotOff(ctx) }
+			break
+		}
+		list, err := os.ReadFile(*emails)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "claudam-deploy portal-pilot:", err)
+			return 2
+		}
+		do = func(ctx context.Context, d *deploy.Deployer) error { return d.PortalPilotOn(ctx, list) }
 	case "services-cert":
 		// Local: no connection to the host.
 	case "services-on":

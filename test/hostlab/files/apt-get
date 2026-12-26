@@ -3,7 +3,9 @@
 # from the package lists and the packages the image holds (the deployer
 # goes on without fresh lists, as it does on the host when a mirror is
 # down). With /run/hostlab/fault-apt, `apt-get install` is killed (with
-# dpkg) as soon as postgresql-17 is unpacked, leaving dpkg half done.
+# dpkg) as soon as postgresql-17 is unpacked, leaving dpkg half done. Which
+# state that leaves the package in is a matter of milliseconds; it is set to
+# the one that only a reinstall repairs (07 §2.29).
 f=/run/hostlab/fault-apt
 case " $* " in
 *" update "*) echo "hostlab: apt-get update refused (offline lab)" >&2; exit 100 ;;
@@ -19,5 +21,9 @@ until [ -e /usr/lib/postgresql/17/bin/postgres ] || [ $i -ge 3000 ]; do sleep 0.
 pkill -KILL -x dpkg
 kill -KILL "$pid" 2>/dev/null
 wait "$pid" 2>/dev/null
+while pgrep -x dpkg >/dev/null; do sleep 0.1; done
+# Any write of dpkg's merges its journal into the status file first.
+echo "dpkg install" | dpkg --set-selections
+sed -i '/^Package: postgresql-17$/,/^$/s/^Status: .*/Status: install reinstreq unpacked/' /var/lib/dpkg/status
 echo "hostlab: apt-get install killed halfway" >&2
 exit 100

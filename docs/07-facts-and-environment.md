@@ -585,6 +585,8 @@ $ iptables -t nat -S PREROUTING
 | 核对 | `claude --version` 打印版本号 |
 | 完整性 | 每个版本有 `manifest.json` 和对它的 GPG 签名（2.1.89 起）；Linux 的程序本身没有签名，apt 的由软件源签名保证 |
 
+容器里试过（`ubuntu:24.04` 的 amd64 镜像，root，2026-12-24）：官方安装命令装得上，装的是 2.1.358；但装完 `~/.local/bin` 不在 root 的 PATH 里，新开的登录 shell 找不到 `claude`，安装程序自己也提示要加一行 `export PATH="$HOME/.local/bin:$PATH"`。经 npm 装的在 `/usr/local/bin`，没有这个问题。
+
 对我们有影响的两点：出口 IP 所在地不在支持范围内的组，装得上也用不了，这要看给这一组分的代理；登录要租户自己的账号，平台不替他登录，也不往 VM 里放任何凭据。
 
 **没核的**：Ubuntu 24.04 软件源里 `nodejs` 的版本（记忆里是 18.19，够 npm 包的要求，但 18 这条线上游已经不维护）；经网关的透明代理装 Node 和 Claude Code 实际要多久、下载多少。
@@ -860,7 +862,7 @@ M10-09（08 第 7.22 条）和 `lastTransitionTime` 的修复（`6877ba9`）上�
 | 两个服务的进程 | `/proc/<pid>/status`：claudam-control 的有效、边界、环境能力集全是 0；claudam-web 只有 `CAP_NET_BIND_SERVICE`（0x400）；两者 `NoNewPrivs: 1`、`Seccomp: 2`、不是 root。`ProtectSystem=strict` 下只有各自的目录可写，`/root` 是空的 |
 | `systemd-analyze security` | claudam-control 2.7 OK；claudam-web 2.4 OK；`postgresql@17-main`（Debian 自带的单元，只加了 `MemoryMax`）9.6 UNSAFE。两个单元扣分的项都是 09 第 13.1 节没列的：`PrivateNetwork`、`IPAddressDeny`、`ProtectClock`、`ProtectHostname`、`ProtectProc`、`ProcSubset`、`PrivateUsers`、`RestrictSUIDSGID`、`RestrictRealtime`、`SystemCallArchitectures`、`MemoryDenyWriteExecute`、`RemoveIPC`，`@system-service` 里带着 `@privileged` 和 `@resources`；claudam-control 另有 `RestrictAddressFamilies` 没设 |
 | 套接字和 TCP | 写了 `conf.d/claudam.conf` 并重启之后，套接字的属组是 `claudam-db`、权限 0770，`SHOW listen_addresses` 为空，5432 上没有人听；claudam-control 的连接都走套接字（`pg_stat_activity` 里 `client_port = -1`），没有 TCP 连接 |
-| 装包中途被杀（`apt-get` 和 `dpkg` 一起杀掉） | `dpkg --audit` 报出半装的包；`dpkg --configure -a` 再 `apt-get install -f` 能补齐。补齐之后 `postgresql@17-main` 可能没在跑，要靠下一步的重启起来 |
+| 装包中途被杀（`apt-get` 和 `dpkg` 一起杀掉） | `dpkg --audit` 报出半装的包；`dpkg --configure -a` 再 `apt-get install -f` 一般能补齐。正好断在一个包刚解开、还没记完的那一下，它的状态是 `reinstreq unpacked`，这两条每次都失败（`package is in a very bad inconsistent state`），要对它 `apt-get install --reinstall`（2026-12-26 在 `test/hostlab` 的容器里复现，重装后补齐）。补齐之后 `postgresql@17-main` 可能没在跑，要靠下一步的重启起来 |
 | 对一个失败后等着自动重启（`activating`/`auto-restart`）的单元 `systemctl start` | 这个任务直接以失败结束（"the control process exited with error code"），`current` 已经改指回去的版本也没起来（退回被拒之后改回新版本那一步）。部署器因此改成先 `reset-failed` 再 `restart`；改过之后的这一步**待核**（那一轮没跑完） |
 | 下载断在一半 | `curl` 以 92（HTTP/2 流没正常关）退出，不重试；临时目录随即删掉，版本目录不出现 |
 | 真机上的只读预检（`claudam-deploy check`，2026-12-19，`adf6052`） | 14 项全过，宿主机上什么都没改（输出里没有 `+` 开头的行）：SSH 主机密钥、节点名对得上；Debian 13（trixie）、amd64，要用的命令都在；宿主机上连 `127.0.0.1:9443` 和公网地址的 9443、经部署器的 SSH 转发连 9443，看到的都是 agent CA 签的证书；域名在宿主机上解析只有一条 A 指向宿主机、没有 AAAA；7080、443 没人占；`/opt/claudam` 不存在、没装 PostgreSQL；根分区剩近 400 GiB；时钟在同步。宿主机有 RSA、ECDSA、Ed25519 三把主机密钥，部署器（Go 的 SSH 客户端，缺省的先后）协商到的是 ECDSA 那把，`SSH_HOST_KEY` 要填它的指纹 | 真机实测 |
@@ -991,7 +993,7 @@ M11 之后第一次开新组（`hsirYT`，号位 1）。前八步都过了，`Wo
 | 原来 | 沙箱里看到的 | 改成 |
 |---|---|---|
 | `cloudflare_only` 里直接写 `abort` | Caddy 把它排在 `route` 后面，地址段以外的来源从 80 进来了 | 写成 `handle @outside { abort }` |
-| 错误处理不分状态码 | 421 被改成了 502；claudam-control 的 500、503 原样漏给调用方 | 只处理 502、503、504；5xx 的回答转成 502 `route_unavailable` |
+| 错误处理不分状态码 | 421 被改成了 502；claudam-control 的 500、503 原样漏给调用方 | 只处理 502、503、504；5xx 的回答转成 502 `route_unavailable`（2026-12-25 起是 503） |
 | 不记访问日志就够了 | 响应转到一半断了时 Caddy 记一条警告，里面 `X-Api-Key`、查询串是明文（只遮 `Authorization`、`Cookie`） | 主 `Caddyfile` 加日志过滤，去掉请求的头和网址 |
 | `https` 上游没提 `Host` | Caddy 2.11 把 `Host` 换成网关的地址 | 显式写 `Host` |
 | `h2c` 端口上的 WebSocket 没提 | 升级请求走不了 HTTP/2 的上游连接，502 | 升级请求改走 HTTP/1.1 |
@@ -1025,6 +1027,124 @@ M11 之后第一次开新组（`hsirYT`，号位 1）。前八步都过了，`Wo
 八组都开到上限是 2048 条，约 400 MiB：原定的 256 MiB 装不下。负责人据此定为 1 GiB（2026-12-22，08 第 5.20 条）。
 
 **没核的。** Cloudflare 那一侧（第 2.34 节里标了待核的各条）；登录过账号的 Meridian；x86 上的 CPU 和内存数字（这里是 ARM）；真机上的任何一项。这些都在 R15、R16。
+
+### 2.36 从外面用工作 VM 里的服务：真机（2026-12-23，R15，还没做完）
+
+控制面和 agent 都是 `bfc26e5`，网关模板 `gw-2026.12.7`（配方 4）。一个测试组开 3456，里面是设了 `MERIDIAN_API_KEY`、还没登录账号的 Meridian 1.98.0。从外面访问都经 Cloudflare。
+
+| 项 | 结果 |
+|---|---|
+| 建配方 4 的模板 | 58 秒 `Ready` |
+| 测试组换到它 | 101 秒回到 `Ready`，出口 IP 不变，工作 VM 没重启；另一组没有变化。半分钟后带工作 VM 的核对只有 `pingAllowed` 不过，之后两次全过（和第 2.33 节一样，原因没查明） |
+| 开第一个端口 | 5 秒 `live`，73 秒回到 `Ready`（多出来的是重新核对代理）。网关的 VM 防火墙多了规则 5：来源 `10.200.1.1`，端口 3456；另一组的规则没变 |
+| 不带密钥、密钥不对 | `/v1/*`、`/profiles`、`/settings`、`/plugins`、`/telemetry`、`/metrics` 都回 401，是 Meridian 自己的回答。每秒一次共 40 次、30 个并发，全是 401；平均 0.64 秒（从美国西海岸） |
+| 不经 Cloudflare 直连宿主机的 443、80 | 443 握手被拒，80 直接断开 |
+| C1 | 开代理的 `*` 能用；边缘证书的名字是 `*.<域名>` 和 `<域名>` |
+| C2 | 「始终使用 HTTPS」开着时 `http://` 回 301；边缘宣告 HTTP/3。关掉之后的那一半没核 |
+| C6 | 加绕过缓存的规则之前，管理界面的静态文件第二次就是 `HIT`；加了之后一直是 `DYNAMIC`。服务自己的静态文件没核 |
+| C7 | 空的、`python-requests`、`Go-http-client`、`claude-cli` 的 `User-Agent` 都没被拦；真的 SDK 没核 |
+| C9 | 能用区域级的、自己上传的客户端证书，P-256 的收 |
+| C10 | 能：主机名只填 `*.<域名>` 就签 |
+| 没核的 | C3、C4、C5、C8、C11、C12，登录了账号的 Meridian |
+
+**源站回的 502、504 会被 Cloudflare 换掉。** Meridian 还没起来时从外面看到的 502 没有 `X-Claudam-Error`，正文也不是平台的。官方文档说明了：源站回标准的 502、504 时，Cloudflare 回它自己的错误页（`support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-502-504/`）；让源站的错误页原样通过的设置（`origin_error_page_pass_thru`）只有企业版有。当时 03 第 4.11 节的 `upstream_unreachable`、`route_unavailable` 是 502，到不了调用方；2026-12-25 改成 503（08 第 5.22 条），从外面还没核过。租户的服务自己回 502、504 时，调用方同样看不到原来的正文。
+
+**设了密钥的 Meridian，浏览器要用 1.99.0 以上。** 设了 `MERIDIAN_API_KEY` 之后，不要密钥的只有 `/` 和健康检查这几个路径；`/profiles`、`/settings`、`/telemetry`、`/plugins`、`/providers` 都要，因为它们能看、能改登录的账号。1.98.0 没有让浏览器交密钥的地方，点进去就是 401 的 JSON（真机上撞到的）。1.99.0（2026-12-21）加了登录页 `/login`。在本机容器里用 1.100.0、带上反代会带的头（公开的 `Host`、`X-Forwarded-Proto: https`）核过：没登录时浏览器打开上面五个页面被带到登录页；填对密钥后五个页面都是 200，填错是 401，从别的站点提交是 403；cookie 是 `Secure`、`HttpOnly`、`SameSite=Strict`，30 天；只带 cookie 调 `/v1/models` 仍是 401，接口照旧要密钥。真机上还没核。
+
+### 2.37 用户端：Google 登录和两个站点的证书（官方文档、容器实测，2026-12-24）
+
+对照 Google 的官方文档核过：
+
+| 事实 | 出处 |
+|---|---|
+| 认人用 `sub`，不用邮箱。Gmail 地址，或 `email_verified` 为真且带 `hd` 的，Google 才对邮箱归属说了算 | developers.google.com/identity/gsi/web/guides/verify-google-id-token |
+| 直接从 Google 的端点取回的 ID 令牌可以不核签名；`prompt` 只有 `none`、`consent`、`select_account`，没有「强制重新输密码」 | developers.google.com/identity/openid-connect/openid-connect |
+| 支持 PKCE 的 `S256`；令牌端点是 `https://oauth2.googleapis.com/token` | accounts.google.com/.well-known/openid-configuration |
+| 回调地址要是 HTTPS、公开的顶级域名、不能是 IP，`localhost` 除外；要和登记的一字不差 | developers.google.com/identity/protocols/oauth2/web-server |
+| 品牌审核：首页不能只有登录框，隐私政策和首页同域名，域名要证明归属 | support.google.com/cloud/answer/13464321 |
+| 只用基本权限时，测试状态下也没有名单和 7 天过期的限制 | support.google.com/cloud/answer/15549945 |
+
+容器里试过（Caddy 2.11.9，和发布包同版本；证书用本地 CA，没有经过 ACME）。M13 的源站证书是 `*.claudam.example`，盖住了 `admin.`：
+
+| 管理界面的站点怎么写 | `admin.claudam.example` 拿到的证书 | `claudam.example` | 服务网址 |
+|---|---|---|---|
+| 照现在的写法 | 通配的源站证书（只有 Cloudflare 认，浏览器打不开），日志写明跳过了自动申请 | 自己的证书 | 照旧要客户端证书 |
+| `tls force_automate` | 自己的证书 | 自己的证书 | 照旧要客户端证书 |
+
+2026-12-25 对着 Pebble（本地的 ACME 服务器）核过，Caddy 2.11.9，源站的通配证书装着：站点写 `tls force_automate` 时，Caddy 的日志照样有一句「skipping automatic certificate management」（说的是平常那一套），但证书经 TLS-ALPN-01 真的申请得下来，`admin.` 拿到的是自己的那张（`make weblab`；部署器搬过去、搬回来在 `make hostlab`）。申请不下来时 Caddy 隔 1 分钟、再隔 2 分钟重试，这期间拿出来的仍是通配的那张。
+
+待核的在 12 第 11 节。
+
+### 2.38 在 Meridian 的网页上登录 Claude 账号，和 Anthropic 的规定（文档、包的源码，2026-12-24）
+
+读的是 Meridian 主干的 `docs/profiles.md`、`docs/configuration.md`，和 npm 上 1.98.0、1.99.0、1.101.0 三个包里的代码。没有运行，没有用账号登录过。
+
+| 项 | 内容 |
+|---|---|
+| 网页上添加账号 | 能，不用进机器：Profiles 页填名字，打开 Claude 的登录页，把给的代码贴回来。1.98.0 的代码里已经有 |
+| 先要过访问密钥 | 设了 `MERIDIAN_API_KEY` 时，浏览器先到 `/login` 填一次。这一页 1.99.0 起才有（第 2.36 节） |
+| 登录之后 | 账号的令牌存在工作 VM 的 `~/.config/meridian` 下，能以 root 进这台 VM 的人都读得到 |
+| 谁来启动 | 安装项只装上、试着起一次，不做成服务（01 第 16 节第 17 项）。用户不能登录机器时，要有人先设好密钥、让它听 `0.0.0.0`、把它跑起来，再把密钥交给用户 |
+
+Anthropic 的规定（Claude Code 文档「Legal and compliance」，2026-12-24 读的）：
+
+- 在自己的产品里预装或运行 Claude Code，要同意它的商用条款；程序不能改；不能替最终用户付费、转售或经手 Claude 的用量，每个用户用自己的凭据登录。
+- 不允许第三方开发者在自己的应用里提供 Claude.ai 登录，也不允许替用户把请求经 Free、Pro、Max、Ultra 的订阅凭据转出去；不能收集、保存、经手 Claude.ai 的凭据或会话令牌。
+- 用户用自己的订阅登录**没改过的** Claude Code，不受上一条限制，平台托管的也算。
+- 可以用文字如实写「预装了 Claude Code」；不能让人以为是 Anthropic 做的、认可的或合作的。
+
+由此：用户在自己的环境里登录没改过的 Claude Code，规定里写明可以。经 Meridian 用订阅账号没有这样的说法，而且它做的正是第二条说的事。负责人选了前一种（08 第 1.22 条）。
+
+2026-12-25 重读了一遍，上面几条没有变，页面写明有疑问可以联系它的销售确认。08 第 1.24 条后来加的「由平台给 Meridian 签发访问密钥、绑定订阅」，请求正是经用户的订阅凭据转出去的，看来落在第二条里；这是我们的理解，不是 Anthropic 的答复。同日负责人定：签发的是某一台工作 VM 里 Meridian 的访问密钥，和 Anthropic 没有关系，照做（08 第 1.24 条）。
+
+官方 Claude Code 在 SSH 终端里怎么登录（文档「Authentication」和「Troubleshoot installation and login」，2026-12-24 读的，没有用账号试过）：
+
+1. 运行 `claude`，按提示走到登录。
+2. 浏览器开不了时按 `c` 复制登录网址，或者在终端里选中复制，拿到自己电脑的浏览器里打开、登录。
+3. 浏览器给出一段代码，贴回终端里 `Paste code here if prompted` 那一处。代码中间有 `#`，要复制全。贴不进去时换终端的另一种粘贴快捷键，或者改用 `claude auth login`。
+4. 显示 `Login successful`，按回车。
+
+要 Pro、Max、Ultra、Team、Enterprise 或 Console 账号，免费账号不行。退出用 `/logout`。Linux 上凭据在 `~/.claude/.credentials.json`，权限 0600。
+
+**没核的**：经我们的接入点按 `c`，网址能不能进用户电脑的剪贴板（要看终端认不认这种写法），所以页面上两种复制办法都写。
+
+<a id="meridian-local"></a>
+
+### 2.39 Meridian 的接口（发布包，本机容器里实际运行，2026-12-26）
+
+**发布包。** npm 上 2026-12-25 最新的是 1.101.0。读了包里的代码：
+
+| 项 | 内容 |
+|---|---|
+| 认证 | 仍是一个实例共享的 `MERIDIAN_API_KEY`，没有多把密钥，也没有按密钥选账号。浏览器登录换来的 cookie 只管网页，不能调 `/v1/*` |
+| 客户端选账号 | 请求头 `x-meridian-profile` 能逐个请求改选账号，而且优先。所以拿到共享密钥的人能用这个实例上的任何一个订阅 |
+| TLS | 文档的做法是前面放反向代理，没有写自己收 HTTPS 或核客户端证书 |
+| 额度的时间 | `/v1/usage/quota/all` 每个账号各有一个 `fetchedAt`，是真正取数的时刻；最外层的 `asOf` 是这次请求的时刻，不能当观测时间用（源码 1.62.7） |
+
+所以多把密钥、逐把轮换和撤销，上游都没有，由平台在入口做（13 第 3 节）。
+
+**运行起来看到的**（1.101.0，node 24 的容器，断网，没登录，没设 `MERIDIAN_API_KEY`）：
+
+| 项 | 内容 |
+|---|---|
+| 启动 | 没有可读的 `/etc/machine-id` 就拒绝启动。工作 VM 有这个文件 |
+| 有的模型接口 | `POST /v1/messages`、`/v1/chat/completions`、`/v1/responses`，`GET /v1/models`。没登录时前两个回 401，正文是 Anthropic 的错误格式。`/v1/messages/count_tokens`、`/v1/models/<名字>` 回 404 |
+| 路径 | 它自己归一化：`/v1/messages/../../profiles/list` 和 `%2e%2e` 的写法都落到 `/profiles/list`，200。`/v1/%6dodels` 等于 `/v1/models`。带 `%2f`、双斜杠、末尾斜杠、大写的回 404。所以放行的路径要逐字比较 |
+| 从外面不该碰到的 | `/profiles`、`/settings`、`/telemetry`、`/health`、`POST /v1/usage/quota/reset`（用掉一次额度重置）、`/v1/sessions/…` |
+| 跨域 | 所有路径都带 `Access-Control-Allow-Origin: *`，`OPTIONS` 回 204 |
+| `/profiles/list` | `{profiles, activeProfile, …}`。没建过配置时 `profiles` 是空的，`activeProfile` 是 `default`。每一项有 `id`、`type`、`email`、`loggedIn`、`planName`、`planLabel`、`subscriptionType` 等 |
+| `/v1/usage/quota/all` | `{profiles, activeProfile, asOf}`。没建过配置时有一项 `default`，没有 `type`。每一项的 `windows` 是 `{type, utilization, resetsAt}`：`type` 取 `five_hour`、`seven_day` 等，比例是 0 到 1，时间是毫秒。没登录时 `windows` 是空的，`error` 是 `no_token`。用接口密钥的配置 `error` 是 `not_oauth` |
+| `/health` | 登录着的时候有 `auth: {loggedIn, email, planName, planLabel, …}`；没登录回 503 |
+
+没核的：登录了账号的 Meridian 的真实回答，真的调用一次。
+
+**Caddy 问两次**（`claudam-web` 用的那个镜像，本机容器）。第一次的回答写明要核对密钥时才问第二次；普通端口的 `x-api-key`、`Authorization` 没有出现在 claudam-control 那一侧；核过之后上游收不到这两个头，查询照旧；客户端自己写的 `X-Claudam-` 头不起作用。
+
+**接入点**的 sshd 是 `DisableForwarding yes`（04 第 14.8 节），用户不能经 SSH 转发端口，打不开 Meridian 的管理页面。
+
+另核 [RFC 7636 第 4.5 节](https://www.rfc-editor.org/rfc/rfc7636#section-4.5)，Google 登录的 PKCE 交换需要客户端原始 verifier。临时状态的保存规则见 12 第 3.2 节。
+
+---
 
 ## 3. 编号、地址与容量
 
@@ -1696,3 +1816,27 @@ echo "== smt: $(cat /sys/devices/system/cpu/smt/control 2>/dev/null)"
 2026-12-22：加第 2.35 节：从外面用工作 VM 里的服务的沙箱核对（M13-02）；第 2.23 节的 Meridian 认证改成实测的结论。
 
 2026-12-22：第 4.4 节加网关配方 4 的服务端口在 Alpine 虚拟机里的结果。
+
+2026-12-23：加第 2.36 节：从外面用工作 VM 里的服务在真机上的第一轮（没做完），C1、C9、C10 有结论；源站的 502、504 会被 Cloudflare 换成它自己的错误页。
+
+2026-12-23：第 2.36 节补一条：设了密钥的 Meridian 要 1.99.0 以上才能在浏览器里登录（真机上 1.98.0 撞到，1.100.0 在本机容器里核过）。
+
+2026-12-24：加第 2.37 节：Google 登录的官方事实；源站的通配证书盖住 `admin.` 子域名时 Caddy 怎么选证书（M14）。
+
+2026-12-24：加第 2.38 节：Meridian 能在网页上登录账号，要的版本和前提；Anthropic 对托管 Claude Code 和订阅凭据的规定。
+
+2026-12-24：第 2.38 节加官方 Claude Code 在 SSH 终端里的登录步骤；第 2.22 节加容器里装一遍的结果（root 的 PATH 要自己加一行）。
+
+2026-12-25：第 2.39 节区分本机 Meridian 源码、接入待核能力与 PKCE 协议要求。
+
+2026-12-25：第 2.38 节重读规定，写明和 08 第 1.24 条的关系；第 2.39 节加发布包 1.101.0 的结论。
+
+2026-12-25：第 2.37 节补 `tls force_automate` 对着 Pebble 的结果（M14-12）。
+
+2026-12-25：第 2.38 节写上负责人对 08 第 1.24 条的决定。
+
+2026-12-25：第 2.36 节：平台自己回的 502 改成 503，从外面还没核。
+
+2026-12-26：第 2.39 节改成实测：Meridian 1.101.0 在本机容器里跑起来，记路径、归一化、三个只读接口的格式；Caddy 问两次的核对。去掉按旧方案写的两张表。
+
+2026-12-26：第 2.29 节补装包中途被杀的一种情况：包停在 `reinstreq unpacked` 时要重装才能补齐。

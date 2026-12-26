@@ -11,6 +11,19 @@ import { tenantMessage } from "../src/lib/tenantMessage";
 const section = (page: Page, title: string) =>
   page.getByRole("main").locator("section").filter({ has: page.getByRole("heading", { level: 2, name: new RegExp(`^${title}( \\(|$)`) }) });
 const button = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true });
+/** Second tier: nothing goes out before the name is typed. tier2.spec.ts tries a wrong one. */
+async function confirm(page: Page, seen: string[], heading: string, label: string, name: string) {
+  const box = page.getByRole("alertdialog", { name: heading });
+  const send = box.getByRole("button", { name: label, exact: true });
+  await expect(send).toBeDisabled();
+  const before = seen.filter((r) => !r.startsWith("GET ")).length;
+  await box.getByRole("textbox", { name: /确认/ }).fill(name.toUpperCase());
+  await expect(send).toBeDisabled();
+  expect(seen.filter((r) => !r.startsWith("GET "))).toHaveLength(before);
+  await box.getByRole("textbox", { name: /确认/ }).fill(name);
+  await send.click();
+  await expect(box).toHaveCount(0);
+}
 
 test.beforeEach(async ({ api }) => {
   await api.loggedIn();
@@ -210,7 +223,9 @@ test("each first-tier button sends its request", async ({ page, api }) => {
     if (new URL(r.url()).pathname === "/api/v1/hosts/metal-test01/default-templates") defaults.push(r.postData());
   });
   await pick(page.getByRole("combobox", { name: "默认工作 VM 模板" }), /^work-2027-01/);
-  await button(page, "设为默认").click();
+  await button(page, "设为默认…").click();
+  await expect(page.getByRole("alertdialog")).toContainText("换成 work-2027-01");
+  await confirm(page, seen, "设默认模板", "设为默认", "metal-test01");
   await expect(page.getByText("已设好")).toBeVisible();
   // Both, though only one changed (03 §4.6).
   expect(defaults.map((b) => JSON.parse(b ?? "null"))).toEqual([{ gateway: "gw-2026-12", work: "work-2027-01" }]);
@@ -228,7 +243,9 @@ test("each first-tier button sends its request", async ({ page, api }) => {
   await boxes.nth(1).fill("sha256:" + "1".repeat(64));
   await boxes.nth(2).fill("https://example.com/sing-box.tar.gz");
   await boxes.nth(3).fill("sha256:" + "2".repeat(64));
-  await create.getByRole("button", { name: "建模板" }).click();
+  await create.getByRole("button", { name: "建模板…" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("https://example.com/gw.qcow2");
+  await confirm(page, seen, "建模板", "建模板", "metal-test01");
   await expect(create).toContainText("已声明 gw-2027.1.1");
 
   for (const r of [

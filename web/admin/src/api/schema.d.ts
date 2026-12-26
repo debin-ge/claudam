@@ -117,6 +117,13 @@ export interface paths {
                                     lastObject?: string | null;
                                 };
                             };
+                            /** @description The user portal (03 §4.12) */
+                            portal?: {
+                                /** @description CLAUDAM_USER_ORIGIN is set */
+                                enabled?: boolean;
+                                /** @description Requests for a tenant waiting for an answer */
+                                pendingRequests?: number;
+                            };
                         };
                     };
                 };
@@ -166,6 +173,13 @@ export interface paths {
                             backup?: {
                                 /** Format: date-time */
                                 lastOkAt?: string | null;
+                            };
+                            /** @description The user portal (03 §4.12) */
+                            portal?: {
+                                /** @description CLAUDAM_USER_ORIGIN is set */
+                                enabled?: boolean;
+                                /** @description Requests for a tenant waiting for an answer */
+                                pendingRequests?: number;
                             };
                         };
                     };
@@ -276,7 +290,7 @@ export interface paths {
         put?: never;
         /**
          * Log in to the web admin with the password and a one-time code (03 §4.9)
-         * @description While the one-time code is off (PUT /api/v1/system/admin-credential/otp) only the password is compared and code is not looked at; while it is on, a missing code is a wrong one. No authentication; only on a public name (on a local name 403 Forbidden with details.reason PublicHostOnly). Only Content-Type application/json, body at most 4 KiB (else 400 SchemaInvalidValue, details.field Content-Type). The old body with token or scope answers 400 SchemaInvalidValue. A wrong password, a wrong code, a code already used and no password set yet all answer the same 401 Unauthorized. A valid session token in the Authorization header is revoked. Rate limits per source (5 failures in a row lock it for 60 s, doubling up to 15 min; IPv6 by /64) and for everyone (50 failures in an hour pause all logins and reauthentications for 15 min): 429 RateLimited with Retry-After, and nothing is compared. Works while read-only. The audit record holds only result and label.
+         * @description While the one-time code is off (PUT /api/v1/system/admin-credential/otp) only the password is compared and code is not looked at; while it is on, a missing code is a wrong one. No authentication; only on a public name (on a local name 403 Forbidden with details.reason PublicHostOnly). Only Content-Type application/json, body at most 4 KiB (else 400 SchemaInvalidValue, details.field Content-Type). The old body with token or scope answers 400 SchemaInvalidValue. A wrong password, a wrong code, a code already used and no password set yet all answer the same 401 Unauthorized. A valid session token in the Authorization header is revoked. Rate limits per source (5 failures in a row lock it for 60 s, doubling up to 15 min; IPv6 by /64) and for everyone (50 failures in an hour pause all logins and reauthentications for 15 min): 429 RateLimited with Retry-After, and nothing is compared. At most 2 passwords are computed at a time and 8 wait, for at most 5 s; the others answer 503 Unavailable with Retry-After, which is not a failed login. Works while read-only. The audit record holds only result and label.
          */
         post: {
             parameters: {
@@ -315,6 +329,17 @@ export interface paths {
                 403: components["responses"]["Error"];
                 /** @description RateLimited */
                 429: {
+                    headers: {
+                        /** @description Seconds */
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Unavailable, too many password computations at once */
+                503: {
                     headers: {
                         /** @description Seconds */
                         "Retry-After"?: number;
@@ -587,6 +612,17 @@ export interface paths {
                 };
                 400: components["responses"]["Error"];
                 403: components["responses"]["Error"];
+                /** @description Unavailable, too many password computations at once */
+                503: {
+                    headers: {
+                        /** @description Seconds */
+                        "Retry-After"?: number;
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
             };
         };
         post?: never;
@@ -1315,6 +1351,780 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The SMTP account of the user portal, without its password (null when there is none; 03 4.13) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": null | components["schemas"]["PortalMail"];
+                    };
+                };
+            };
+        };
+        /** Set the SMTP account (03 4.13); password is required the first time and when host or username change, and kept when absent otherwise. Port 25 is refused. Sessions - tier 2 with reauthentication (11 §6) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PortalMailInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalMail"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Remove the SMTP account; registration by mail, password resets and codes stop working. Sessions - tier 2 with reauthentication (11 §6) */
+        delete: {
+            parameters: {
+                query: {
+                    confirm: "mail";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/mail/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one mail with an SMTP account without saving it (03 4.13); an absent password is the stored one. Sessions - tier 2 with reauthentication (11 §6) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        host: string;
+                        port: number;
+                        /** @enum {string} */
+                        security: "tls" | "starttls";
+                        username: string;
+                        password?: string;
+                        from: string;
+                        fromName?: string;
+                        to: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description What became of the mail */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            result: "ok" | "Unreachable" | "Timeout" | "TLSFailed" | "NoStartTLS" | "AuthFailed" | "Refused" | "ProtocolError";
+                            /** @description the server's reply code, when it replied */
+                            code?: number;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/google-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Google client of the user portal, without its secret; answers also when there is none (03 4.13) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalGoogle"];
+                    };
+                };
+            };
+        };
+        /** Set the Google client (03 4.13); clientSecret is required the first time and when clientId changes, and kept when absent otherwise. Sessions - tier 2 with reauthentication (11 §6) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        clientId: string;
+                        clientSecret?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalGoogle"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Turn Google sign-in off; linked accounts stay linked, but cannot log in that way. Sessions - tier 2 with reauthentication (11 §6) */
+        delete: {
+            parameters: {
+                query: {
+                    confirm: "google-login";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether new accounts can be made on the user portal (03 4.13) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalRegistration"];
+                    };
+                };
+            };
+        };
+        /** Open or pause registration for everybody; 409 NotAvailable while a restricted trial is configured (09 16.3). Existing accounts are not affected */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        open: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalRegistration"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users of the portal, newest first (03 §4.13) */
+        get: {
+            parameters: {
+                query?: {
+                    state?: "Active" | "Disabled";
+                    /** @description Part of an address, or a whole id */
+                    q?: string;
+                    /** @description The previous page's nextBefore */
+                    before?: string;
+                    limit?: components["parameters"]["PageLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["PortalUser"][];
+                            /** @description The last item's id when the page is full */
+                            nextBefore?: string | null;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One user */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalUser"];
+                    };
+                };
+                404: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /**
+         * Delete a user for good
+         * @description 409 with details.reason OwnsTenants while a tenant, a handover to the user or a pending request is left.
+         */
+        delete: {
+            parameters: {
+                query: {
+                    /** @description The user's id */
+                    confirm: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            deleted?: boolean;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /**
+         * Disable or enable a user, or change how many tenants they may have
+         * @description Disabling ends every session of the user at once. Enabling brings none back.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        disabled?: boolean;
+                        tenantLimit?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PortalUser"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/environment-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Users' requests for a tenant, newest first (03 §4.13) */
+        get: {
+            parameters: {
+                query?: {
+                    state?: "Pending" | "Approved" | "Rejected" | "Withdrawn";
+                    /** @description A user's id */
+                    user?: string;
+                    /** @description The previous page's nextBefore */
+                    before?: string;
+                    limit?: components["parameters"]["PageLimit"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["EnvironmentRequest"][];
+                            /** @description The last item's id when the page is full */
+                            nextBefore?: string | null;
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environment-requests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a request and open its tenant
+         * @description The tenant, its owner and the end of the request come in one transaction. Approving it again answers with the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. An install item that is no longer in the catalogue is 400 with the names in details.unknown; approve with software then.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Installed instead of what the user chose */
+                        software?: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tenant?: {
+                                id?: string;
+                                phase?: string;
+                            };
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environment-requests/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject a request; 409 AlreadyDecided when it is no longer Pending */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Shown and mailed to the user; not in the audit log */
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["EnvironmentRequest"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What users are told, the latest start first (03 §4.13) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["Announcement"][];
+                            /** @description How many users sendMail reaches now */
+                            recipients?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Tell every user something */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description One line */
+                        title: string;
+                        /** @description Plain text */
+                        body: string;
+                        /**
+                         * Format: date-time
+                         * @description Now when left out
+                         */
+                        startsAt?: string;
+                        /** Format: date-time */
+                        endsAt?: string | null;
+                        /** @description Also mail it to every user who is not disabled when it starts */
+                        sendMail?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Announcement"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an announcement with its mails not sent yet */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            deleted?: boolean;
+                        };
+                    };
+                };
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Change an announcement; mails not sent yet carry the new text */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        title?: string;
+                        body?: string;
+                        /** Format: date-time */
+                        startsAt?: string;
+                        /**
+                         * Format: date-time
+                         * @description null removes the end
+                         */
+                        endsAt?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Announcement"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
         trace?: never;
     };
     "/api/v1/system/takeover": {
@@ -2855,6 +3665,8 @@ export interface paths {
                 query?: {
                     phase?: string;
                     host?: string;
+                    /** @description A portal user's id */
+                    owner?: string;
                     limit?: components["parameters"]["Limit"];
                     after?: components["parameters"]["After"];
                 };
@@ -2882,6 +3694,7 @@ export interface paths {
                                 deliveredAt?: string | null;
                                 /** @description Untrusted text */
                                 note?: string;
+                                owner?: components["schemas"]["PortalUserRef"];
                                 /** Format: date-time */
                                 createdAt?: string;
                                 /** @description access.state of the tenant's detail */
@@ -3024,6 +3837,8 @@ export interface paths {
                                 port?: number;
                                 state?: string;
                             } | null;
+                            owner?: components["schemas"]["PortalUserRef"];
+                            ownership?: components["schemas"]["TenantOwnership"];
                             access?: components["schemas"]["Access"];
                             services?: components["schemas"]["TenantServices"];
                             /** @description The latest 20 phase changes, oldest first; older ones from /history */
@@ -3117,6 +3932,75 @@ export interface paths {
                 409: components["responses"]["Error"];
             };
         };
+        trace?: never;
+    };
+    "/api/v1/tenants/{id}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["TenantId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give a tenant to a user, or to nobody
+         * @description A tenant that is nobody's changes at once (200). One that is somebody's is handed over (202): its login key and open ports go at once and neither user sees it until the work VM was made anew (05 §2.8). Asking for the same again tells how far it is. During a handover the target can only be changed to null, anything else is 409 OwnershipPending. 409 UserDisabled for a disabled user. The user's tenantLimit does not count here.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["TenantId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description A user's id; null for nobody */
+                        user: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The tenant is theirs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            owner?: components["schemas"]["PortalUserRef"];
+                            ownership?: components["schemas"]["TenantOwnership"];
+                        };
+                    };
+                };
+                /** @description The handover is going on */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            owner?: components["schemas"]["PortalUserRef"];
+                            ownership?: components["schemas"]["TenantOwnership"];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/tenants/{id}/history": {
@@ -3382,6 +4266,7 @@ export interface paths {
         /**
          * Replace the work VM ports open to the outside (03 §4.6)
          * @description The whole list; an empty one closes everything. A changed set of ports is a new generation of the declaration; protocol, plainHttp and note alone are not and take effect at once; nothing changed writes nothing. 400 SchemaInvalidValue with details.field (such as ports[1].port) for a port outside 1024-65535, one of 1080, 2222, 5353, 7890, 7891, a duplicate, more than 8, an unknown protocol or a bad note. 409 Conflict with details.reason when a port cannot be opened, the first that holds of ServicesDisabled (no CLAUDAM_SERVICE_DOMAIN), NotDelivered, AgentTooOld (schema revision below 7 or the upgrade not confirmed), GatewayTemplateTooOld (details.template) and PlainHttpUnavailable (a port newly set to plainHttp while the host does not accept port 80). Only the last one can stop a list that opens no new port. 409 from PendingDeletion on.
+         *     meridian marks the one port that is the tenant's Meridian (protocol http, no plainHttp): the platform then lets a request through only with one of the tenant's keys. Left out it stays as it is; true to false is 409 MeridianPort, for that would open it to everybody. Closing the port deletes the keys. held false opens a port that is closed since a restore or a takeover.
          */
         put: {
             parameters: {
@@ -3406,6 +4291,8 @@ export interface paths {
                             plainHttp?: boolean;
                             /** @description At most 100 characters, no control characters */
                             note?: string;
+                            meridian?: boolean;
+                            held?: boolean;
                         }[];
                     };
                 };
@@ -3420,6 +4307,58 @@ export interface paths {
                         "application/json": {
                             /** @description null when the tenant is not scheduled yet */
                             generation?: number | null;
+                            services?: components["schemas"]["TenantServices"];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenants/{id}/meridian/frozen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Stop the entrance to a tenant's Meridian, or open it again (03 §4.6)
+         * @description From the answer on requests get 404; the keys stay and work again afterwards. Works while the host takes no writes: nothing is sent to it. 409 NoMeridianPort without a port marked as a Meridian.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: components["parameters"]["TenantId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        frozen: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
                             services?: components["schemas"]["TenantServices"];
                         };
                     };
@@ -3491,6 +4430,131 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        PortalMail: {
+            host: string;
+            port: number;
+            /** @enum {string} */
+            security: "tls" | "starttls";
+            username: string;
+            passwordSet: boolean;
+            from: string;
+            fromName: string;
+        };
+        PortalMailInput: {
+            host: string;
+            port: number;
+            /** @enum {string} */
+            security: "tls" | "starttls";
+            username: string;
+            password?: string;
+            from: string;
+            fromName?: string;
+        };
+        PortalGoogle: {
+            clientId: string | null;
+            secretSet: boolean;
+            /** @description the callback address to register with Google; null while CLAUDAM_USER_ORIGIN is not set */
+            redirectUri: string | null;
+        };
+        PortalRegistration: {
+            open: boolean;
+            /** @description a restricted trial is running: only listed addresses can make an account */
+            pilotEnabled: boolean;
+        };
+        /** @description A user of the portal, or nobody */
+        PortalUserRef: {
+            id?: string;
+            /** @description Untrusted text */
+            email?: string;
+        } | null;
+        PortalUser: {
+            id?: string;
+            /** @description Untrusted text */
+            email?: string;
+            hasPassword?: boolean;
+            googleLinked?: boolean;
+            /** Format: date-time */
+            disabledAt?: string | null;
+            /** @description How many tenants the user's own requests may bring them to */
+            tenantLimit?: number;
+            /** @description The user's tenants that are not deleted, ones being taken from them included */
+            tenants?: {
+                id?: string;
+                phase?: string;
+                /** @enum {string} */
+                ownershipState?: "Assigned" | "Transferring";
+            }[];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            lastLoginAt?: string | null;
+        };
+        EnvironmentRequest: {
+            id?: string;
+            user?: components["schemas"]["PortalUserRef"];
+            /** @description Untrusted text; empty once the user closed the account */
+            purpose?: string;
+            /** @description The install items the user chose */
+            software?: string[];
+            /** @enum {string} */
+            state?: "Pending" | "Approved" | "Rejected" | "Withdrawn";
+            /** @description What the operator wrote for the user when rejecting it */
+            reason?: string;
+            /** @description The tenant opened for it */
+            tenant?: string | null;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** @description As the audit log's actor; empty while Pending */
+            decidedBy?: string;
+        };
+        /** @description Who a tenant belongs to, and how far a handover is (05 §2.8) */
+        TenantOwnership: {
+            /** @enum {string} */
+            state?: "Unassigned" | "Assigned" | "Transferring";
+            /** @description Goes up when a handover starts and when the owner changes */
+            version?: number;
+            /**
+             * Format: date-time
+             * @description When the handover started
+             */
+            startedAt?: string | null;
+            nextOwner?: components["schemas"]["PortalUserRef"];
+            cleanup?: components["schemas"]["OwnershipCleanup"];
+        };
+        /** @description What is left of the old owner; null outside a handover. The tenant changes hands when none is Pending */
+        OwnershipCleanup: {
+            /**
+             * @description The login key is gone from the access point
+             * @enum {string}
+             */
+            ssh?: "Done" | "Pending" | "NotApplicable";
+            /**
+             * @description No port is open to the outside
+             * @enum {string}
+             */
+            services?: "Done" | "Pending" | "NotApplicable";
+            /**
+             * @description The work VM was made anew since; that takes the operator's reset-work
+             * @enum {string}
+             */
+            data?: "Done" | "Pending" | "NotApplicable";
+        } | null;
+        Announcement: {
+            id?: string;
+            title?: string;
+            /** @description Plain text with line breaks */
+            body?: string;
+            /** Format: date-time */
+            startsAt?: string;
+            /** Format: date-time */
+            endsAt?: string | null;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
         BackupRemoteInput: {
             /** @description https://host[:port] or http://host[:port], no path */
             endpoint: string;
@@ -3593,7 +4657,7 @@ export interface components {
             id?: number;
             /** Format: date-time */
             at?: string;
-            /** @description token or session:<session id>; empty on records older than sessions */
+            /** @description token, session:<session id>, user:<user id> for a user of the portal, or system for what the control plane did by itself; empty on records older than sessions */
             actor?: string;
             /** @description The source address, or local on a local name (03 §4.9); empty on records older than M12 */
             source?: string;
@@ -3821,12 +4885,22 @@ export interface components {
                 at?: string;
             } | null;
         };
-        /** @description The work VM ports a tenant has open to the outside (03 §4.6), by port. blocked is why no new port can be opened now, as PUT would say in details; null when one can, and for a tenant that is PendingDeletion or later. plainHttpAvailable: the host accepts port 80 from the outside, so plainHttp can be chosen. */
+        /** @description The work VM ports a tenant has open to the outside (03 §4.6), by port. blocked is why no new port can be opened now, as PUT would say in details; null when one can, and for a tenant that is PendingDeletion or later. plainHttpAvailable: the host accepts port 80 from the outside, so plainHttp can be chosen. meridianKeys is null without a port marked as a Meridian. */
         TenantServices: {
             ports?: components["schemas"]["TenantServicePort"][];
             blocked?: components["schemas"]["TenantServicesBlocked"] | null;
             plainHttpAvailable?: boolean;
+            meridianKeys?: components["schemas"]["MeridianKeyCount"];
         };
+        /** @description The keys the owner made for their Meridian; never their names or values */
+        MeridianKeyCount: {
+            count?: number;
+            /**
+             * Format: date-time
+             * @description To the minute
+             */
+            lastUsedAt?: string | null;
+        } | null;
         TenantServicesBlocked: {
             /** @enum {string} */
             reason?: "ServicesDisabled" | "NotDelivered" | "AgentTooOld" | "GatewayTemplateTooOld";
@@ -3847,6 +4921,12 @@ export interface components {
             url?: string;
             /** @description The gateway has the port open; whether anything listens in the work VM is not checked */
             live?: boolean;
+            /** @description Requests need one of the tenant's keys (08 rule 8.16); absent when false */
+            meridian?: boolean;
+            /** @description This Meridian's entrance is stopped: 404, the keys stay; absent when false */
+            frozen?: boolean;
+            /** @description Closed since a restore or a takeover until the operator says what the port is: 404; absent when false */
+            held?: boolean;
         };
         AccessPointResult: {
             /** @description ap-<n> */

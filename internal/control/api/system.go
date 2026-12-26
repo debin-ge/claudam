@@ -155,7 +155,16 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) error {
 	}
 	rows.Close()
 	out["held"] = held
+	if out["portal"], err = s.portalView(ctx); err != nil {
+		return err
+	}
 	return OK(w, out)
+}
+
+// portalView is the portal object of status and status/brief.
+func (s *Server) portalView(ctx context.Context) (map[string]any, error) {
+	pending, err := s.DB.PendingRequests(ctx)
+	return map[string]any{"enabled": s.Portal != nil, "pendingRequests": pending}, err
 }
 
 // attentionPhaseSQL is the phase half of attention() for tenants t.
@@ -185,7 +194,11 @@ func (s *Server) getStatusBrief(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return OK(w, map[string]any{"controller": s.controllerView(in), "backup": map[string]any{"lastOkAt": lastOkAt}})
+	portal, err := s.portalView(ctx)
+	if err != nil {
+		return err
+	}
+	return OK(w, map[string]any{"controller": s.controllerView(in), "backup": map[string]any{"lastOkAt": lastOkAt}, "portal": portal})
 }
 
 // controllerView is the controller object of status and status/brief.

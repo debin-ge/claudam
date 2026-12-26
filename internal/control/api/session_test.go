@@ -841,18 +841,23 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 			"POST /proxies/import", "PATCH /proxies/{id}", "POST /hosts/{h}/actions/resume-proxy-swap",
 			"POST /hosts/{h}/actions/cordon", "POST /hosts/{h}/actions/uncordon", "POST /hosts/{h}/actions/pause",
 			"POST /hosts/{h}/actions/resume", "POST /hosts/{h}/actions/run-checks",
-			"POST /templates", "POST /templates/{name}/actions/retry", "PUT /hosts/{h}/default-templates",
-			"POST /system/backup", "POST /events/ack", "DELETE /sessions/{id}",
+			"POST /templates/{name}/actions/retry",
+			"POST /system/backup", "POST /events/ack", "DELETE /sessions/{id}", "PUT /system/registration",
+			"PATCH /users/{id}", "POST /environment-requests/{id}/approve", "POST /environment-requests/{id}/reject",
+			"POST /announcements", "PATCH /announcements/{id}", "DELETE /announcements/{id}",
 		},
 		Tier2: {
 			"DELETE /tenants/{id}", "POST /tenants/{id}/actions/reset-work", "POST /tenants/{id}/actions/rebuild-gateway",
-			"DELETE /tenants/{id}/access-key", "PUT /tenants/{id}/services", "GET /tenants/{id}/credentials", "GET /system/admin-credential/otpauth",
+			"DELETE /tenants/{id}/access-key", "PUT /tenants/{id}/services", "PUT /tenants/{id}/meridian/frozen", "GET /tenants/{id}/credentials", "GET /system/admin-credential/otpauth",
 			"GET /tenants/{id}/credentials/access-key", "DELETE /tenants/{id}/credentials/access-key",
 			"POST /tenants/{id}/actions/generate-access-key",
-			"DELETE /templates/{name}", "PATCH /hosts/{h}/access-point", "POST /hosts/{h}/access-point/actions/rebuild",
+			"POST /templates", "PUT /hosts/{h}/default-templates", "DELETE /templates/{name}", "PATCH /hosts/{h}/access-point", "POST /hosts/{h}/access-point/actions/rebuild",
 			"DELETE /hosts/{h}/access-point", "POST /hosts/{h}/actions/allow-bulk-delete",
 			"PUT /software/{name}", "DELETE /software/{name}",
 			"PUT /system/backup-remote", "DELETE /system/backup-remote", "POST /system/backup-remote/test",
+			"PUT /system/mail", "DELETE /system/mail", "POST /system/mail/test",
+			"PUT /system/google-login", "DELETE /system/google-login",
+			"DELETE /users/{id}", "PUT /tenants/{id}/owner",
 		},
 		Tier3: {
 			"PATCH /hosts/{h}/config", "POST /hosts/{h}/actions/firewall-apply", "POST /hosts/{h}/actions/upgrade-packages",
@@ -870,6 +875,8 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// login private key, the backup upload settings and every tier 3 route.
 	reauthRoutes := []string{"GET /tenants/{id}/credentials", "GET /tenants/{id}/credentials/access-key",
 		"PUT /system/backup-remote", "DELETE /system/backup-remote", "POST /system/backup-remote/test",
+		"PUT /system/mail", "DELETE /system/mail", "POST /system/mail/test",
+		"PUT /system/google-login", "DELETE /system/google-login",
 		"GET /system/admin-credential/otpauth"}
 	// Tier 1 or 2 by the body: PATCH tenant (proxy is tier 2) and the
 	// retries of tenants, hosts and access points (Flapping, DeleteQuota
@@ -928,10 +935,13 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// login key routes (generate, drop the stored private key), M11-06's
 	// migrate-layout, M11-07's migrate-objects, M12's three admin-token
 	// routes (read session, set and confirm the credential) and M12-11's
-	// connection test, M12-12's one-time code switch and M13-06's service
-	// ports.
-	if mutating != 57 {
-		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one and M13-06's one", mutating)
+	// connection test, M12-12's one-time code switch, M13-06's service
+	// ports, M14-05's four (the SMTP account and registration), M14-06's
+	// two (the Google client), M14-07's eight (users, requests, the
+	// owner of a tenant, announcements) and M14-08A's one (the entrance to
+	// a Meridian).
+	if mutating != 72 {
+		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one, M13-06's one, M14-05's four, M14-06's two, M14-07's eight and M14-08A's one", mutating)
 	}
 	// M9-06 opened tier 1, M9-07 tier 2, M9-08 tier 3 (10 M9-06 to M9-08);
 	// admin-only routes never open.

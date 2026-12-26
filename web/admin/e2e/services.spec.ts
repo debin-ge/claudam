@@ -77,6 +77,38 @@ test("each reason with its next step", async ({ page, api }) => {
   }
 });
 
+test("a Meridian: marked in place, stopped, and the ports a restore left closed", async ({ page, api }) => {
+  const seen = await api.use("followUp");
+  await page.goto("/tenants/sVmErD");
+  await expect(section(page).getByTestId("service-3456")).toContainText("平台核对密钥 · 2 把，最近使用");
+  await section(page).getByRole("button", { name: "停掉 Meridian 入口…" }).click();
+  const stop = page.getByRole("form", { name: "停掉 Meridian 入口" });
+  await expect(stop.getByTestId("consequences")).toContainText("密钥都留着");
+  await stop.getByRole("textbox", { name: /确认/ }).fill("sVmErD");
+  await stop.getByRole("button", { name: "停掉 Meridian 入口", exact: true }).click();
+  await expect(section(page).getByTestId("op-outcome")).toContainText("已停掉");
+  expect(seen).toContain("PUT /api/v1/tenants/sVmErD/meridian/frozen");
+
+  await page.goto("/tenants/sVhElD");
+  await expect(section(page).getByTestId("services-held")).toContainText("3456、8080 先停着");
+  await open(page).click();
+  const b = box(page);
+  await b.getByRole("checkbox", { name: "第 1 行是 Meridian" }).click();
+  await expect(b.getByRole("combobox", { name: "第 1 行到 VM 的协议" })).toContainText("http");
+  await expect(b.getByRole("combobox", { name: "第 1 行到 VM 的协议" })).toBeDisabled();
+  await expect(b.getByText("没选，接着停着")).toHaveCount(1);
+  await b.getByRole("textbox", { name: /确认/ }).fill("sVhElD");
+  const sent = page.waitForRequest((r) => r.method() === "PUT" && r.url().endsWith("/services"));
+  await b.getByRole("button", { name: "改服务端口", exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({
+    ports: [
+      { port: 3456, protocol: "http", plainHttp: false, note: "", meridian: true },
+      { port: 8080, protocol: "http", plainHttp: false, note: "docs" },
+    ],
+  });
+  await noInlineStyles(page);
+});
+
 test("只读: greyed, with the reason", async ({ page, api }) => {
   await api.use("readOnly");
   await page.goto("/tenants/aB3xQ9");

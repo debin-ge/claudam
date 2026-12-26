@@ -92,6 +92,17 @@ type Tenant struct {
 	// Services are the work VM ports open to the outside, by port (05
 	// §2.3); never nil.
 	Services []ServicePort
+	// OwnerID is the portal user the tenant belongs to (05 §2.8). While
+	// Ownership is Transferring it is still the one it is taken from, and
+	// NextOwnerID the one who gets it (nil: nobody).
+	OwnerID      *string
+	OwnerVersion int64
+	Ownership    string
+	NextOwnerID  *string
+	// TransferIncarnation is the work VM's incarnation when the handover
+	// started; 0 before there was one.
+	TransferStartedAt   *time.Time
+	TransferIncarnation int64
 }
 
 // HostName is the host or "".
@@ -103,7 +114,8 @@ func (t Tenant) HostName() string {
 }
 
 const cols = `id, host, slot, phase, phase_reason, proxy_id, proxy_swaps, ever_ready, delivered_at, delete_after,
-	power_before_delete, phase_before_delete, idempotency_key, note, purged_at, created_at, software, service_ports`
+	power_before_delete, phase_before_delete, idempotency_key, note, purged_at, created_at, software, service_ports,
+	owner_user_id, owner_version, ownership_state, next_owner_user_id, transfer_started_at, COALESCE(transfer_work_incarnation, 0)`
 
 // Querier is a pool or a transaction.
 type Querier interface {
@@ -114,7 +126,8 @@ type Querier interface {
 func scan(r pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := r.Scan(&t.ID, &t.Host, &t.Slot, &t.Phase, &t.PhaseReason, &t.ProxyID, &t.ProxySwaps, &t.EverReady, &t.DeliveredAt,
-		&t.DeleteAfter, &t.PowerBeforeDelete, &t.PhaseBeforeDelete, &t.IdempotencyKey, &t.Note, &t.PurgedAt, &t.CreatedAt, &t.Software, &t.Services)
+		&t.DeleteAfter, &t.PowerBeforeDelete, &t.PhaseBeforeDelete, &t.IdempotencyKey, &t.Note, &t.PurgedAt, &t.CreatedAt, &t.Software, &t.Services,
+		&t.OwnerID, &t.OwnerVersion, &t.Ownership, &t.NextOwnerID, &t.TransferStartedAt, &t.TransferIncarnation)
 	if t.Software == nil {
 		t.Software = []string{}
 	}
@@ -140,8 +153,10 @@ func Lock(ctx context.Context, tx pgx.Tx, id string) (Tenant, error) {
 // Filter selects tenants to list.
 type Filter struct {
 	Phase, Host, After, IdempotencyKey string
-	Limit                              int
-	IncludePurged                      bool
+	// Owner is a portal user; one being taken from counts.
+	Owner         string
+	Limit         int
+	IncludePurged bool
 }
 
 // List lists tenants by id.
@@ -150,8 +165,8 @@ func List(ctx context.Context, q Querier, f Filter) ([]Tenant, error) {
 		f.Limit = 1000
 	}
 	rows, err := q.Query(ctx, `SELECT `+cols+` FROM tenants WHERE ($1 = '' OR phase = $1) AND ($2 = '' OR host = $2) AND id > $3
-		AND ($4 OR purged_at IS NULL) AND ($5 = '' OR idempotency_key = $5) ORDER BY id LIMIT $6`,
-		f.Phase, f.Host, f.After, f.IncludePurged, f.IdempotencyKey, f.Limit)
+		AND ($4 OR purged_at IS NULL) AND ($5 = '' OR idempotency_key = $5) AND ($7 = '' OR owner_user_id = $7) ORDER BY id LIMIT $6`,
+		f.Phase, f.Host, f.After, f.IncludePurged, f.IdempotencyKey, f.Limit, f.Owner)
 	if err != nil {
 		return nil, err
 	}

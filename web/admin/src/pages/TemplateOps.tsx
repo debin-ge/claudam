@@ -1,10 +1,10 @@
-// Templates (11 §6): declare a new one and retry a stuck one (first tier);
-// retire one behind its typed name (second tier).
+// Templates (11 §6): retry a stuck one (first tier); declare a new one
+// behind the typed host name, retire one behind its own (second tier).
 import { useState, type FormEvent } from "react";
 import { createTemplate, deleteTemplate, templateRetry, type CreateTemplateBody } from "../api/ops";
 import { useHosts } from "../api/queries";
 import type { TemplateRow } from "../api/types";
-import { ConfirmOp } from "../components/confirm";
+import { ConfirmDialog, ConfirmOp } from "../components/confirm";
 import { OpBar, OpButton, OpOutcome, useOps, useWriteGate } from "../components/ops";
 import { ChooseField, TextField } from "../components/form";
 import { Button } from "../components/ui/button";
@@ -27,6 +27,7 @@ export function CreateTemplate() {
   const chosen = host || names[0] || "";
   const gate = useWriteGate({ host: chosen || null });
   const ops = useOps();
+  const [asking, setAsking] = useState(false);
 
   const missing = (() => {
     if (!chosen) return "先选宿主机";
@@ -38,6 +39,12 @@ export function CreateTemplate() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    if (missing || gate.disabled) return;
+    setAsking(true);
+  };
+
+  const send = () => {
+    setAsking(false);
     if (missing) return;
     const body: CreateTemplateBody = {
       host: chosen,
@@ -96,11 +103,30 @@ export function CreateTemplate() {
       </div>
       <OpBar gate={gate} inline>
         <Button type="submit" size="sm" disabled={gate.disabled || ops.pending || missing !== null}>
-          建模板
+          建模板…
         </Button>
         {missing && <span className="text-xs text-muted-foreground">还不能建：{missing}</span>}
       </OpBar>
       <OpOutcome ops={ops} />
+      <ConfirmDialog
+        open={asking && !gate.disabled}
+        label="建模板"
+        name={chosen}
+        what="宿主机名"
+        api="POST /api/v1/templates"
+        blocked={ops.pending}
+        consequences={
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              宿主机 {chosen} 从 <code className="break-all">{image.url.trim()}</code> 下载镜像，建成{role === "Gateway" ? "网关" : role === "Work" ? "工作 VM" : "接入点"}模板
+            </li>
+            <li>以后用它建的每一台 VM 都从这个镜像开始：先确认地址和校验和是你要的</li>
+            <li>建好之后不会自动启用，已有的组不变</li>
+          </ul>
+        }
+        onConfirm={send}
+        onCancel={() => setAsking(false)}
+      />
     </form>
   );
 }

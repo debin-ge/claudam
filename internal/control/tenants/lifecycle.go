@@ -31,6 +31,8 @@ type Service struct {
 	// be opened. Routes is told of every change to what can be reached.
 	ServiceDomain string
 	Routes        *Routes
+
+	holder *Holder // set by For
 }
 
 func (s *Service) now() time.Time {
@@ -307,9 +309,10 @@ func (s *Service) RebuildGateway(ctx context.Context, id, template string) (int6
 // §4.6); the agent counts it against the delete quota. The tenant's
 // account leaves the access point until the new work VM's host key is
 // stored. The install items are copied in again with their current
-// content: names replaces the list, nil keeps the tenant's own.
+// content: names replaces the list, nil keeps the tenant's own. The
+// Meridian keys go; the port and its mark stay (docs/13 §5).
 func (s *Service) ResetWork(ctx context.Context, id, template string, names *[]string) (int64, error) {
-	return s.update(ctx, id, true, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
+	gen, err := s.update(ctx, id, true, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
 		list := t.Software
 		if names != nil {
 			list = *names
@@ -336,8 +339,14 @@ func (s *Service) ResetWork(ctx context.Context, id, template string, names *[]s
 		}
 		spec.Work.RootPasswordHash.Version = ver
 		spec.Work.Incarnation++
-		return nil
+		// They were for the Meridian that goes with the old work VM.
+		return dropMeridianKeys(ctx, tx, t.ID)
 	})
+	if err != nil {
+		return 0, err
+	}
+	s.Routes.Refresh(ctx, id)
+	return gen, nil
 }
 
 // ---------- destroy (01 §4.5, §10.7) ----------
@@ -360,6 +369,9 @@ func (s *Service) Destroy(ctx context.Context, id string, grace time.Duration) (
 			return nil
 		case Unschedulable:
 			if _, err := tx.Exec(ctx, `UPDATE tenants SET purged_at = now() WHERE id = $1`, id); err != nil {
+				return err
+			}
+			if err := endHandover(ctx, tx, id); err != nil {
 				return err
 			}
 			if err := SetPhase(ctx, tx, &t, Purged, "", 0); err != nil {
@@ -548,6 +560,12 @@ func Purge(ctx context.Context, tx pgx.Tx, host, id string) error {
 	if _, err := tx.Exec(ctx, `UPDATE tenants SET purged_at = now(), work_password_ct = NULL, work_password_nonce = NULL,
 		platform_key_ct = NULL, platform_key_nonce = NULL, ap_host_key_ct = NULL, ap_host_key_nonce = NULL, ap_host_pub = NULL,
 		access_key_priv_ct = NULL, access_key_priv_nonce = NULL, service_ports = '[]', updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	if err := dropMeridianKeys(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := endHandover(ctx, tx, id); err != nil {
 		return err
 	}
 	return SetPhase(ctx, tx, &t, Purged, "", 0)

@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,9 @@ type Session struct {
 	ExpiresAt  time.Time
 	RevokedAt  *time.Time
 	UserAgent  string
+	// Host is the public name the login came in on, in lower case; empty
+	// for a token session.
+	Host string
 }
 
 // Session auth values (05 §2.5).
@@ -51,9 +55,9 @@ func CreateSession(ctx context.Context, tx pgx.Tx, s Session) error {
 	if auth == "" {
 		auth = SessionAuthToken
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO sessions (id, token_sha256, admin_token_fp, scope, auth, label, actor, created_at, last_used_at, expires_at, user_agent, reauth_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11)`,
-		s.ID, s.TokenSHA256, fp, s.Scope, auth, s.Label, s.Actor, s.CreatedAt, s.ExpiresAt, s.UserAgent, s.ReauthAt)
+	_, err := tx.Exec(ctx, `INSERT INTO sessions (id, token_sha256, admin_token_fp, scope, auth, label, actor, created_at, last_used_at, expires_at, user_agent, reauth_at, host)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $10, $11, $12)`,
+		s.ID, s.TokenSHA256, fp, s.Scope, auth, s.Label, s.Actor, s.CreatedAt, s.ExpiresAt, s.UserAgent, s.ReauthAt, strings.ToLower(s.Host))
 	return err
 }
 
@@ -61,9 +65,9 @@ func CreateSession(ctx context.Context, tx pgx.Tx, s Session) error {
 // its state; the caller decides whether it is still valid.
 func (db *DB) SessionByHash(ctx context.Context, sum []byte) (Session, error) {
 	var s Session
-	err := db.Pool.QueryRow(ctx, `SELECT id, token_sha256, admin_token_fp, scope, auth, label, actor, reauth_at, created_at, last_used_at, expires_at, revoked_at, user_agent
+	err := db.Pool.QueryRow(ctx, `SELECT id, token_sha256, admin_token_fp, scope, auth, label, actor, reauth_at, created_at, last_used_at, expires_at, revoked_at, user_agent, host
 		FROM sessions WHERE token_sha256 = $1`, sum).
-		Scan(&s.ID, &s.TokenSHA256, &s.AdminTokenFP, &s.Scope, &s.Auth, &s.Label, &s.Actor, &s.ReauthAt, &s.CreatedAt, &s.LastUsedAt, &s.ExpiresAt, &s.RevokedAt, &s.UserAgent)
+		Scan(&s.ID, &s.TokenSHA256, &s.AdminTokenFP, &s.Scope, &s.Auth, &s.Label, &s.Actor, &s.ReauthAt, &s.CreatedAt, &s.LastUsedAt, &s.ExpiresAt, &s.RevokedAt, &s.UserAgent, &s.Host)
 	return s, notFound(err)
 }
 
@@ -95,6 +99,21 @@ func RevokeSessionsExcept(ctx context.Context, tx pgx.Tx, keep string, at time.T
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// RevokeSessionsOfOtherHosts revokes the web admin's sessions that began on
+// a name that is not one of hosts, and says how many: their cookie, which
+// pages can read, stays with a name that is somebody else's now (11 §2.4).
+func (db *DB) RevokeSessionsOfOtherHosts(ctx context.Context, hosts []string, at time.Time) (int64, error) {
+	keep := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		keep = append(keep, strings.ToLower(h))
+	}
+	tag, err := db.Pool.Exec(ctx, `UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL AND auth = 'password' AND host <> ALL ($2::text[])`, at, keep)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 // TouchSession moves last_used_at to at, at most once per

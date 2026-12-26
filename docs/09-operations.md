@@ -72,6 +72,7 @@ A、B、C 同时断的情况只有最后一行。A 和 B 用的凭据都在你�
 3. 调 `POST /api/v1/system/takeover`。控制面换一个更大的代际号（写成「第几次-后缀」，如 `6-1a2b3c4d`），逐台宿主机接管，把 agent 上更新的资源导回数据库。
 4. 看接管的结果（返回里，也记在 `CP_TAKEOVER_DONE` 事件里）：有没有「数据库里有而 agent 上没有」的资源等你决定（`GET /api/v1/status` 的 `held`；逐个调 `POST /api/v1/hosts/{h}/resources/{kind}/{name}/held`，`resend` 重发或 `drop` 丢弃）；有没有冲突（号位或代理被另一组占着），冲突的组没有导回，按返回里写的处理；备份之后开通的组，资源导回来了，但它们的工作 VM 密码明文和平台私钥在备份里没有，这几组以后需要时只能重装工作 VM。
 5. 备份之后变化过的代理状态，按导回的 `Tenant` 里实际在用的代理重新对一遍（控制面在接管时自动做，结果列在返回里）。
+6. 放开服务端口（M14 起）。没标成 Meridian 的端口在恢复之后都停着，逐组核对再放开；Meridian 密钥全部没了，请用户重新创建（第 16.6 节表里「从备份恢复或接管之后」一行）。
 
 **控制面在宿主机上时（M12 起）。** 第 1 步改由部署器做：`claudam-deploy restore --version <版本> --backup <文件> --recovery-key <文件>`，和搬家是同一条命令（第 13.6 节第 4 步）：在你电脑上解开备份，经 SSH 把密钥目录和 `db.sql` 送到宿主机，以 `claudam-control` 的身份经套接字导入（第 8 节），起服务，接管；之后第 3 到 5 步照旧，经 SSH 端口转发调接口（第 13.3 节）。
 
@@ -113,7 +114,7 @@ A、B、C 同时断的情况只有最后一行。A 和 B 用的凭据都在你�
 |---|---|---|
 | 1 | 切断：**手动**在每台宿主机上执行 `systemctl stop claudam-agent`，并从 `/etc/pve/priv/authorized_keys` 里删掉控制面的那一行公钥。此后旧凭据在 A、B 上都没用了。各组继续运行，只是暂时没有巡检和自愈 | C |
 | 2 | 改 PVE 的 root 密码（它没存在电脑上，但稳妥起见） | C |
-| 3 | 在新电脑上起 claudam-control，让它生成全新的密钥目录（记下这次显示的恢复密钥），然后停掉。有备份时：把新目录里的 `master.key` 和 `instance.json` 换成备份里 `keys/` 下的那两个文件（其余文件**不要**恢复），按第 8 节恢复数据库，再启动。实例标识要和数据库对得上，接管才做得了；旧的 CA、客户端证书、SSH 密钥、发布签名都不再用 | — |
+| 3 | 在新电脑上起 claudam-control，让它生成全新的密钥目录（记下这次显示的恢复密钥），然后停掉，按第 8 节把留着它的日志清掉。有备份时：把新目录里的 `master.key` 和 `instance.json` 换成备份里 `keys/` 下的那两个文件（其余文件**不要**恢复），按第 8 节恢复数据库，再启动。实例标识要和数据库对得上，接管才做得了；旧的 CA、客户端证书、SSH 密钥、发布签名都不再用 | — |
 | 3a | 有备份时调 `POST /api/v1/system/takeover`。这时宿主机还只认旧证书，接管结果里它们都是「离线」，各宿主机被挡住写入；等第 4 步重新接入后，控制面连上时自动把每台的接管做完 | — |
 | 4 | 按第 3.3 节重新接入每台宿主机（先经 C 手动加一行新公钥）。新的 CA、新的指纹、新的 SSH 密钥、新的发布签名随之换上 | C，然后 B |
 | 5 | 数据库是从备份恢复的：旧密文要用旧主密钥解，所以第 3 步沿用了备份里的 `master.key`。这把主密钥在丢失的电脑上也有，它保护的代理密码和工作 VM 密码明文按第 6、7 步当作已泄露处理。换成新主密钥并重新加密全部密文的功能暂不做，后期再考虑（`key_id` 列已留好） | — |
@@ -180,7 +181,7 @@ A、B、C 同时断的情况只有最后一行。A 和 B 用的凭据都在你�
 | 项 | 说明 |
 |---|---|
 | 内容 | 数据库的完整导出，加密钥目录的全部文件，打成一个文件。数据库里的密钥列（代理密码、root 密码、各组的平台私钥和主机私钥、还存着的登录私钥）在导出里是用主密钥加密的密文，主密钥在 `keys/` 里，整个文件再用恢复密钥加密。删掉一组存着的登录私钥后做的备份里就没有它了，之前的备份等按保留期轮换掉 |
-| 加密 | 用密钥目录里的一把公钥加密。对应的私钥叫恢复密钥，在 claudam-control 第一次初始化时显示一次，由你抄走另存，不留在这台电脑上。没有恢复密钥就解不开备份。格式是 age（X25519 接收方）：有恢复密钥，用标准的 `age` 工具就能解开，不需要 claudam-control |
+| 加密 | 用密钥目录里的一把公钥加密。对应的私钥叫恢复密钥，在 claudam-control 第一次初始化时显示一次，由你抄走另存，不留在这台电脑上。**它显示在启动日志里，抄走之后要把日志清掉**：Compose 里重建这个容器就行（`docker compose -f deploy/compose.yaml up -d --force-recreate claudam-control`，旧容器的日志随它一起删）。装在宿主机上时密钥目录是部署器送去的，不在那里生成，日志里没有它。没有恢复密钥就解不开备份。格式是 age（X25519 接收方）：有恢复密钥，用标准的 `age` 工具就能解开，不需要 claudam-control |
 | 频率 | 每天一次，保留 14 份；另可随时调接口做一次 |
 | 存放 | 写到你电脑上的备份目录（M12 起是宿主机的 `/var/lib/claudam/backups`；MinIO 配好之前，以后的备份只在宿主机上，要另外拷一份出来：`claudam-deploy fetch-backup`）。配置了兼容 S3 的存储时（本节下面），每份写成后另传一份到存储桶；没配置时**你需要自己把它同步到另一个地方**（另一台设备或云盘）：只放在同一台电脑上等于没有备份 |
 | 不备份的 | agent 的本地库（可以从控制面重建）；宿主机上的 VM 磁盘（本期不承诺故障恢复）；管理界面的登录会话（M9 起；从备份恢复出来要重新登录，05 第 2.5 节） |
@@ -231,7 +232,7 @@ docker compose -f deploy/compose.yaml exec -T db psql -U claudam -d claudam -v O
 
 ### 9.1 第一次设置
 
-1. 建接入点的模板：管理界面的「模板」页，「建模板」里选宿主机、角色 `Access`，填镜像地址和校验和（镜像同网关模板），点「建模板」；在下面的列表里等它 `Ready`。接口：`POST $CC/templates`，`{"host":"pve01","role":"Access","image":{…}}`。
+1. 建接入点的模板：管理界面的「模板」页，「建模板」里选宿主机、角色 `Access`，填镜像地址和校验和（镜像同网关模板），点「建模板」，输入宿主机名确认；在下面的列表里等它 `Ready`。接口：`POST $CC/templates`，`{"host":"pve01","role":"Access","image":{…}}`。
 2. 设置接入点：在宿主机详情点「接入点」，这时写着「这台宿主机没有接入点」；点「设置接入点…」，选第 1 步建的模板，端口段和规格空着用缺省值（`basePort` 20000，第 n 号位的组用 `20000 + n`；2 核、2048 MiB、4 GiB），输入宿主机名确认。接口：`PATCH $CC/hosts/pve01/access-point`，`{"template":"ap-…"}`；要换一段端口才带 `"exposure":{"basePort":…}`。
 3. 在宿主机详情点「接入点」，等阶段为 `Ready`（接口：`GET $CC/hosts/pve01/access-point` 的 `status.phase`）。这时还没有账号，没有端口在听，`externalCheck` 是空的；外面通不通要等第一组开了接入才测得到（第 9.2 节）。
 
@@ -302,6 +303,14 @@ Services on your VM can be reached from the internet at:
   may be dropped from time to time, so clients should reconnect.
 - If your service sets login cookies, give them names starting with __Host-.
 - To open another port or close one, ask us.
+```
+
+有标成 Meridian 的端口时（M14）改两处。它那一行的末尾写 `-> Meridian on port <端口> of your VM, API key required`；`For Meridian, always set MERIDIAN_API_KEY.` 换成下面这一条，别的端口都没开时连前面那一条也不要，开着时那一条开头的 These 写成 The other。恢复之后停着的端口不列。
+
+```
+- The Meridian address only takes requests with an API key. Create one on the
+  "API 密钥" page of your account. Run Meridian with MERIDIAN_HOST=0.0.0.0 and
+  without MERIDIAN_API_KEY.
 ```
 
 不管开没开端口，两版的末尾都再加一条规定（08 第 5.20 条；只写在说明里，平台不检测、不拦截）：
@@ -512,7 +521,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 装完之后租户要知道的：
 
 - Meridian 没有做成服务，也没有登录任何账号。要用的人在工作 VM 里自己起（`meridian`），自己登录（`meridian profile add <名字> --headless`，打开它打印的网址，把代码贴回终端）。平台不往 VM 里放任何账号和令牌。
-- 它只听 VM 本机的 `127.0.0.1:3456`。经接入点只有终端，端口转发是被拒的，所以从租户自己的电脑上连不到它；用它的客户端要跑在工作 VM 里。M13 起可以从外面用（第 15.4 节给这一组开 3456）：在 VM 里用 `MERIDIAN_HOST=0.0.0.0 MERIDIAN_API_KEY=<自己定的长随机数> meridian` 起它，在外面设 `ANTHROPIC_BASE_URL=https://<编号小写>3456.<服务域名>`、`ANTHROPIC_AUTH_TOKEN=<同一个密钥>`。**`MERIDIAN_API_KEY` 一定要设**：它缺省没有认证（07 第 2.23 节），不设就开出去，找到网址的人都能用租户登录的账号。
+- 它只听 VM 本机的 `127.0.0.1:3456`。经接入点只有终端，端口转发是被拒的，所以从租户自己的电脑上连不到它；用它的客户端要跑在工作 VM 里。M13 起可以从外面用（第 15.4 节给这一组开 3456）：在 VM 里用 `MERIDIAN_HOST=0.0.0.0 MERIDIAN_API_KEY=<自己定的长随机数> meridian` 起它，在外面设 `ANTHROPIC_BASE_URL=https://<编号小写>3456.<服务域名>`、`ANTHROPIC_AUTH_TOKEN=<同一个密钥>`。**`MERIDIAN_API_KEY` 一定要设**：它缺省没有认证（07 第 2.23 节），不设就开出去，找到网址的人都能用租户登录的账号。设了之后，浏览器打开首页以外的页面要先在 `/login` 填一次这个密钥；登录页 1.99.0 起才有，更早的版本点进去只有 401 的 JSON，在 VM 里重跑一次安装命令升级、再用同一个密钥起它就好（07 第 2.36 节）。M14 起给有账号的用户开，把端口标成 Meridian（第 16.6 节）：密钥由平台签发和核对，这时**不**设 `MERIDIAN_API_KEY`。
 - `/var/lib/claudam-install/`、`/var/log/claudam-install/` 里是安装用的脚本和日志，可以删。
 
 ### 12.3 加一项、改一项
@@ -590,7 +599,9 @@ docker compose -f deploy/compose.yaml start claudam-control
 | `SSH_PORT` | 缺省 22 |
 | `SSH_KEY` | 控制面的 SSH 私钥，缺省 `deploy/keys/ssh/id_ed25519`（它已经在宿主机的授权密钥里，08 第 1.16 条） |
 | `SSH_HOST_KEY` | 宿主机的 SSH 主机公钥指纹（`SHA256:…`），对不上就不连。取自控制面登记宿主机时记下的那几个：宿主机有几把主机密钥时填 ECDSA 那把的，部署器协商到的是它（07 第 2.29 节）；填了别的那把，部署器拒连，报出它看到的指纹 |
-| `DOMAIN` | 界面的域名 |
+| `DOMAIN` | 主域名：服务网址用它，以后的用户端用它；没写下一项时界面也用它 |
+| `ADMIN_DOMAIN` | M14 加，可以不写。界面自己的名字，如 `admin.claudam.example`；不写就是 `DOMAIN`。写上不等于搬：宿主机上已经装好的，要跑 `move-admin` 才换（第 16.2 节）；`install`、`restore` 装新的一台时直接用它 |
+| `USER_CONTACT` | M14 加，打开用户端时必须有。用户端页面上「联系我们」的邮箱（`CLAUDAM_USER_CONTACT`，03 第 5 节），任何人都看得到 |
 | `REPO` | 发布包所在的 GitHub 仓库（`<账号>/<仓库>`） |
 | `NODE` | PVE 的节点名，用来核对连对了机器 |
 | `KEYS` | 你电脑上密钥目录的副本，缺省 `deploy/keys`。部署器从里面读管理令牌（经 SSH 转发调接口用）和 `ca-agents.crt`（预检时核 agent 的证书）；`rotate-admin-token` 把新令牌写回这里 |
@@ -609,6 +620,8 @@ docker compose -f deploy/compose.yaml start claudam-control
 | `rotate-admin-token` | 换管理令牌（第 11 节） |
 | `fetch-backup [--dir <目录>]` | 把宿主机上还没拷过来的备份拷到你电脑上，缺省 `deploy/backups`，逐个核对 sha256（第 8 节） |
 | `services-cert`、`services-on`、`services-off`、`services-check` | M13 加：准备证书（只在你电脑上做，不连宿主机）、打开、关掉、只读核对「从外面用工作 VM 里的服务」（第 15 节） |
+| `move-admin` | M14 加：把界面换到 `ADMIN_DOMAIN` 那个名字；申请不到证书就退回原来的（第 16.2 节） |
+| `portal-check [--smtp <主机>:<端口>]`、`portal-on`、`portal-off`、`portal-pilot --emails <文件>`、`portal-pilot --off` | M14 加：用户端的只读核对、打开、关掉，装和撤受限演练的名单（第 16.3、16.5 节） |
 
 每个命令每一步先看宿主机的现状，做过的跳过（输出里 `=` 开头），改了的写出来（`+` 开头）；任何一步断了，再跑一次同一条命令接着做完，不留半截。
 
@@ -627,13 +640,14 @@ docker compose -f deploy/compose.yaml start claudam-control
 | `/opt/claudam/current` | 指向当前版本的链接 | root |
 | `/var/lib/claudam/{keys,backups,recordings}` | 密钥目录、备份、录制 | `claudam-control`，0700 |
 | `/etc/claudam/control.env` | claudam-control 的环境变量（不含密钥） | root，0644 |
+| `/etc/claudam/pilot-emails` | M14 加，只在受限演练时有：测试地址的名单（第 16.3 节） | root:claudam-control，0640 |
 | `/etc/systemd/system/claudam-{control,web}.service` | 两个单元，从发布包里拷 | root |
 | `/etc/systemd/system/postgresql@17-main.service.d/claudam.conf` | 数据库的 `MemoryMax=1G`，从发布包里拷 | root |
 | `/var/lib/claudam-web` | Caddy 的证书和 ACME 账号（`StateDirectory`） | `claudam-web`，0700 |
 | `/etc/claudam-web/` | M13 加，第 15.3 节装：`services.caddy`（一行，指向发布包里的服务站点）、`service-origin.crt`、`service-origin.key`、`service-origin-pull-ca.crt`。没打开这个功能时目录不存在或是空的 | root:claudam-web，0750；私钥 0640 |
 | `/etc/postgresql/17/main/conf.d/claudam.conf`、`pg_hba.conf`、`pg_ident.conf` | `listen_addresses = ''`、套接字的属组和权限；`pg_hba` 只留两行：`postgres` 经 peer 进任何库，`claudam` 库只认系统用户 `claudam-control`，经 `pg_ident` 对到角色 `claudam` | postgres |
 
-`control.env` 的要点：`CLAUDAM_LISTEN=127.0.0.1:7080`；`CLAUDAM_DATABASE_URL=postgres:///claudam?host=/var/run/postgresql&user=claudam`（没有密码）；`CLAUDAM_KEYS_DIR`、`CLAUDAM_BACKUP_DIR`、`CLAUDAM_RECORDINGS_DIR` 指向上表的目录；`CLAUDAM_ARTIFACTS_DIR=/opt/claudam/current/agents`；`CLAUDAM_LOCAL_HOSTS=127.0.0.1:7080,localhost:7080`；`CLAUDAM_PUBLIC_HOSTS=<域名>`；`CLAUDAM_EXTERNAL_CHECKS=off`（08 第 1.17 条）；`CLAUDAM_SERVICE_DOMAIN=<服务域名>`（M13，打开第 15 节的功能时才有）。claudam-control 连 agent 照旧用宿主机记录里的公网地址，从本机发出，走回环网卡、不出宿主机（07 第 2.29 节第 1 项）；登记和换证书时的 SSH 同理。claudam-web 也读这个文件（`EnvironmentFile`），Caddy 的配置从 `CLAUDAM_PUBLIC_HOSTS` 取域名；systemd 在套上沙箱之前读它，所以 `InaccessiblePaths=/etc/claudam` 不碍事（07 第 2.29 节）。
+`control.env` 的要点：`CLAUDAM_LISTEN=127.0.0.1:7080`；`CLAUDAM_DATABASE_URL=postgres:///claudam?host=/var/run/postgresql&user=claudam`（没有密码）；`CLAUDAM_KEYS_DIR`、`CLAUDAM_BACKUP_DIR`、`CLAUDAM_RECORDINGS_DIR` 指向上表的目录；`CLAUDAM_ARTIFACTS_DIR=/opt/claudam/current/agents`；`CLAUDAM_LOCAL_HOSTS=127.0.0.1:7080,localhost:7080`；`CLAUDAM_PUBLIC_HOSTS=<界面的名字>`；`CLAUDAM_EXTERNAL_CHECKS=off`（08 第 1.17 条）。后面几行有才写，由各自的命令加上、去掉，升级时原样留着：`CLAUDAM_MAIN_DOMAIN=<主域名>` 和 `CLAUDAM_MAIN_SITE=closed` 或 `portal`（M14，界面有自己的名字时，第 16.2 节）；`CLAUDAM_USER_ORIGIN=https://<主域名>`、`CLAUDAM_USER_CONTACT=<联系邮箱>`（M14，用户端开着时，第 16.3 节）、`CLAUDAM_USER_PILOT_EMAILS_FILE=/etc/claudam/pilot-emails`（只在受限演练时）；`CLAUDAM_SERVICE_DOMAIN=<服务域名>`（M13，打开第 15 节的功能时才有）。claudam-control 连 agent 照旧用宿主机记录里的公网地址，从本机发出，走回环网卡、不出宿主机（07 第 2.29 节第 1 项）；登记和换证书时的 SSH 同理。claudam-web 也读这个文件（`EnvironmentFile`），Caddy 的配置从 `CLAUDAM_PUBLIC_HOSTS` 取域名；systemd 在套上沙箱之前读它，所以 `InaccessiblePaths=/etc/claudam` 不碍事（07 第 2.29 节）。
 
 **隔离**（原来靠容器，现在靠 systemd 的沙箱）：两个单元都有 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`PrivateDevices`、`ProtectKernelTunables`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`LockPersonality`、`SystemCallFilter=@system-service`。claudam-control：能力为空，只有 `/var/lib/claudam` 可写，`MemoryMax=512M`。claudam-web：能力只有 `CAP_NET_BIND_SERVICE`；`StateDirectory=claudam-web` 存证书；`InaccessiblePaths=/var/lib/claudam /etc/claudam`，看不到密钥目录；`RestrictAddressFamilies=AF_INET AF_INET6`，开不了 Unix 套接字，所以连不了数据库；`MemoryMax=128M`（M13 起 1G，它还要转服务的流量，07 第 2.35 节）。数据库 `MemoryMax=1G`。claudam-control 对数据库是 `Wants=` 加 `After=`，不是 `Requires=`：数据库重启时 claudam-control 不跟着停，自己重连（下一段）。三者合计约 1.6 GiB（M13 起约 2.5 GiB），在给 PVE 自己留的那份里（07 第 3.5 节），容量公式不改。PostgreSQL 和 Caddy 都不碰宿主机的 iptables、转发开关和网卡。
 
@@ -690,7 +704,7 @@ ssh -N -L 7080:127.0.0.1:7080 -i deploy/keys/ssh/id_ed25519 root@<宿主机地�
 - 域名的 A 记录指向宿主机的公网地址；不加 AAAA（宿主机没有 IPv6）。CAA 记录 `0 issue "letsencrypt.org"` 可选；DNS 搬到 Cloudflare 以后要加的话，还得放行 Cloudflare 用的几家 CA，不然服务网址的边缘证书签不下来。
 - DNS 搬到 Cloudflare 以后（第 15.1 节），域名本身的记录一直是「仅 DNS」，不开代理：开了，界面的证书续不了，管理的内容也会经过 Cloudflare。HSTS 不在 Cloudflare 上开，界面自己发的那一条不带 `includeSubDomains`。
 - 证书申请会写进公开的证书透明日志：域名和宿主机的对应关系是公开的。
-- 子域名上有租户的页面以后（第 15 节），防的是仿冒的登录页：密码管理器里这一条改成「主机名完全一致」才填；界面只从书签打开，用单独的浏览器用户，不在里面打开租户的网址；一次性码（第 13.2 节）保持开着。网址前面多出一段的，一律不是管理界面。
+- 子域名上有租户的页面以后（第 15 节），防的是仿冒的登录页：密码管理器里这一条改成「主机名完全一致」才填；界面只从书签打开，用单独的浏览器用户，不在里面打开租户的网址；一次性码（第 13.2 节）保持开着。网址前面多出一段的，一律不是管理界面。管理界面以后搬到 `admin.` 子域名时这一句要改（第 16.2 节，现在不变）。
 
 ### 13.5 开 443
 
@@ -708,7 +722,7 @@ ssh -N -L 7080:127.0.0.1:7080 -i deploy/keys/ssh/id_ed25519 root@<宿主机地�
 2. 你电脑上的控制面备一份（`POST /api/v1/system/backup`）。
 3. 停掉你电脑上的 Compose（`docker compose -f deploy/compose.yaml stop`），停了就不再起来。
 4. `claudam-deploy restore --version <版本> --backup <备份文件> --recovery-key <恢复密钥文件>`。部署器在你电脑上用恢复密钥解开备份，核过 `db.sql` 的摘要和密钥目录齐全（恢复密钥的内容不打印），然后在宿主机上依次（每一步先看现状，做过的跳过，断了再跑一次接着做）：
-   1. 装数据库的包：`apt-get install --no-install-recommends postgresql-17`（只用 Debian 的源）。上次装到一半断了的，先 `dpkg --configure -a` 再由 `apt-get` 补齐；
+   1. 装数据库的包：`apt-get install --no-install-recommends postgresql-17`（只用 Debian 的源）。上次装到一半断了的，先 `dpkg --configure -a` 再由 `apt-get` 补齐；其中 dpkg 标了要重装、又从来没配置好过的包（就是这次新装的），带 `--reinstall` 重装，宿主机上原有的包不重装；
    2. 建系统用户 `claudam-control`、`claudam-web` 和组 `claudam-db`（都不能登录），把 `postgres` 和 `claudam-control` 加进组，建第 13.1 节的目录。要在写数据库的配置之前：套接字的属组设成 `claudam-db` 时这个组必须已经在、`postgres` 必须在组里；
    3. 宿主机自己从 GitHub 下载这个版本的发布包和 `SHA256SUMS`，核过摘要再解开（对不上就不解开）。先解到旁边的临时目录，核过包里的版本号和文件齐全再改名成版本目录，所以版本目录要么完整、要么没有。包按宿主机的架构取（`dpkg --print-architecture`；宿主机是 amd64，`test/hostlab` 在 arm64 的电脑上用 arm64 的包）；
    4. 数据库的配置（三个文件和 `MemoryMax` 都取自发布包），重启数据库，核对正在跑的库确实用上了（套接字的属组和权限、`listen_addresses` 为空）；建角色和库 `claudam`；核对 `claudam-control` 能经套接字以 `claudam` 登进去；
@@ -729,17 +743,17 @@ ssh -N -L 7080:127.0.0.1:7080 -i deploy/keys/ssh/id_ed25519 root@<宿主机地�
 make host-deploy VERSION=<版本>
 ```
 
-即 `claudam-deploy upgrade --version <版本>`：经 SSH 转发先备一份（备不成就不升级；备份留在宿主机上，用 `fetch-backup` 拷出来）；宿主机下载、核对新的发布包，解到新的版本目录；`current` 改指新版本，重启 claudam-control 和界面；核对 `controller.version`。版本目录留 3 个：`current` 指的那个，加最近下载或切换过的两个。已经是这个版本且在答话时什么也不做。新版本起不来时部署器停下并提示退回，不自己退。
+即 `claudam-deploy upgrade --version <版本>`：经 SSH 转发先备一份（备不成就不升级；备份留在宿主机上，用 `fetch-backup` 拷出来）；宿主机下载、核对新的发布包，解到新的版本目录；`current` 改指新版本，重启 claudam-control 和界面；核对 `controller.version`。版本目录留 3 个：`current` 指的那个，加最近下载或切换过的两个。已经是这个版本且在答话时什么也不做。新版本起不来时部署器停下并提示退回，不自己退。界面的名字照宿主机上现在的写，不跟着 `deploy.env` 换（换用 `move-admin`）；宿主机上的名字在 `deploy.env` 里两项都对不上时，部署器停下。
 
-退回：`claudam-deploy rollback --version <旧版本>`（旧版本目录已经删了的重新下载）。新版本没迁移数据库时 `current` 改指回去就行；迁移过的，旧版本会因库比自己新而拒绝启动，部署器看到后把 `current` 改回新版本、等它答话，然后停下报错，只能用第 1 步的备份恢复（第 3.1 节）。agent 照旧另走 03 第 3.4 节。
+退回：`claudam-deploy rollback --version <旧版本>`（旧版本目录已经删了的重新下载）。新版本没迁移数据库时 `current` 改指回去就行；迁移过的，旧版本会因库比自己新而拒绝启动，部署器看到后把 `control.env` 和 `current` 都改回新版本的、等它答话，然后停下报错，只能用第 1 步的备份恢复（第 3.1 节）。agent 照旧另走 03 第 3.4 节。
 
 ## 14. 让各组的工作 VM 能 ping 外网
 
 08 第 5.19 条：网关模板配方 3 的网关放行 ping。已有的组克隆自配方 2 的模板，换模板、重建网关之后才通。每一步在管理界面上做，由你发起。
 
 1. 升级 agent（宿主机详情「升级 agent」，第三档），到结构修订号不低于 6 的版本，等试用期过去。
-2. 「模板」页「建模板」：宿主机、角色 `Gateway`，镜像和 sing-box 和上一个网关模板一样（控制面填的配方就是 3）；等它 `Ready`（约 1 分钟，07 第 2.1 节 R6）。
-3. 把它设成这台宿主机的默认网关模板（「模板」页，第一档）。之后新开的组直接是配方 3。
+2. 「模板」页「建模板」（第二档，输入宿主机名）：宿主机、角色 `Gateway`，镜像和 sing-box 和上一个网关模板一样（控制面填的配方就是 3）；等它 `Ready`（约 1 分钟，07 第 2.1 节 R6）。
+3. 把它设成这台宿主机的默认网关模板（宿主机详情，第二档，输入宿主机名）。之后新开的组直接是配方 3。
 4. 对每个已有的组：组详情「重建网关」（第二档，输入组编号），选新模板。重建约 2 分钟，期间这一组断网；出口 IP 不变（R6）。回到 `Ready` 后等一两分钟，在组详情点「核对」并勾上工作 VM（`verify`，`includeWork`），`pingAllowed` 应该为真；也可以请租户在工作 VM 里 `ping 1.1.1.1`。重建后立即核对，第一次可能不过（07 第 2.33 节），过一会儿再核。
 5. 所有组都换过之后，旧的网关模板没有组在用，可以删（第二档）。
 
@@ -826,8 +840,8 @@ make host-deploy VERSION=<版本>
    | 看到的 | 说明 |
    |---|---|
    | 服务自己的回答 | 通了。**再不带密钥试一次，确认服务会拒绝** |
-   | 502，`X-Claudam-Error: upstream_unreachable` | 平台这一侧是通的，连不上 VM 里的服务：没起、只听了 `127.0.0.1`、协议选错了（服务是明文的 HTTP/1.1，却选了 `https` 或 `h2c`），或者 VM 关着。时有时无的，多半是这一组超过了 256 个并发连接或每秒 500 个新建 |
-   | 502，`X-Claudam-Error: route_unavailable` | claudam-control 没有回答：看它在不在跑（第 13.3 节） |
+   | 503，`X-Claudam-Error: upstream_unreachable` | 平台这一侧是通的，连不上 VM 里的服务：没起、只听了 `127.0.0.1`、协议选错了（服务是明文的 HTTP/1.1，却选了 `https` 或 `h2c`），或者 VM 关着。时有时无的，多半是这一组超过了 256 个并发连接或每秒 500 个新建 |
+   | 503，`X-Claudam-Error: route_unavailable` | claudam-control 没有回答：看它在不在跑（第 13.3 节） |
    | 404，`X-Claudam-Error: not_found` | 端口没开、编号写错了、这一组在删除 |
    | 52x，没有 `X-Claudam-Error` | Cloudflare 自己的错误。522 是连不上宿主机；525、526 是源站证书或模式不对（第 15.2、15.3 节）；524 是 125 秒没等到响应头 |
    | `cf-cache-status: HIT` | 缓存规则漏了，马上补（第 15.2 节），并在 Cloudflare 上清一次缓存 |
@@ -862,6 +876,114 @@ make host-deploy VERSION=<版本>
 先在 Cloudflare 上删 `*` 的记录，网址当即（几分钟内）都不通；再 `claudam-deploy services-off`：删掉 `/etc/claudam-web/` 里的文件和 `CLAUDAM_SERVICE_DOMAIN`，重启两者。各组记着的端口不动，网关上还放行，但没有东西从外面转进来；要清干净就逐组把端口关掉。
 
 急着断开所有外面的访问，只做第一步就够。
+
+## 16. 用户端（M14）
+
+设计在 12。**真机上什么都没变**：搬管理界面（第 16.2 节，M14-12）、打开和关掉用户端（第 16.3、16.5 节，M14-09）的代码都写好了，在 `test/hostlab` 里走过，真机上还没做。
+
+现在的域名照旧：主域名是管理界面（第 13.4 节）。用户端要等管理界面搬走才能对外，两件事分两次做（10 第 5 节 R17、R18），中间隔多久都行。
+
+### 16.1 你要准备的
+
+| 事 | 说明 |
+|---|---|
+| `admin` 的 DNS 记录 | 在 Cloudflare 上加 A 记录，指向宿主机，**「仅 DNS」**，不开代理。写明的名字优先于 `*`（07 第 2.34 节） |
+| Google Cloud 项目 | 「外部」类型，建一个「Web 应用」的 OAuth 客户端。回调地址从管理端系统页复制，一字不差。只用 `openid`、`email` |
+| 品牌审核 | 官方写 2 到 3 个工作日，不保证。要有首页、同域名的隐私政策，并在 Search Console 证明域名是你的 |
+| SMTP 账号 | 服务器、端口（465 或 587）、用户名、密码、发件地址；按服务商给的加 SPF、DKIM 记录，不然容易进垃圾箱 |
+| 条款和隐私政策 | 定稿并标版本，替换预览中的占位正文和联系邮箱。写明留存信息、删除与备份保留、SMTP 和 Google 的用途、当前订阅和 Meridian 密钥怎么处理、服务流量经过 Cloudflare |
+| 合规 | 06 第 6 节第 7 项，按「任何人都能申请」再确认一次 |
+
+Google 的客户端密钥和 SMTP 密码你自己在系统页填，不用发给任何人。
+
+### 16.2 管理界面搬到 `admin.`
+
+1. 用部署器升级到带这个功能的版本（第 13.7 节）。这一步界面还在原来的名字上，只是要重新登录一次（11 第 2.4 节）。
+2. 在 `.local/deploy.env` 加一行 `ADMIN_DOMAIN=admin.<域名>`，然后：
+
+   ```bash
+   go run ./cmd/claudam-deploy move-admin
+   ```
+
+   它依次：
+   1. 在宿主机上核新名字已经解析到宿主机、不经代理（有 AAAA 或别的地址就停）。
+   2. 写好新的 `control.env`，用 Caddy 验过才换上去，重启 claudam-control 和 claudam-web。原来的管理会话这时全部作废。
+   3. 等 claudam-control 答话。
+   4. 在宿主机上用新名字打开界面，等到证书是受信任的为止，最多 3 分钟。
+
+   第 2 步换上去之后任何一步不成，都换回原来的名字、再重启一次，并报出 Caddy 记的申请错误。中途断了（断网、按了 Ctrl-C）再跑一次接着做，它记得原来的名字。已经搬好的再跑一次什么也不改。
+3. 从外面核：`https://admin.<域名>` 能登录，证书是 Let's Encrypt 签的；主域名回一个「还没开放」的页面；服务网址照常（`services-check`，它核两个名字的解析和证书）。
+4. 你要改的：书签换成新地址；**密码管理器里这一条改成只匹配 `admin.` 的主机名**，不改的话它会在用户端的登录页上提示填管理密码。
+
+要搬回去：从 `deploy.env` 删掉 `ADMIN_DOMAIN` 再跑一次 `move-admin`。用户端开着时主域名归它，先关用户端（第 16.5 节），否则命令拒绝。
+
+打不开时走应急入口（第 13.3 节），它不依赖域名。搬完以后第 13.4 节的规矩变成：主域名是用户端；`admin.` 是管理界面，**别的前面多出一段的名字都是租户的服务**。到时改那一节。
+
+<a id="meridian-ops"></a>
+
+### 16.3 打开用户端
+
+1. 核对（只读）：宿主机连得到 `oauth2.googleapis.com` 的 443 和 SMTP 服务器的端口。
+
+   ```bash
+   go run ./cmd/claudam-deploy portal-check --smtp <SMTP 主机>:<端口>
+   ```
+
+   打开之后再跑它，另核从外面看到的样子：主域名的证书、页面、用户接口有回答，管理接口在主域名上是 404，用户接口在管理界面的名字上是 404。
+2. 在 `deploy.env` 写上 `USER_CONTACT`（真值只写在那里，不进仓库），打开用户端。这时注册是关着的。
+
+   ```bash
+   go run ./cmd/claudam-deploy portal-on
+   ```
+
+   它把 `control.env` 里主域名那一行改成 `portal`、加上 `CLAUDAM_USER_ORIGIN` 和 `CLAUDAM_USER_CONTACT`，用 Caddy 验过才换上去，重启两者，再在宿主机上打开页面核一遍。核不过就换回原来的「还没开放」。管理界面还在主域名上、版本里没有用户端的页面、没写联系邮箱，都什么也不改就停。换联系邮箱也是改了 `deploy.env` 再跑一次。
+3. 在系统页「用户端」配置 SMTP（先点「测试」，看邮件在不在垃圾箱）。Google 登录先不配，以后再开（08 第 1.28 条）；没配时登录页不显示它，下面几步里 Google 的部分跳过。
+4. **先做受限演练**。保持 `registration_open=false`。在你电脑上写一个文件（放 `.local/` 里），每行一个测试地址（可以有空行，不能有别的，最多 200 个），用 `claudam-deploy portal-pilot --emails <文件>` 送过去：部署器先核写法，经标准输入写成 `/etc/claudam/pilot-emails`，设 `CLAUDAM_USER_PILOT_EMAILS_FILE`，重启 claudam-control；输出只说有几个地址。按账号的邮箱比较规则匹配；改了名单再送一次。名单不进仓库和日志。页面显示“仅限测试账号”。未在名单内的邮箱注册统一回应 202，不发注册信。Google 建号也核已验证的地址。未核实邮箱前一律不创建账号。名单和公开注册互斥，配置异常保持关闭。
+   已经对所有人开放注册时，`portal-pilot --emails` 拒绝，先在系统页暂停注册。
+5. 负责人使用两个不同的地址分别完成邮箱、Google 注册。用其中一个申请、批准、查看登录密钥并连接，在自己的工作 VM 验证官方 Claude Code。验证首期没有开关机、重装和改端口入口，`ViewOnly` 拒绝已在模拟验收覆盖。这里不重装。核邮件正常且其他组不受影响。
+6. 按第 16.6 节在自己的测试组上试一遍 Meridian：标记端口、签发密钥、真的调用一次、看当前订阅。不打算给用户开 Meridian 的话，只看页面写的「还没有开」对不对。
+7. `claudam-deploy portal-pilot --off` 撤掉名单并重启，测试建号的待办随重启清掉（它们只在内存里）。确认重启后注册仍关闭、原链接不能用于建号、已建账号仍能登录。完成 06 第 6 节确认后，最后一步才在管理端开放注册。演练失败时保持关闭。
+
+### 16.4 平时
+
+| 事 | 怎么做 |
+|---|---|
+| 有人申请 | 总览和侧边栏有待批数。批准就是开通一组，会用掉一个代理；先看还能放几组 |
+| 把已有的组分给用户 | 组详情「归属」。**还没有归属的**直接生效，磁盘和登录密钥原样归他：只用于给一直在用这一组的人补上账号；要给另一个人，先重装、重新生成登录密钥 |
+| 把一个用户的组转给另一个人，或收回 | 组详情「归属」选新用户或「解除」。提交后原来的公钥当即撤销、服务端口全关，双方在用户端都看不到；再点「重装工作 VM」，重装好了自动完成交接（05 第 2.8 节）。盘上的东西会没有，先告诉原来的用户 |
+| 停用一个人 | 用户页点停用。他当即登录不了，名下各组的 Meridian 入口停着、密钥全部作废。环境照常运行，SSH 要断开须另外撤销公钥。恢复账号后入口跟着恢复，密钥由他重新签发 |
+| 有人说登不进来 | 查审计、走找回密码。邮箱也丢失时先核实身份。新账号属于跨用户交接，先告知数据清理影响，不能直接把原磁盘和密钥交给新账号 |
+| 突然很多注册或邮件 | 系统页暂停注册，已有的用户不受影响。`CP_MAIL_LIMIT_REACHED` 是当天的邮件到了上限 |
+| 邮件发不出去 | `CP_MAIL_FAILED` 的 `details` 只看状态码和固定分类；系统页点「测试」 |
+| 收到举报，说某个网址是假登录页或有害 | 马上关掉那一组的那个端口，停用用户，再查。浏览器把域名标成危险后，用户端和管理界面都会受影响，去 Google Search Console 申请复查；这期间管理走应急入口 |
+
+### 16.5 关掉
+
+只是不想要新用户：暂停注册。整个关掉：`claudam-deploy portal-off` 去掉 `control.env` 里 `CLAUDAM_USER_` 开头的几行和演练名单，主域名回到「还没开放」，重启两者；账号和归属都留着，环境照常跑，用户用 SSH 照常能进。已经签发的 Meridian 密钥照常能用，要停掉某一组，在组详情里停掉它的 Meridian 入口。用户端开着时，升级或退回到没有用户端页面的版本会被拒：先关掉它。
+
+### 16.6 给一组开 Meridian，和出事怎么办
+
+都在管理界面的组详情「服务」里做。
+
+**开。**
+
+1. 这一组能开服务端口（第 15.4 节），已经归属某位用户。
+2. 「改服务端口」加一行 3456，勾「Meridian」，输入组编号。一两分钟后写「已生效」。
+3. 告诉用户：Meridian 在工作 VM 里用 `MERIDIAN_HOST=0.0.0.0 meridian` 起，不设 `MERIDIAN_API_KEY`；密钥自己在用户端的「API 密钥」页创建。
+
+**第一次用真的 Meridian 试**（R18，用你自己的测试组，不动在用的组）：创建一把密钥，在自己电脑上设 `ANTHROPIC_BASE_URL`（页面上的接入地址）和 `ANTHROPIC_AUTH_TOKEN`（密钥）跑一次 Claude Code；换一个错的密钥应当被拒；轮换之后旧的应当被拒；从外面打开 `/profiles` 应当是 404；「当前订阅」和 VM 里看到的一致。记下 Meridian 的版本。
+
+| 现象 | 看哪里、怎么办 |
+|---|---|
+| 401，`invalid x-api-key` | 密钥不对、删了、轮换过，或者没带。请用户在页面上重新查看或轮换 |
+| 401，别的话 | 是 Meridian 自己回的：它设了 `MERIDIAN_API_KEY`（去掉它），或者里面的 Claude 账号要重新登录 |
+| 404，`path_not_open` | 这个路径不开放。只有 13 第 3 节列的模型接口能从外面调 |
+| 404，`not_found` | 端口没开、入口停着，或者名字写错 |
+| 503，`upstream_unreachable` | VM 关着，Meridian 没在跑，或者只听了 `127.0.0.1` |
+| 用户说密钥泄露了 | 让他轮换那一把，当即生效。来不及的话先在组详情停掉入口，处理完再恢复 |
+| 「当前订阅」读不到 | 同 401、503 两行；没登录账号时页面会写没登录 |
+| 从备份恢复或接管之后 | 用户的密钥全部没了，请他们重新创建。没标成 Meridian 的服务端口都停着（回 404）：逐组打开「改服务端口」，是 Meridian 的勾上，不是的选「照旧打开」 |
+| 退回到没有这个功能的版本 | 先关掉各组的 Meridian 端口。旧版不认识这个标记，会把它当普通端口放行 |
 
 ## 变更记录
 
@@ -976,3 +1098,29 @@ make host-deploy VERSION=<版本>
 2026-12-22：第 13.1 节：`claudam-web` 的内存上限 M13 起是 1G（08 第 5.20 条）。
 
 2026-12-22：M13 的代码写完，第 9.3、13、15 节去掉「还没实现」。第 15.3 节按做出来的写：`services-cert` 不连宿主机、可以重跑；`services-on` 先核对再换文件，不过就什么都没动；`services-check` 从哪里解析、从哪里连。改正一处：源站证书的私钥不在控制面的备份里（部署器不送 `services/`），宿主机重装之后要再跑 `services-on`。第 9.3 节写明收明文的那一行的格式。
+
+2026-12-23：第 12.2 节补一句：从外面用浏览器打开 Meridian 的页面要 1.99.0 以上。
+
+2026-12-24：加第 16 节用户端（M14）：要准备的、管理界面搬到 `admin.`、打开、平时、关掉。都还没做，第 13.4 节的规矩现在不变。
+
+2026-12-25：第 16 节改为受限演练后才开放注册，移除首期用户重装步骤，补交接、冻结、恢复和 Meridian 实测。
+
+2026-12-25：第二轮审查。第 16.4 节分开「第一次分配」和「转给另一个人」的做法。
+
+2026-12-25：第 16.3 节写明演练名单的写法（M14-05）。
+
+2026-12-25：第 13 节加 `ADMIN_DOMAIN` 和 `move-admin`，第 13.7 节写明升级不换界面的名字、退回不成时 `control.env` 也改回来；第 16.2 节写成部署器实际的步骤（M14-12）。真机上还没搬。
+
+2026-12-25：第 13 节加 `USER_CONTACT` 和 `portal-check`、`portal-on`、`portal-off`、`portal-pilot`，第 13.1 节加 `/etc/claudam/pilot-emails`；第 16.3、16.5 节改成部署器实际的步骤（M14-09）。真机上还没做。
+
+2026-12-25：第 16 节开头改成现在的情况；第 16.3、16.5 节补部署器什么时候拒绝。
+
+2026-12-25：第 16.1 节：Meridian 密钥不再另要合规的结论（08 第 1.24 条）。
+
+2026-12-25：第 15.4 节两种错误从 502 改成 503；第 4、8 节写明抄走恢复密钥后清日志；第 16.3 节先只开邮箱注册；第 16.6 节标明待重写。
+
+2026-12-26：第 16.6 节按 13 的新做法重写：在组详情里标记端口，出事怎么办；第 3.1 节加一步放开服务端口。
+
+2026-12-26：第 9.3 节的租户说明加标成 Meridian 的端口怎么写；第 12.2 节指到第 16.6 节。
+
+2026-12-26：第 13.6 节，数据库的包装到一半断了时，dpkg 标了要重装的新包由部署器重装。

@@ -1,0 +1,15 @@
+# The main domain once the user portal is open (12 §2.1, 09 §16.3):
+# claudam-deploy portal-on sets CLAUDAM_MAIN_SITE=portal, and
+# CLAUDAM_USER_ORIGIN for claudam-control, in the same file. The site is
+# (portal) in site.caddy.
+{$CLAUDAM_MAIN_DOMAIN} {
+	import certificate
+	# The web admin's session cookie from when it was here (main-closed.caddy
+	# has the same). Not on answers of the API, which set cookies themselves.
+	@old {
+		not path /api/*
+		header_regexp Cookie (^|;\s*)__Host-claudam_session=
+	}
+	header @old Set-Cookie "__Host-claudam_session=; Path=/; Secure; SameSite=Strict; Max-Age=0"
+	import portal 127.0.0.1:7080 /opt/claudam/current/portal
+}

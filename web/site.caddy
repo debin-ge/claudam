@@ -1,9 +1,10 @@
-# The web admin's site, shared by its two entry files (11 §2.1, §4.3):
-# web/admin/Caddyfile (the web container under Compose) and
-# deploy/host/Caddyfile (claudam-web on the host). Each entry file imports
-# this file from its own directory and then, inside its site block:
+# The web admin's site and the user portal's, shared by their entry files
+# (11 §2.1, §4.3; 12 §2.1): web/Caddyfile (the web container under Compose)
+# and deploy/host/ (claudam-web on the host). Each entry file imports this
+# file and then, inside a site block, one of
 #
-#   import site <upstream> <static root>
+#   import site <upstream> <static root>      the web admin
+#   import portal <upstream> <static root>    the user portal
 #
 # and defines the snippet (transport) before that site block: the headers
 # its own transport adds to every response (HSTS on the host; nothing under
@@ -25,11 +26,29 @@
 		output stdout
 		format json
 	}
+	import pages {args[0]} {args[1]}
+}
 
+(portal) {
+	# The same without the query: Google sends the browser back with its
+	# authorization code there (12 §2.1). A client that follows the answer
+	# may name that address as the Referer.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>uri regexp \?.* ""
+			request>headers>Referer delete
+		}
+	}
+	import pages {args[0]} {args[1]}
+}
+
+(pages) {
 	import transport
 
 	# The browser's Host header goes through as it is; claudam-control tells
-	# its local and public names apart by it (03 §4.1).
+	# its local and public names and the portal's apart by it (03 §4.1, §4.12).
 	handle /api/* {
 		reverse_proxy {args[0]}
 	}

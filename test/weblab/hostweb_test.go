@@ -24,6 +24,8 @@ const (
 	// domain is the host's web admin domain in the lab (a placeholder,
 	// CLAUDE.md "真机").
 	domain = "claudam.example"
+	// adminDomain is the web admin's name after the move (11 §2.4).
+	adminDomain = "admin." + domain
 	// The images the host's Caddy is checked with: the web image's Caddy
 	// (the release package ships the same version, 08 §2.17), and Pebble.
 	caddyImage  = "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
@@ -51,19 +53,21 @@ const pebbleConfig = `{"pebble": {
 // runHostWeb starts Caddy as claudam-web runs it on the host: not root,
 // nothing but its state writable, no capabilities. CLAUDAM_ACME_CA and
 // SSL_CERT_FILE point it at Pebble; nothing else differs from the host.
-// extra are more docker arguments (services_test.go).
-func runHostWeb(t *testing.T, dir string, extra ...string) {
+// webAdmin is the web admin's name; extra are more docker arguments
+// (services_test.go).
+func runHostWeb(t *testing.T, dir, webAdmin string, extra ...string) {
 	t.Helper()
 	args := append([]string{"run", "-d", "--name", project + "-hostweb", "--network", "container:" + project + "-claudam-control-1",
 		"--user", "10002:10002", "--read-only",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"-e", "CLAUDAM_PUBLIC_HOSTS=" + domain,
+		"-e", "CLAUDAM_PUBLIC_HOSTS=" + webAdmin,
 		"-e", "CLAUDAM_ACME_CA=https://pebble:14000/dir",
 		"-e", "SSL_CERT_FILE=/pebble/minica.pem",
 		"-e", "XDG_DATA_HOME=/var/lib/claudam-web", "-e", "XDG_CONFIG_HOME=/var/lib/claudam-web",
 		"-v", filepath.Join(dir, "state") + ":/var/lib/claudam-web",
 		"-v", filepath.Join(dir, "host") + ":/opt/claudam/current/host:ro",
 		"-v", filepath.Join(dir, "web") + ":/opt/claudam/current/web:ro",
+		"-v", filepath.Join(dir, "portal") + ":/opt/claudam/current/portal:ro",
 		"-v", filepath.Join(dir, "pebble", "minica.pem") + ":/pebble/minica.pem:ro"}, extra...)
 	args = append(args, "--entrypoint", "caddy", caddyImage,
 		"run", "--config", "/opt/claudam/current/host/Caddyfile", "--adapter", "caddyfile")
@@ -89,8 +93,8 @@ func hostWeb(t *testing.T, l *lab, admin string, op *operator, tn *tenant) {
 	if err := os.Chmod(filepath.Join(dir, "state"), 0o777); err != nil { //nolint:gosec // a temporary directory
 		t.Fatal(err)
 	}
-	for src, dst := range map[string]string{"deploy/host/Caddyfile": "host/Caddyfile", "web/admin/site.caddy": "host/site.caddy",
-		"deploy/host/services.caddy": "host/services.caddy", "deploy/host/cloudflare-ips.caddy": "host/cloudflare-ips.caddy"} {
+	for src, dst := range map[string]string{"deploy/host/Caddyfile": "host/Caddyfile", "web/site.caddy": "host/site.caddy",
+		"deploy/host/main-closed.caddy": "host/main-closed.caddy", "deploy/host/main-portal.caddy": "host/main-portal.caddy", "deploy/host/services.caddy": "host/services.caddy", "deploy/host/cloudflare-ips.caddy": "host/cloudflare-ips.caddy"} {
 		b, err := os.ReadFile(filepath.Join(l.root, src))
 		if err != nil {
 			t.Fatal(err)
@@ -102,9 +106,10 @@ func hostWeb(t *testing.T, l *lab, admin string, op *operator, tn *tenant) {
 	if err := os.WriteFile(filepath.Join(dir, "pebble", "config.json"), []byte(pebbleConfig), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The page as built into the web image; Pebble's root for its own API.
+	// The pages as built into the web image; Pebble's root for its own API.
 	for _, c := range []struct{ image, src, dst string }{
-		{"claudam-web:" + version, "/srv", filepath.Join(dir, "web")},
+		{"claudam-web:" + version, "/srv/admin", filepath.Join(dir, "web")},
+		{"claudam-web:" + version, "/srv/portal", filepath.Join(dir, "portal")},
 		{pebbleImage, "/test/certs/pebble.minica.pem", filepath.Join(dir, "pebble", "minica.pem")},
 	} {
 		id, err := docker("create", c.image)
@@ -136,7 +141,7 @@ func hostWeb(t *testing.T, l *lab, admin string, op *operator, tn *tenant) {
 	// Without /etc/claudam-web and CLAUDAM_SERVICE_DOMAIN: the work VM
 	// services are off, and everything here is as before M13 (06 M13
 	// "功能没打开").
-	runHostWeb(t, dir)
+	runHostWeb(t, dir, domain)
 
 	// Pebble's root this run, from its management API.
 	var roots *x509.CertPool

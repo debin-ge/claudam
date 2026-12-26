@@ -1,0 +1,14 @@
+dev.sh
+**/node_modules
+**/dist
+**/dist-preview
+**/e2e
+**/src/fixtures
+**/playwright.config.ts
+**/test-results
+**/playwright-report
+**/*.test.ts
+**/*.test.tsx
+**/*.tsbuildinfo
+tenant/preview
+tenant/preview.html

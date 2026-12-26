@@ -4,13 +4,19 @@
 // objects.githubusercontent.com on 443 with a lab CA, serving the release
 // packages built on this computer the way GitHub serves release assets (a
 // redirect from github.com to the asset host). Faults come from files in
-// -ctl: "truncate" makes the next package download stop halfway.
+// -ctl: "truncate" makes the next package download stop halfway. For
+// portal-check it is also oauth2.googleapis.com, which answers 404, and an
+// SMTP server that only greets: TLS on 465, STARTTLS on 587.
 package main
 
 import (
+	"bufio"
+	"crypto/tls"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -70,6 +76,56 @@ func main() {
 			http.NotFound(w, r)
 		}
 	})
-	fmt.Println("fakegh listening on :443")
+	pair, err := tls.LoadX509KeyPair(*cert, *key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	conf := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	go smtp(":465", conf, true)
+	go smtp(":587", conf, false)
+	fmt.Println("fakegh listening on :443, :465 and :587")
 	log.Fatal(http.ListenAndServeTLS(":443", *cert, *key, h))
+}
+
+// smtp greets and offers STARTTLS, and does the handshake; it takes no mail.
+func smtp(addr string, conf *tls.Config, fromTheStart bool) {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			log.Fatal(err)
+		}
+		go func() {
+			defer c.Close()
+			if fromTheStart {
+				c = tls.Server(c, conf)
+			}
+			fmt.Fprint(c, "220 hostlab ESMTP\r\n")
+			in := bufio.NewScanner(c)
+			for in.Scan() {
+				word, _, _ := strings.Cut(strings.ToUpper(in.Text()), " ")
+				log.Printf("smtp%s %s", addr, word)
+				switch word {
+				case "EHLO":
+					fmt.Fprint(c, "250-hostlab\r\n250 STARTTLS\r\n")
+				case "STARTTLS":
+					fmt.Fprint(c, "220 go ahead\r\n")
+					// As a real server: wait for the client to go, then
+					// close the TLS connection properly.
+					s := tls.Server(c, conf)
+					_, _ = io.Copy(io.Discard, s)
+					_ = s.Close()
+					return
+				case "QUIT":
+					fmt.Fprint(c, "221 bye\r\n")
+					return
+				default:
+					fmt.Fprint(c, "502 no\r\n")
+				}
+			}
+		}()
+	}
 }

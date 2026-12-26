@@ -7,9 +7,10 @@
 #   VERSION
 #   bin/claudam-control  bin/caddy
 #   agents/<version>/claudam-agent
-#   web/                 the built pages
-#   host/                Caddyfile, site.caddy, services.caddy,
-#                        cloudflare-ips.caddy, the two units, the
+#   web/                 the web admin's pages
+#   portal/              the user portal's
+#   host/                Caddyfile, site.caddy, main-closed.caddy,
+#                        main-portal.caddy, services.caddy, cloudflare-ips.caddy, the two units, the
 #                        PostgreSQL files, control.env (deploy/host/)
 set -eu
 
@@ -58,8 +59,9 @@ fi
 tar -xzf "$tgz" -C "$stage/bin" caddy
 
 cp -R /work/web "$stage/web"
-cp deploy/host/Caddyfile deploy/host/services.caddy deploy/host/cloudflare-ips.caddy \
-	web/admin/site.caddy deploy/host/claudam-control.service \
+cp -R /work/portal "$stage/portal"
+cp deploy/host/Caddyfile deploy/host/main-closed.caddy deploy/host/main-portal.caddy deploy/host/services.caddy deploy/host/cloudflare-ips.caddy \
+	web/site.caddy deploy/host/claudam-control.service \
 	deploy/host/claudam-web.service deploy/host/postgresql-memory.conf deploy/host/control.env "$stage/host/"
 cp deploy/host/postgresql/claudam.conf deploy/host/postgresql/pg_hba.conf \
 	deploy/host/postgresql/pg_ident.conf "$stage/host/postgresql/"

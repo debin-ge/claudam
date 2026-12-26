@@ -53,6 +53,7 @@ type Env struct {
 	APChanged    map[string]int
 
 	mu    sync.Mutex
+	wall  bool
 	now   time.Time
 	seq   map[string]int64
 	kicks map[string]int
@@ -90,8 +91,21 @@ func New(t testing.TB, maxSwaps, breaker int) *Env {
 	return e
 }
 
+// Attach completes e, which has the parts of a control plane the test
+// assembled itself (DB, Keys, Vault, Sched, Tenants, Status, AccessPoints),
+// so that the helpers here play its hosts. The time is the real one, and
+// Advance does nothing.
+func Attach(t testing.TB, e *Env) *Env {
+	e.T, e.Ctx, e.wall = t, context.Background(), true
+	e.seq, e.kicks, e.APChanged = map[string]int64{}, map[string]int{}, map[string]int{}
+	return e
+}
+
 // Now is the environment's wall clock.
 func (e *Env) Now() time.Time {
+	if e.wall {
+		return time.Now()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.now
@@ -227,6 +241,8 @@ type Report struct {
 	ProxyVerified *resources.Condition
 	// FailedStep is a step condition False with this reason.
 	FailedStep string
+	// Steps are the types of step conditions that are True.
+	Steps []string
 	// Health are health conditions, in the agent's order.
 	Health []resources.Condition
 	// WorkHostKeys are status.work.sshHostKeys; WorkIncarnation is
@@ -277,6 +293,9 @@ func (e *Env) ReportTenant(id string, r Report) {
 	if r.FailedStep != "" {
 		st.Conditions = append(st.Conditions, resources.Condition{Type: resources.CondGatewayCreated, Class: resources.ClassStep,
 			Status: resources.CondFalse, Reason: r.FailedStep, ObservedGeneration: gen})
+	}
+	for _, typ := range r.Steps {
+		st.Conditions = append(st.Conditions, resources.Condition{Type: typ, Class: resources.ClassStep, Status: resources.CondTrue, ObservedGeneration: gen})
 	}
 	for _, c := range r.Health {
 		c.Class, c.ObservedGeneration = resources.ClassHealth, gen
@@ -548,4 +567,45 @@ func (e *Env) WantPhase(id, phase, reason string) tenants.Tenant {
 		e.T.Fatalf("tenant %s is %s/%s, want %s/%s", id, t.Phase, t.PhaseReason, phase, reason)
 	}
 	return t
+}
+
+// AddUser makes an active user of the portal who may have limit tenants,
+// logged in with the session "<id>-s".
+func (e *Env) AddUser(id string, limit int) {
+	e.T.Helper()
+	now := e.Now()
+	u := pg.User{ID: id, Email: id + "@example" + ".com", TermsVersion: "1", TermsAt: now, CreatedAt: now}
+	if err := e.DB.CreateUser(e.Ctx, pg.NewUser{User: u, GoogleSubject: "google-" + id, PilotOnly: true, InPilot: true,
+		Session: pg.UserSession{ID: id + "-s", UserID: id, TokenSHA256: []byte("sha256 of " + id), CreatedAt: now, LastUsedAt: now, VerifiedAt: now, ExpiresAt: now.Add(24 * time.Hour)},
+		Audit:   pg.Audit{Method: "POST", Path: "register", ResultStatus: 201, Actor: pg.Actor(id)}}); err != nil {
+		e.T.Fatal(err)
+	}
+	e.Exec(`UPDATE users SET tenant_limit = $2 WHERE id = $1`, id, limit)
+}
+
+// Request makes a pending request of a user for the items named.
+func (e *Env) Request(id, user string, software ...string) {
+	e.T.Helper()
+	r := pg.EnvRequest{ID: id, Purpose: "what " + user + " wants it for", Software: append([]string{}, software...), CreatedAt: e.Now()}
+	if err := e.DB.SubmitRequest(e.Ctx, pg.NewRequest{Request: r, UserID: user, Session: user + "-s", Audit: pg.Audit{Method: "POST", Path: "requests", ResultStatus: 201, Actor: pg.Actor(user)}}); err != nil {
+		e.T.Fatal(err)
+	}
+}
+
+// Exec runs one statement.
+func (e *Env) Exec(sql string, args ...any) {
+	e.T.Helper()
+	if _, err := e.DB.Pool.Exec(e.Ctx, sql, args...); err != nil {
+		e.T.Fatal(err)
+	}
+}
+
+// Count runs a query for one number.
+func (e *Env) Count(sql string, args ...any) int {
+	e.T.Helper()
+	var n int
+	if err := e.DB.Pool.QueryRow(e.Ctx, sql, args...).Scan(&n); err != nil {
+		e.T.Fatal(err)
+	}
+	return n
 }

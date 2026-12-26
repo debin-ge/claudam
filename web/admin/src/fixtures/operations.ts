@@ -5,11 +5,12 @@ import { NOW, ago, fakeSha } from "./build";
 import type { Reply } from "./common";
 import { hostile, ok } from "./common";
 import { hostSpec } from "./hosts";
+import { portalTier1, portalTier2 } from "./portal";
 import { proxies } from "./proxies";
 import { secondBatch } from "./secondbatch";
 import { softwareFull, withoutScript } from "./software";
 import { backupRemoteChanged, events, remoteTestOK, whoami } from "./system";
-import { readyWithKey } from "./tenants";
+import { readyWithKey, withMeridian } from "./tenants";
 
 export const actionRef: ActionRef = { actionId: "act-0001", state: "Pending" };
 export const actionAt = (state: string, result: unknown = null): ActionRecord => ({
@@ -45,6 +46,7 @@ export const tier1: Record<string, Reply | Reply[]> = {
   "PATCH /api/v1/proxies/100": ok({ id: 100, state: "Disabled" }),
   "PATCH /api/v1/proxies/103": ok({ id: 103, state: "Free" }),
   ...second.tier1,
+  ...portalTier1,
   // Install items of a tenant not scheduled yet: no generation.
   "PATCH /api/v1/tenants/sWunsc": ok({ generation: null }),
 };
@@ -67,6 +69,10 @@ export const tier2: Record<string, Reply | Reply[]> = {
   "PUT /api/v1/tenants/aB3xQ9/services": ok({ generation: 5, services: readyWithKey.services }),
   "PUT /api/v1/tenants/sVpLnA/services": ok({ generation: 6, services: { ports: [], blocked: null, plainHttpAvailable: true } }),
   "PUT /api/v1/tenants/sVaGtD/services": ok({ generation: 4, services: { ports: [], blocked: { reason: "AgentTooOld" }, plainHttpAvailable: false } }),
+  "PUT /api/v1/tenants/sVmErD/services": ok({ generation: 5, services: withMeridian.services }),
+  "PUT /api/v1/tenants/sVhElD/services": ok({ generation: 4, services: withMeridian.services }),
+  "PUT /api/v1/tenants/sVmErD/meridian/frozen": ok({ services: withMeridian.services }),
+  "PUT /api/v1/tenants/sVmFrZ/meridian/frozen": ok({ services: withMeridian.services }),
   "DELETE /api/v1/tenants/aB3xQ9?confirm=aB3xQ9": ok({ id: "aB3xQ9", phase: "PendingDeletion", deleteAfter: ago(-24 * 60) }),
   "DELETE /api/v1/tenants/aB3xQ9?confirm=aB3xQ9&grace=0": ok({ id: "aB3xQ9", phase: "Deleting", deleteAfter: NOW }),
   "DELETE /api/v1/tenants/aB3xQ9/access-key": { status: 204 },
@@ -86,6 +92,7 @@ export const tier2: Record<string, Reply | Reply[]> = {
   "PUT /api/v1/system/backup-remote": ok(backupRemoteChanged),
   "POST /api/v1/system/backup-remote/test": ok(remoteTestOK),
   "DELETE /api/v1/system/backup-remote?confirm=backup-remote": { status: 200 },
+  ...portalTier2,
 };
 
 /** Every third-tier change answering as claudam-control does when it takes it (11 §6). */

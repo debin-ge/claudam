@@ -607,7 +607,7 @@ force: false                      # 为真时忽略失败名单
 
 两边共用的通用错误码（不针对某个资源的规则）：`NotFound`（404，对象不存在）、`Unavailable`（503，agent 正在启动或切换，带 `Retry-After`）、`Internal`（500，内部错误，细节只进日志）、`NotDeletable`（409，资源的阶段不允许删除，见 03 第 2.2 节）、`NotInTrial`（409，确认升级时不在试用期或版本对不上，见 03 第 2.7 节）。claudam-control 对你的接口另用：`Unauthorized`（401，管理令牌缺失或不对；M9 起也指会话令牌查不到、过期、已撤销或换过管理令牌）、`Forbidden`（403，`Host` 头不在允许的值里；M9 起也指会话令牌调了没对会话放开的接口，`details.reason` 为 `NotOpenToSessions` 或 `ReadScope`，11 第 3.1 节）、`ConfirmationRequired`（400，破坏性操作缺 `confirm` 或值不是对象的名字）、`Conflict`（409，与当前状态冲突，`details.reason` 写明，例如宿主机还有组、指纹对不上）。
 
-claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对不上，全局只读）、`HostWriteBlocked`（某台宿主机对账冲突后停止了写入）、`IdempotencyKeyReused`（同一个幂等键而请求内容不同）。管理界面另用两个（M9）：`RateLimited`（429，连续出示错误的令牌登录后，一段时间内拒绝出示错误令牌的登录，带 `Retry-After`；出示对的令牌不受影响，11 第 3.6 节）；`PreconditionFailed`（412，`If-Match` 和对象现在的版本号不同，`details` 带现在的版本号；现在只有 `PATCH /hosts/{h}/config` 收这个头，03 第 4.9 节）。`AgentTooOld` 不是错误码，是宿主机不可调度的一种原因；带安装项的组没有修订号够的宿主机时，它也是这一组 `Unschedulable` 的原因，`PATCH`、`reset-work` 被挡时出现在 `Conflict` 的 `details.reason` 里（03 第 4.6 节）。
+claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对不上，全局只读）、`HostWriteBlocked`（某台宿主机对账冲突后停止了写入）、`IdempotencyKeyReused`（同一个幂等键而请求内容不同）。管理界面另用两个（M9）：`RateLimited`（429，连续出示错误的令牌登录后，一段时间内拒绝出示错误令牌的登录，带 `Retry-After`；出示对的令牌不受影响，11 第 3.6 节）；`PreconditionFailed`（412，`If-Match` 和对象现在的版本号不同，`details` 带现在的版本号；见 03 第 4.9 节）。`AgentTooOld` 不是错误码，是宿主机不可调度的一种原因；带安装项的组没有修订号够的宿主机时，它也是这一组 `Unschedulable` 的原因，`PATCH`、`reset-work` 被挡时出现在 `Conflict` 的 `details.reason` 里（03 第 4.6 节）。
 
 开放服务端口（M13，`PUT /tenants/{id}/services`，03 第 4.6 节）被挡时都是 409 `Conflict`，`details.reason` 取：
 
@@ -619,9 +619,33 @@ claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对
 | `GatewayTemplateTooOld` | 这一组的网关克隆自配方 4 以前的模板；`details.template` 写明是哪个 | 先用新模板重建网关 |
 | `PlainHttpUnavailable` | 这次有端口把 `plainHttp` 改成真（或新开就带着它），而宿主机没放行 80 | 先开 80（09 第 15 节），或者改回只收 HTTPS |
 
+Meridian 端口另有两个（M14，03 第 4.6 节）：`MeridianPort`，想把标了的端口改回普通端口；`NoMeridianPort`，这一组没有标成 Meridian 的端口，停不了也恢复不了。
+
 已清除、在待删除或正在删除的组照别的接口一样回 409 `Conflict`。按上表的次序判断，先中先停。只关端口、不开新的时不受这张表限制（03 第 4.6 节）。
 
-服务网址上平台自己回的错误不用上面的格式，另有三个代码（`not_found`、`upstream_unreachable`、`route_unavailable`，03 第 4.11 节）：那是给租户的客户端看的。
+用户端（M14，03 第 4.12 节）用的也是上面的通用错误码，不加新的；分得更细的写在 `details.reason`：
+
+| 状态码和错误码 | `details.reason` | 何时 |
+|---|---|---|
+| 401 `Unauthorized` | `WrongCredential` | 重新验证时密码或验证码不对。会话还在；没带这个原因的 401 是没登录或会话已失效，页面据此决定是提示重填还是回登录页 |
+| 403 `Forbidden` | `ReauthRequired` | 10 分钟内没有验证过（和管理端同一个拼写） |
+| 403 `Forbidden` | `ViewOnly` | 这一样操作前期不开放给用户：开关机、重装、改服务端口（12 第 7 节） |
+| 403 `Forbidden` | `OriginMismatch` | 改动请求的 `Origin` 不是用户端的地址，或者没带 |
+| 403 `Forbidden` | `AccountDisabled` | 账号停用了。只在登录凭据对了之后才说 |
+| 403 `Forbidden` | `TermsNotAccepted` | 条款换了版本，还没重新同意 |
+| 409 `Conflict` | `RegistrationClosed` | 暂停注册 |
+| 409 `Conflict` | `RequestPending`、`TenantLimitReached` | 已有一个待批的申请；到了组数上限 |
+| 409 `Conflict` | `AlreadyDecided` | 申请已经批准、拒绝或撤回（管理接口也用） |
+| 409 `Conflict` | `LastLoginMethod`、`IdentityInUse` | 解绑之后就没有登录方式了；这个 Google 账号绑着别的用户 |
+| 409 `Conflict` | `OwnsTenants` | 注销或删除用户时名下还有组（`Deleted`、`Purged` 的不算），或有待批的申请 |
+| 409 `Conflict` | `NotAvailable` | 现在做不了（服务端口被上一张表挡住、组不在能做的阶段）；真正的原因不给用户 |
+| 409 `Conflict` | `KeyLimitReached` | 这个 Meridian 已经有 10 把密钥 |
+| 409 `Conflict` | `OwnershipPending` | 尚未完成交接，不能指派给新用户或恢复入口 |
+| 409 `Conflict` | `UserDisabled` | 管理员批准申请或指派时目标用户已停用 |
+| 503 `Unavailable` | `MeridianUnavailable` | 读不到这一组的 Meridian：没有能用的入口、没起来、回答不对 |
+| 429 `RateLimited` | `ResetLimit` | 重装的次数到了，带 `Retry-After` |
+
+服务网址上平台自己回的错误不用上面的格式，另有五个代码（`not_found`、`path_not_open`、`invalid_key`、`upstream_unreachable`、`route_unavailable`，03 第 4.11 节）：那是给租户的客户端看的。
 
 《04-dataplane.md》第 6.5 节里自检各项的 `detail` 取值只在 `claudam-gw` 的输出里用，不是条件的原因码。
 
@@ -684,7 +708,7 @@ details: {}
 | `RESOURCE_REJECTED` | Warning | 下发被拒；`details.code` |
 | `INVARIANT_VIOLATION` | Critical | 下发的声明违反底线被拒收（和 `RESOURCE_REJECTED` 各记一条），`details` 带第几条（`invariant`）和错误信息；数据密钥换了、本地密钥作废时也记一条（05 第 3.5 节）。宿主机动作因第 11 条被拒（间隔不够、手上有事）是这条底线平常的用法，控制面事先不查，只记 `ACTION_REJECTED` |
 
-控制面自己产生的事件用 `CP_` 前缀：`CP_HOST_OFFLINE`、`CP_HOST_ONLINE`、`CP_RECONCILE_CONFLICT`、`CP_PROXY_MARKED_BAD`、`CP_PROXY_SWAP_SUSPENDED`、`CP_TENANT_UNSCHEDULABLE`、`CP_TENANT_SOFTWARE_SKIPPED`（Warning，调度时跳过了这一组选的、已经被删掉的安装项，`details.skipped` 列出名字，03 第 3.2 节）、`CP_BACKUP_DONE`、`CP_BACKUP_FAILED`、`CP_BACKUP_UPLOADED`（Info，`details` 带对象名和大小）、`CP_BACKUP_UPLOAD_FAILED`（Critical，`details` 带对象名和错误码；连着失败只记第一次）、`CP_EPOCH_MISMATCH`（Critical：启动时数据库和密钥目录的代际号对不上，或 agent 拒绝了这个控制面，`details` 带宿主机、错误码、agent 的代际号）、`CP_AGENT_STORE_CHANGED`、`CP_CERT_RENEWED`、`CP_HOST_ENROLLED`（Info，`details` 带预检报告）、`CP_HOST_ENROLL_FAILED`（Warning，`details` 带失败的步骤和预检报告）、`CP_AGENT_REINSTALLED`（Info，`details` 带装上的版本和两个选项）。`CP_HOST_LAYOUT_MIGRATED`（Info，宿主机上的布局迁到了新名字，`details` 带改了东西的步骤和新 agent 的 `/v1/info` 摘要）、`CP_HOST_LAYOUT_MIGRATION_FAILED`（Warning，迁移停在某一步，`details` 带步骤、错误、退没退回、退回后旧 agent 答没答；没退回或旧 agent 不答时为 Critical），04 第 15.5 节。agent 的 `CONTROLLER_TAKEOVER` 进控制面时，`details` 里补上 `epochLabel`、`previousEpochLabel`、`CP_FIREWALL_VERIFY_FAILED`（Warning，防火墙事务的外部验证有一项不过，`details` 写明是哪一项；不确认，等 agent 回退）、`CP_FIREWALL_GAVE_UP`（Critical，事务回退后自动再试的那一次也没成，停下等你处理）。`CP_TAKEOVER_DONE`（Warning，一次接管做完，`details` 是接管的返回；有暂不下发或冲突的资源时为 Critical）、`CP_HOST_TAKEN_OVER`（Info，一台离线时没接管上的宿主机连上后补做完，`details` 同一台宿主机的那一段）。`CP_AGENT_UPGRADED`（Info，升级确认成功，`details` 带版本和指纹）、`CP_AGENT_UPGRADE_FAILED`（Critical，`details` 带版本、指纹和原因：`ReleaseRejected` 的原因、`RolledBack`、`NoAnswer`）。`CP_PROBE_TRIAL_DONE`（Info，预检试写跑完且没有残留，`details` 是试写报告；报告里某项为 `Fail` 是对 PVE 行为的结论，不算试写失败）、`CP_PROBE_TRIAL_FAILED`（Warning，没跑完或有残留，`details` 带失败的步骤、错误和能取到的试写报告）。`CP_ACCESS_UNREACHABLE`（Warning，控制面从外面连平台接入点上某一组的公网端口由通过变成不通过，`details` 带宿主机、编号、端口、结论）、`CP_ACCESS_REACHABLE`（Info，恢复），见 03 第 3.2a 节。`CP_LOGIN_FAILED`（Warning，M9：管理界面的登录连续失败、限速生效时记一条，`details` 带连续失败的次数和限速的时长；不是每次失败一条，11 第 3.6 节。2026-12-18 起按来源计，`details` 另带 `source`，一个来源第一次被锁时记一条）。`CP_LOGIN_PAUSED`（Critical，2026-12-18 加：最近一小时内全部来源的登录和重新验证合计错满 50 次，全部暂停 15 分钟，`details` 带失败次数和暂停的时长，03 第 4.9 节）。`CP_LOGIN_OTP_CHANGED`（Warning，2026-12-20 加：登录要不要一次性码改了，开和关都记，`details` 带 `required`、`source`，03 第 4.9 节）。`CP_FIREWALL_CONFIRMED_LOCALLY`（Warning，2026-12-18 加：外部确认关着时防火墙事务只在本机确认，`details` 带事务号和规则摘要；外面连不连得进来没测过，03 第 3.3 节）。
+控制面自己产生的事件用 `CP_` 前缀：`CP_HOST_OFFLINE`、`CP_HOST_ONLINE`、`CP_RECONCILE_CONFLICT`、`CP_PROXY_MARKED_BAD`、`CP_PROXY_SWAP_SUSPENDED`、`CP_TENANT_UNSCHEDULABLE`、`CP_TENANT_SOFTWARE_SKIPPED`（Warning，调度时跳过了这一组选的、已经被删掉的安装项，`details.skipped` 列出名字，03 第 3.2 节）、`CP_BACKUP_DONE`、`CP_BACKUP_FAILED`、`CP_BACKUP_UPLOADED`（Info，`details` 带对象名和大小）、`CP_BACKUP_UPLOAD_FAILED`（Critical，`details` 带对象名和错误码；连着失败只记第一次）、`CP_EPOCH_MISMATCH`（Critical：启动时数据库和密钥目录的代际号对不上，或 agent 拒绝了这个控制面，`details` 带宿主机、错误码、agent 的代际号）、`CP_AGENT_STORE_CHANGED`、`CP_CERT_RENEWED`、`CP_HOST_ENROLLED`（Info，`details` 带预检报告）、`CP_HOST_ENROLL_FAILED`（Warning，`details` 带失败的步骤和预检报告）、`CP_AGENT_REINSTALLED`（Info，`details` 带装上的版本和两个选项）。`CP_HOST_LAYOUT_MIGRATED`（Info，宿主机上的布局迁到了新名字，`details` 带改了东西的步骤和新 agent 的 `/v1/info` 摘要）、`CP_HOST_LAYOUT_MIGRATION_FAILED`（Warning，迁移停在某一步，`details` 带步骤、错误、退没退回、退回后旧 agent 答没答；没退回或旧 agent 不答时为 Critical），04 第 15.5 节。agent 的 `CONTROLLER_TAKEOVER` 进控制面时，`details` 里补上 `epochLabel`、`previousEpochLabel`、`CP_FIREWALL_VERIFY_FAILED`（Warning，防火墙事务的外部验证有一项不过，`details` 写明是哪一项；不确认，等 agent 回退）、`CP_FIREWALL_GAVE_UP`（Critical，事务回退后自动再试的那一次也没成，停下等你处理）。`CP_TAKEOVER_DONE`（Warning，一次接管做完，`details` 是接管的返回；有暂不下发或冲突的资源时为 Critical）、`CP_HOST_TAKEN_OVER`（Info，一台离线时没接管上的宿主机连上后补做完，`details` 同一台宿主机的那一段）。`CP_AGENT_UPGRADED`（Info，升级确认成功，`details` 带版本和指纹）、`CP_AGENT_UPGRADE_FAILED`（Critical，`details` 带版本、指纹和原因：`ReleaseRejected` 的原因、`RolledBack`、`NoAnswer`）。`CP_PROBE_TRIAL_DONE`（Info，预检试写跑完且没有残留，`details` 是试写报告；报告里某项为 `Fail` 是对 PVE 行为的结论，不算试写失败）、`CP_PROBE_TRIAL_FAILED`（Warning，没跑完或有残留，`details` 带失败的步骤、错误和能取到的试写报告）。`CP_ACCESS_UNREACHABLE`（Warning，控制面从外面连平台接入点上某一组的公网端口由通过变成不通过，`details` 带宿主机、编号、端口、结论）、`CP_ACCESS_REACHABLE`（Info，恢复），见 03 第 3.2a 节。`CP_LOGIN_FAILED`（Warning，M9：管理界面的登录连续失败、限速生效时记一条，`details` 带连续失败的次数和限速的时长；不是每次失败一条，11 第 3.6 节。2026-12-18 起按来源计，`details` 另带 `source`，一个来源第一次被锁时记一条）。`CP_LOGIN_PAUSED`（Critical，2026-12-18 加：最近一小时内全部来源的登录和重新验证合计错满 50 次，全部暂停 15 分钟，`details` 带失败次数和暂停的时长，03 第 4.9 节）。`CP_LOGIN_OTP_CHANGED`（Warning，2026-12-20 加：登录要不要一次性码改了，开和关都记，`details` 带 `required`、`source`，03 第 4.9 节）。`CP_FIREWALL_CONFIRMED_LOCALLY`（Warning，2026-12-18 加：外部确认关着时防火墙事务只在本机确认，`details` 带事务号和规则摘要；外面连不连得进来没测过，03 第 3.3 节）。`CP_ENVIRONMENT_REQUESTED`（Info，M14：有用户申请环境，`details` 带申请和用户的标识，不带邮箱）、`CP_USER_SERVICES_BLOCKED`（Warning，M14：用户要开服务端口而做不了，`details.reason` 是第 7.4 节服务端口那张表里的值；同一组同一原因 24 小时记一次）、`CP_MAIL_FAILED`（Warning，M14：给用户的邮件发不出去，`details` 只带 SMTP 数字状态码 `code` 和固定错误分类 `class`，取值见 03 第 4.13 节；连着失败只记第一次）、`CP_MAIL_LIMIT_REACHED`（Warning，M14：当天带链接或验证码的邮件到了全站上限，`details` 带是哪个上限 `limit`（`registration` 或 `total`）和封数 `count`）。用户登录失败不记事件，只记审计：登录页是公开的，记了会把别的事件淹掉。
 
 **步骤事件。** 只在状态变化时记，重新观察仍是做完的、退避中重试的都不记：开通一组记十条 `TENANT_STEP_DONE`（没有安装项的组也是十条，最后一步一进来就算完成），换代理三条，重装工作 VM 四条，重建网关四条；agent 升到带 `WorkSoftwareInstalled` 的版本后，已有的每一组补记这一步的一条；宿主机配置平时没有；迁家族时 `SDNReady`、`PoolsReady`、`ObjectsMigrated` 各一条；agent 升到带 `ObjectsMigrated` 的版本后，每台宿主机补记这一步的一条。事件和步骤状态在同一个本地事务里落盘，进程在中间被杀也不会丢一条或多记一条。模板的步骤不记事件，只有 `TEMPLATE_READY`、`TEMPLATE_FAILED`。
 
@@ -720,6 +744,12 @@ details: {}
 | 安装失败带回的日志 | 最后 1 KiB，滤成可打印的 ASCII | 否 |
 | 开放的服务端口 | 每组至多 8 个，缺省没有；1024 到 65535，除去 1080、2222、5353、7890、7891（第 4.4 节） | 否 |
 | 服务端口的并发 | 每个网关合计 256 个并发连接、每秒 500 个新建（突发 1000），超过的回 RST（04 第 6.1 节；沙箱里定的，07 第 2.35 节） | 否 |
+| 用户端（M14） | 会话空闲 7 天、最长 30 天；重新验证 10 分钟；注册和找回的链接 30 分钟；验证码 10 分钟、错 5 次作废 | 会话的两项可配 |
+| Meridian（M14，13 第 3～6 节） | 每个最多 10 把密钥，名称 1～48 字符；页面 60 秒刷新，同一组至少隔 10 秒才再读；额度满 5 分钟不显示；明文最多显示 60 秒 | 10 把是负责人定的，其余先按设计值做 |
+| 用户的重装 | 每组 24 小时 2 次；每台宿主机每小时至多 1 次来自用户（同时占「删除额度」） | 否 |
+| 用户的组数 | 每人 1；同时一个待批的申请 | 组数由你逐人改 |
+| 给用户的邮件 | 每个收件地址每小时 3 封、每天 10 封；每个来源每小时 10 封；带链接或验证码的全站每天 200 封，其中注册信最多 120 封 | 否 |
+| 密码计算的并发 | 用户端、管理端各一份：同时 2 个，排队至多 8 个、等 5 秒（03 第 4.9 节） | 否 |
 | 平台接入点的巡检 | `claudam-ap status` 每 5 分钟；端口转发每 1 分钟；从宿主机连接入点上每个生效账号的 sshd（各自的端口）每 5 分钟，某个端口连续 2 次不过才让 `SSHReachable` 变假，一次通过就变回真；每个账号的中转核对在写入后做一次，之后每 30 分钟一次 | 否 |
 | 宿主机动作最小间隔 | 重启 30 分钟；软件包升级 60 分钟 | 否 |
 | 宿主机只报告项的阈值 | 固态盘磨损 80%；存储剩余不足 15%；agent 证书剩余不足 30 天；测过的 PVE 版本 `9.3.` 系列 | 否 |
@@ -957,3 +987,15 @@ status:
 2026-12-22：第 5、9 节：服务端口的新建速率从每秒 50 个改成 500 个；什么时候断已有的连接写细（M13 的沙箱核对，07 第 2.35 节）。
 
 2026-12-22：M13 的代码写完，第 3.1 节网关的配方 4 改成现在的；2026-12-21 那一条的「还没实现」作废。
+
+2026-12-24：用户端（M14，08 第 1.19 条）：第 7.4 节加用户端的 `details.reason`；第 8 节加 `CP_ENVIRONMENT_REQUESTED`、`CP_USER_SERVICES_BLOCKED`、`CP_MAIL_FAILED`、`CP_MAIL_LIMIT_REACHED`；第 9 节加五行。资源的字段不变。还没实现。
+
+2026-12-25：第 7.4、9 节补齐 Meridian 绑定、操作核对、交接及时间参数。
+
+2026-12-25：第 9 节密码计算的并发加上管理端那一份，注册信单独设上限。
+
+2026-12-25：第 7.4 节用户端加 `WrongCredential`（M14-04）：不加的话，页面分不出「密码填错了」和「登录已失效」。
+
+2026-12-25：第 8 节写明 `CP_MAIL_FAILED`、`CP_MAIL_LIMIT_REACHED` 的 `details`（M14-05）。
+
+2026-12-26：第 7.4 节按 13 的新做法改 Meridian 的原因码：加 `KeyLimitReached`、`MeridianPort`、`NoMeridianPort`，去掉 `SubscriptionUnavailable`、`OperationPending` 和密钥版本的 412、422；第 9 节改时间参数。

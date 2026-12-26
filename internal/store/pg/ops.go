@@ -778,8 +778,8 @@ type Audit struct {
 	RequestSummary         json.RawMessage
 	ResultStatus           int
 	ErrorCode              *string
-	// Actor is "token" or "session:<id>" (05 §2.5); empty for a failed
-	// login.
+	// Actor is "token", "session:<id>" or, for the portal, "user:<id>"
+	// (05 §2.5); empty for a failed login.
 	Actor string
 	// Source is the request's source address, or "local" on a local Host
 	// name (03 §4.9).
@@ -787,9 +787,20 @@ type Audit struct {
 }
 
 // AddAudit appends an audit record and returns its id.
-func (db *DB) AddAudit(ctx context.Context, a Audit) (int64, error) {
+func (db *DB) AddAudit(ctx context.Context, a Audit) (int64, error) { return addAudit(ctx, db.Pool, a) }
+
+// AddAuditTx appends an audit record in the transaction of the change it
+// records: neither is there without the other (05 §2.7).
+func AddAuditTx(ctx context.Context, tx pgx.Tx, a Audit) error {
+	_, err := addAudit(ctx, tx, a)
+	return err
+}
+
+func addAudit(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, a Audit) (int64, error) {
 	var id int64
-	err := db.Pool.QueryRow(ctx, `INSERT INTO audit_log (method, path, target_kind, target_name, request_digest, request_summary, result_status, error_code, actor, source)
+	err := q.QueryRow(ctx, `INSERT INTO audit_log (method, path, target_kind, target_name, request_digest, request_summary, result_status, error_code, actor, source)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
 		a.Method, a.Path, a.TargetKind, a.TargetName, a.RequestDigest, a.RequestSummary, a.ResultStatus, a.ErrorCode, a.Actor, a.Source).Scan(&id)
 	return id, err

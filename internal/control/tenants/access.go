@@ -442,6 +442,18 @@ func keyRefused(t Tenant) error {
 	return nil
 }
 
+// newKeyRefused also refuses a tenant that is being handed over: a new key
+// is for its next owner to make (05 §2.8).
+func newKeyRefused(t Tenant) error {
+	if err := keyRefused(t); err != nil {
+		return err
+	}
+	if t.Ownership == Transferring {
+		return ownershipPending(t)
+	}
+	return nil
+}
+
 // SetAccessKey registers the tenant's public key (03 §4.6). The same key
 // again changes nothing but its comment; a new key replaces the old one
 // and the host's account list is recomputed in the same transaction,
@@ -449,17 +461,14 @@ func keyRefused(t Tenant) error {
 func (s *Service) SetAccessKey(ctx context.Context, id string, k AccessKey) error {
 	var host string
 	var changed bool
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		t, err := Lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if err := keyRefused(t); err != nil {
-			return err
+	err := s.keyTx(ctx, id, func(tx pgx.Tx, t Tenant) (string, error) {
+		fp := k.Fingerprint()
+		if err := newKeyRefused(t); err != nil {
+			return fp, err
 		}
 		f, err := GetAccessFields(ctx, tx, id)
 		if err != nil {
-			return err
+			return fp, err
 		}
 		var comment *string
 		if k.Comment != "" {
@@ -473,22 +482,22 @@ func (s *Service) SetAccessKey(ctx context.Context, id string, k AccessKey) erro
 				access_key_priv_ct = NULL, access_key_priv_nonce = NULL
 				WHERE id = $1 AND (access_key_comment IS DISTINCT FROM $2 OR access_key_source IS DISTINCT FROM 'registered'
 					OR access_key_priv_ct IS NOT NULL)`, id, comment)
-			return err
+			return fp, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE tenants SET access_key = $2, access_key_comment = $3, access_key_set_at = $4,
 			access_key_source = 'registered', access_key_priv_ct = NULL, access_key_priv_nonce = NULL, updated_at = now() WHERE id = $1`,
 			id, k.Line, comment, s.now().UTC()); err != nil {
-			return err
+			return fp, err
 		}
 		host = t.HostName()
 		if host == "" {
-			return nil // the scheduler generates the host key
+			return fp, nil // the scheduler generates the host key
 		}
 		if _, err := EnsureAccessHostKey(ctx, tx, s.Vault, id); err != nil {
-			return err
+			return fp, err
 		}
 		changed, err = RecomputeAccounts(ctx, tx, s.Vault, host)
-		return err
+		return fp, err
 	})
 	if err == nil && changed {
 		s.kick(host)
@@ -501,25 +510,28 @@ func (s *Service) SetAccessKey(ctx context.Context, id string, k AccessKey) erro
 func (s *Service) ClearAccessKey(ctx context.Context, id string) error {
 	var host string
 	var changed bool
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		t, err := Lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `UPDATE tenants SET access_key = NULL, access_key_comment = NULL, access_key_set_at = NULL,
-			access_key_source = NULL, access_key_priv_ct = NULL, access_key_priv_nonce = NULL, updated_at = now()
-			WHERE id = $1 AND access_key IS NOT NULL`, id)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
+	err := s.keyTx(ctx, id, func(tx pgx.Tx, t Tenant) (string, error) {
+		var err error
 		host = t.HostName()
-		changed, err = RecomputeAccounts(ctx, tx, s.Vault, host)
-		return err
+		changed, err = s.clearAccessKey(ctx, tx, t)
+		return "", err
 	})
 	if err == nil && changed {
 		s.kick(host)
 	}
 	return err
+}
+
+// clearAccessKey drops the key of a locked tenant, with a stored private
+// key, and reports whether the host's account list changed.
+func (s *Service) clearAccessKey(ctx context.Context, tx pgx.Tx, t Tenant) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE tenants SET access_key = NULL, access_key_comment = NULL, access_key_set_at = NULL,
+		access_key_source = NULL, access_key_priv_ct = NULL, access_key_priv_nonce = NULL, updated_at = now()
+		WHERE id = $1 AND access_key IS NOT NULL`, t.ID)
+	if err != nil || tag.RowsAffected() == 0 || t.Host == nil {
+		return false, err
+	}
+	return RecomputeAccounts(ctx, tx, s.Vault, *t.Host)
 }
 
 // ---------- the work VM host key ----------

@@ -160,7 +160,7 @@ func check(args []string) {
 		port80(e1, c1)
 	case "unavailable": // claudam-control down or answering 5xx
 		r := do(c2, "GET", svc("https", "3456", "/echo"), nil, nil)
-		ok(r.code == 502 && r.h.Get("X-Claudam-Error") == "route_unavailable" && json.Valid([]byte(r.body)), args[2], "%d %q %s %v", r.code, r.h.Get("X-Claudam-Error"), r.body, r.err)
+		ok(r.code == 503 && r.h.Get("X-Claudam-Error") == "route_unavailable" && json.Valid([]byte(r.body)), args[2], "%d %q %s %v", r.code, r.h.Get("X-Claudam-Error"), r.body, r.err)
 	case "idle":
 		idle(e1, e2)
 	case "limits":
@@ -201,7 +201,7 @@ func basic(dir string, e1 edge, c1, c2 *http.Client) {
 	for p, why := range map[string]string{"3461": "nobody listens in the VM", "3462": "the gateway drops"} {
 		t := time.Now()
 		r := do(c1, "GET", svc("https", p, "/"), nil, nil)
-		ok(r.code == 502 && r.h.Get("X-Claudam-Error") == "upstream_unreachable" && !strings.Contains(r.body, "10.200"), why, "%d %q after %.1fs %s %v", r.code, r.h.Get("X-Claudam-Error"), time.Since(t).Seconds(), r.body, r.err)
+		ok(r.code == 503 && r.h.Get("X-Claudam-Error") == "upstream_unreachable" && !strings.Contains(r.body, "10.200"), why, "%d %q after %.1fs %s %v", r.code, r.h.Get("X-Claudam-Error"), time.Since(t).Seconds(), r.body, r.err)
 	}
 	r = do(c1, "GET", svc("https", "3456", "/die"), nil, nil)
 	ok(r.err != nil && r.code == 200, "service dies mid-response", "%d, client gets: %s", r.code, short(r.err))
@@ -415,7 +415,7 @@ func upstreams(e1, e2 edge, c1, c2 *http.Client) {
 	wsEcho("WebSocket on an https upstream", e1, svc("https", "3458", "/ws"))
 	wsEcho("WebSocket on an h2c upstream", e1, svc("https", "3460", "/ws"))
 	r := do(c1, "GET", svc("https", "3463", "/echo"), nil, nil)
-	ok(r.code == 502 && r.h.Get("X-Claudam-Error") == "upstream_unreachable", "h2c chosen for an HTTP/1.1 service", "%d %q %v", r.code, r.h.Get("X-Claudam-Error"), r.err)
+	ok(r.code == 503 && r.h.Get("X-Claudam-Error") == "upstream_unreachable", "h2c chosen for an HTTP/1.1 service", "%d %q %v", r.code, r.h.Get("X-Claudam-Error"), r.err)
 }
 
 // port80 is V16.

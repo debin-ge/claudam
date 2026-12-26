@@ -56,6 +56,102 @@ components:
     PageLimit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
     Before: {name: before, in: query, description: The previous page's nextBefore, schema: {type: integer, minimum: 1}}
   schemas:
+    PortalMail:
+      type: object
+      required: [host, port, security, username, passwordSet, from, fromName]
+      properties:
+        host: {type: string}
+        port: {type: integer}
+        security: {type: string, enum: [tls, starttls]}
+        username: {type: string}
+        passwordSet: {type: boolean}
+        from: {type: string}
+        fromName: {type: string}
+    PortalMailInput:
+      type: object
+      additionalProperties: false
+      required: [host, port, security, username, from]
+      properties:
+        host: {type: string}
+        port: {type: integer}
+        security: {type: string, enum: [tls, starttls]}
+        username: {type: string}
+        password: {type: string}
+        from: {type: string}
+        fromName: {type: string}
+    PortalGoogle:
+      type: object
+      required: [clientId, secretSet, redirectUri]
+      properties:
+        clientId: {type: [string, "null"]}
+        secretSet: {type: boolean}
+        redirectUri: {type: [string, "null"], description: "the callback address to register with Google; null while CLAUDAM_USER_ORIGIN is not set"}
+    PortalRegistration:
+      type: object
+      required: [open, pilotEnabled]
+      properties:
+        open: {type: boolean}
+        pilotEnabled: {type: boolean, description: "a restricted trial is running: only listed addresses can make an account"}
+    PortalUserRef:
+      type: [object, "null"]
+      description: A user of the portal, or nobody
+      properties:
+        id: {type: string}
+        email: {type: string, description: Untrusted text}
+    PortalUser:
+      type: object
+      properties:
+        id: {type: string}
+        email: {type: string, description: Untrusted text}
+        hasPassword: {type: boolean}
+        googleLinked: {type: boolean}
+        disabledAt: {type: [string, "null"], format: date-time}
+        tenantLimit: {type: integer, description: How many tenants the user's own requests may bring them to}
+        tenants:
+          type: array
+          description: The user's tenants that are not deleted, ones being taken from them included
+          items: {type: object, properties: {id: {type: string}, phase: {type: string}, ownershipState: {type: string, enum: [Assigned, Transferring]}}}
+        createdAt: {type: string, format: date-time}
+        lastLoginAt: {type: [string, "null"], format: date-time}
+    EnvironmentRequest:
+      type: object
+      properties:
+        id: {type: string}
+        user: {$ref: "#/components/schemas/PortalUserRef"}
+        purpose: {type: string, description: Untrusted text; empty once the user closed the account}
+        software: {type: array, items: {type: string}, description: The install items the user chose}
+        state: {type: string, enum: [Pending, Approved, Rejected, Withdrawn]}
+        reason: {type: string, description: What the operator wrote for the user when rejecting it}
+        tenant: {type: [string, "null"], description: The tenant opened for it}
+        createdAt: {type: string, format: date-time}
+        decidedAt: {type: [string, "null"], format: date-time}
+        decidedBy: {type: string, description: "As the audit log's actor; empty while Pending"}
+    TenantOwnership:
+      type: object
+      description: Who a tenant belongs to, and how far a handover is (05 §2.8)
+      properties:
+        state: {type: string, enum: [Unassigned, Assigned, Transferring]}
+        version: {type: integer, description: Goes up when a handover starts and when the owner changes}
+        startedAt: {type: [string, "null"], format: date-time, description: When the handover started}
+        nextOwner: {$ref: "#/components/schemas/PortalUserRef"}
+        cleanup: {$ref: "#/components/schemas/OwnershipCleanup"}
+    OwnershipCleanup:
+      type: [object, "null"]
+      description: What is left of the old owner; null outside a handover. The tenant changes hands when none is Pending
+      properties:
+        ssh: {type: string, enum: [Done, Pending, NotApplicable], description: The login key is gone from the access point}
+        services: {type: string, enum: [Done, Pending, NotApplicable], description: No port is open to the outside}
+        data: {type: string, enum: [Done, Pending, NotApplicable], description: The work VM was made anew since; that takes the operator's reset-work}
+    Announcement:
+      type: object
+      properties:
+        id: {type: string}
+        title: {type: string}
+        body: {type: string, description: Plain text with line breaks}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: [string, "null"], format: date-time}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
     BackupRemoteInput:
       type: object
       additionalProperties: false
@@ -133,7 +229,7 @@ components:
       properties:
         id: {type: integer}
         at: {type: string, format: date-time}
-        actor: {type: string, description: "token or session:<session id>; empty on records older than sessions"}
+        actor: {type: string, description: "token, session:<session id>, user:<user id> for a user of the portal, or system for what the control plane did by itself; empty on records older than sessions"}
         source: {type: string, description: "The source address, or local on a local name (03 §4.9); empty on records older than M12"}
         method: {type: string}
         path: {type: string}
@@ -356,11 +452,19 @@ components:
         The work VM ports a tenant has open to the outside (03 §4.6), by port. blocked is why no new port can be
         opened now, as PUT would say in details; null when one can, and for a tenant that is PendingDeletion or
         later. plainHttpAvailable: the host accepts port 80 from the outside, so plainHttp can be chosen.
+        meridianKeys is null without a port marked as a Meridian.
       properties:
         ports: {type: array, items: {$ref: "#/components/schemas/TenantServicePort"}}
         blocked:
           oneOf: [{$ref: "#/components/schemas/TenantServicesBlocked"}, {type: "null"}]
         plainHttpAvailable: {type: boolean}
+        meridianKeys: {$ref: "#/components/schemas/MeridianKeyCount"}
+    MeridianKeyCount:
+      type: [object, "null"]
+      description: The keys the owner made for their Meridian; never their names or values
+      properties:
+        count: {type: integer}
+        lastUsedAt: {type: [string, "null"], format: date-time, description: To the minute}
     TenantServicesBlocked:
       type: object
       properties:
@@ -375,6 +479,9 @@ components:
         note: {type: string}
         url: {type: string, description: "https://<id in lower case><port>.<service domain>; empty while CLAUDAM_SERVICE_DOMAIN is not set"}
         live: {type: boolean, description: The gateway has the port open; whether anything listens in the work VM is not checked}
+        meridian: {type: boolean, description: Requests need one of the tenant's keys (08 rule 8.16); absent when false}
+        frozen: {type: boolean, description: "This Meridian's entrance is stopped: 404, the keys stay; absent when false"}
+        held: {type: boolean, description: "Closed since a restore or a takeover until the operator says what the port is: 404; absent when false"}
     AccessPointResult:
       type: object
       properties:
@@ -765,6 +872,12 @@ paths:
                           lastAt: {type: [string, "null"]}
                           lastResult: {type: [string, "null"]}
                           lastObject: {type: [string, "null"]}
+                  portal:
+                    type: object
+                    description: The user portal (03 §4.12)
+                    properties:
+                      enabled: {type: boolean, description: CLAUDAM_USER_ORIGIN is set}
+                      pendingRequests: {type: integer, description: Requests for a tenant waiting for an answer}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /api/v1/status/brief:
@@ -790,6 +903,12 @@ paths:
                     type: object
                     properties:
                       lastOkAt: {type: [string, "null"], format: date-time}
+                  portal:
+                    type: object
+                    description: The user portal (03 §4.12)
+                    properties:
+                      enabled: {type: boolean, description: CLAUDAM_USER_ORIGIN is set}
+                      pendingRequests: {type: integer, description: Requests for a tenant waiting for an answer}
         "401": {$ref: "#/components/responses/Error"}
   /api/v1/meta:
     get:
@@ -839,8 +958,9 @@ paths:
         Unauthorized. A valid session token in the Authorization header is revoked. Rate limits per source
         (5 failures in a row lock it for 60 s, doubling up to 15 min; IPv6 by /64) and for everyone (50
         failures in an hour pause all logins and reauthentications for 15 min): 429 RateLimited with
-        Retry-After, and nothing is compared. Works while read-only. The audit record holds only result and
-        label.
+        Retry-After, and nothing is compared. At most 2 passwords are computed at a time and 8 wait, for at most
+        5 s; the others answer 503 Unavailable with Retry-After, which is not a failed login. Works while
+        read-only. The audit record holds only result and label.
       security: []
       requestBody:
         required: true
@@ -869,6 +989,11 @@ paths:
         "403": {$ref: "#/components/responses/Error"}
         "429":
           description: RateLimited
+          headers:
+            Retry-After: {schema: {type: integer}, description: Seconds}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "503":
+          description: Unavailable, too many password computations at once
           headers:
             Retry-After: {schema: {type: integer}, description: Seconds}
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
@@ -1020,6 +1145,11 @@ paths:
                   otpauthUri: {type: string, description: "otpauth://totp/claudam:admin?secret=<base32>&issuer=claudam&algorithm=SHA1&digits=6&period=30"}
         "400": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
+        "503":
+          description: Unavailable, too many password computations at once
+          headers:
+            Retry-After: {schema: {type: integer}, description: Seconds}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/v1/system/admin-credential/confirm:
     post:
       summary: Confirm the pending password and authenticator with a code; every session ends (admin token only)
@@ -1348,6 +1478,318 @@ paths:
                   result: {type: string}
         "400": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/system/mail:
+    get:
+      summary: The SMTP account of the user portal, without its password (null when there is none; 03 4.13)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: "null"}
+                  - $ref: "#/components/schemas/PortalMail"
+    put:
+      summary: Set the SMTP account (03 4.13); password is required the first time and when host or username change, and kept when absent otherwise. Port 25 is refused. Sessions - tier 2 with reauthentication (11 §6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PortalMailInput"}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PortalMail"}
+        "400": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Remove the SMTP account; registration by mail, password resets and codes stop working. Sessions - tier 2 with reauthentication (11 §6)
+      parameters:
+        - {name: confirm, in: query, required: true, schema: {type: string, const: mail}}
+      responses:
+        "200": {description: OK}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/system/mail/test:
+    post:
+      summary: Send one mail with an SMTP account without saving it (03 4.13); an absent password is the stored one. Sessions - tier 2 with reauthentication (11 §6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [host, port, security, username, from, to]
+              properties:
+                host: {type: string}
+                port: {type: integer}
+                security: {type: string, enum: [tls, starttls]}
+                username: {type: string}
+                password: {type: string}
+                from: {type: string}
+                fromName: {type: string}
+                to: {type: string}
+      responses:
+        "200":
+          description: What became of the mail
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: {type: string, enum: [ok, Unreachable, Timeout, TLSFailed, NoStartTLS, AuthFailed, Refused, ProtocolError]}
+                  code: {type: integer, description: "the server's reply code, when it replied"}
+        "400": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/system/google-login:
+    get:
+      summary: The Google client of the user portal, without its secret; answers also when there is none (03 4.13)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PortalGoogle"}
+    put:
+      summary: Set the Google client (03 4.13); clientSecret is required the first time and when clientId changes, and kept when absent otherwise. Sessions - tier 2 with reauthentication (11 §6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [clientId]
+              properties:
+                clientId: {type: string}
+                clientSecret: {type: string}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PortalGoogle"}
+        "400": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Turn Google sign-in off; linked accounts stay linked, but cannot log in that way. Sessions - tier 2 with reauthentication (11 §6)
+      parameters:
+        - {name: confirm, in: query, required: true, schema: {type: string, const: google-login}}
+      responses:
+        "200": {description: OK}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/system/registration:
+    get:
+      summary: Whether new accounts can be made on the user portal (03 4.13)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PortalRegistration"}
+    put:
+      summary: Open or pause registration for everybody; 409 NotAvailable while a restricted trial is configured (09 16.3). Existing accounts are not affected
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [open]
+              properties:
+                open: {type: boolean}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PortalRegistration"}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/users:
+    get:
+      summary: Users of the portal, newest first (03 §4.13)
+      parameters:
+        - {name: state, in: query, schema: {type: string, enum: [Active, Disabled]}}
+        - {name: q, in: query, description: "Part of an address, or a whole id", schema: {type: string}}
+        - {name: before, in: query, description: The previous page's nextBefore, schema: {type: string}}
+        - {$ref: "#/components/parameters/PageLimit"}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/PortalUser"}}, nextBefore: {type: [string, "null"], description: "The last item's id when the page is full"}}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/users/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      summary: One user
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/PortalUser"}}}
+        "404": {$ref: "#/components/responses/Error"}
+    patch:
+      summary: Disable or enable a user, or change how many tenants they may have
+      description: >-
+        Disabling ends every session of the user at once. Enabling brings none back.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                disabled: {type: boolean}
+                tenantLimit: {type: integer, minimum: 0, maximum: 20}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/PortalUser"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Delete a user for good
+      description: 409 with details.reason OwnsTenants while a tenant, a handover to the user or a pending request is left.
+      parameters: [{name: confirm, in: query, required: true, description: The user's id, schema: {type: string}}]
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, properties: {deleted: {type: boolean}}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/environment-requests:
+    get:
+      summary: "Users' requests for a tenant, newest first (03 §4.13)"
+      parameters:
+        - {name: state, in: query, schema: {type: string, enum: [Pending, Approved, Rejected, Withdrawn]}}
+        - {name: user, in: query, description: A user's id, schema: {type: string}}
+        - {name: before, in: query, description: The previous page's nextBefore, schema: {type: string}}
+        - {$ref: "#/components/parameters/PageLimit"}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/EnvironmentRequest"}}, nextBefore: {type: [string, "null"], description: "The last item's id when the page is full"}}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /api/v1/environment-requests/{id}/approve:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      summary: Approve a request and open its tenant
+      description: >-
+        The tenant, its owner and the end of the request come in one transaction. Approving it again answers with
+        the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. An install item that
+        is no longer in the catalogue is 400 with the names in details.unknown; approve with software then.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                software: {type: array, maxItems: 16, items: {type: string}, description: Installed instead of what the user chose}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, properties: {tenant: {type: object, properties: {id: {type: string}, phase: {type: string}}}}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/environment-requests/{id}/reject:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      summary: Reject a request; 409 AlreadyDecided when it is no longer Pending
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: {type: string, maxLength: 500, description: Shown and mailed to the user; not in the audit log}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/EnvironmentRequest"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/announcements:
+    get:
+      summary: What users are told, the latest start first (03 §4.13)
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/Announcement"}}, recipients: {type: integer, description: How many users sendMail reaches now}}}}}
+    post:
+      summary: Tell every user something
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, body]
+              properties:
+                title: {type: string, minLength: 1, maxLength: 100, description: One line}
+                body: {type: string, minLength: 1, maxLength: 5000, description: Plain text}
+                startsAt: {type: string, format: date-time, description: Now when left out}
+                endsAt: {type: [string, "null"], format: date-time}
+                sendMail: {type: boolean, description: Also mail it to every user who is not disabled when it starts}
+      responses:
+        "201":
+          description: Created
+          content: {application/json: {schema: {$ref: "#/components/schemas/Announcement"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /api/v1/announcements/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    patch:
+      summary: Change an announcement; mails not sent yet carry the new text
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: {type: string, minLength: 1, maxLength: 100}
+                body: {type: string, minLength: 1, maxLength: 5000}
+                startsAt: {type: string, format: date-time}
+                endsAt: {type: [string, "null"], format: date-time, description: null removes the end}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Announcement"}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Remove an announcement with its mails not sent yet
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {type: object, properties: {deleted: {type: boolean}}}}}
+        "404": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
   /api/v1/system/takeover:
     post:
@@ -2107,6 +2549,7 @@ paths:
       parameters:
         - {name: phase, in: query, schema: {type: string}}
         - {name: host, in: query, schema: {type: string}}
+        - {name: owner, in: query, description: "A portal user's id", schema: {type: string}}
         - {$ref: "#/components/parameters/Limit"}
         - {$ref: "#/components/parameters/After"}
       responses:
@@ -2130,6 +2573,7 @@ paths:
                         egressIP: {type: [string, "null"]}
                         deliveredAt: {type: [string, "null"], format: date-time}
                         note: {type: string, description: Untrusted text}
+                        owner: {$ref: "#/components/schemas/PortalUserRef"}
                         createdAt: {type: string, format: date-time}
                         accessState: {type: string, description: "access.state of the tenant's detail"}
                         generation: {type: [integer, "null"], description: The declared generation; null before it is on a host}
@@ -2217,6 +2661,8 @@ paths:
                       address: {type: string}
                       port: {type: integer}
                       state: {type: string}
+                  owner: {$ref: "#/components/schemas/PortalUserRef"}
+                  ownership: {$ref: "#/components/schemas/TenantOwnership"}
                   access: {$ref: "#/components/schemas/Access"}
                   services: {$ref: "#/components/schemas/TenantServices"}
                   history:
@@ -2275,6 +2721,36 @@ paths:
         - {name: grace, in: query, description: Seconds (default CLAUDAM_DELETE_GRACE), schema: {type: integer, minimum: 0, maximum: 2592000}}
       responses:
         "200": {description: "{id, phase, deleteAfter}"}
+  /api/v1/tenants/{id}/owner:
+    parameters: [{$ref: "#/components/parameters/TenantId"}]
+    put:
+      summary: Give a tenant to a user, or to nobody
+      description: >-
+        A tenant that is nobody's changes at once (200). One that is somebody's is handed over (202): its login key
+        and open ports go at once and neither user sees it until the work VM was made anew (05 §2.8). Asking for the
+        same again tells how far it is. During a handover the target can only be changed to null, anything else is
+        409 OwnershipPending. 409 UserDisabled for a disabled user. The user's tenantLimit does not count here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [user]
+              properties:
+                user: {type: [string, "null"], description: A user's id; null for nobody}
+      responses:
+        "200":
+          description: The tenant is theirs
+          content: {application/json: {schema: {type: object, properties: {owner: {$ref: "#/components/schemas/PortalUserRef"}, ownership: {$ref: "#/components/schemas/TenantOwnership"}}}}}
+        "202":
+          description: The handover is going on
+          content: {application/json: {schema: {type: object, properties: {owner: {$ref: "#/components/schemas/PortalUserRef"}, ownership: {$ref: "#/components/schemas/TenantOwnership"}}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/tenants/{id}/history:
     get:
       summary: A tenant's phase changes, newest first (03 §4.9)
@@ -2394,6 +2870,11 @@ paths:
         GatewayTemplateTooOld (details.template) and PlainHttpUnavailable (a port newly set to plainHttp while the
         host does not accept port 80). Only the last one can stop a list that opens no new port. 409 from
         PendingDeletion on.
+
+        meridian marks the one port that is the tenant's Meridian (protocol http, no plainHttp): the platform then
+        lets a request through only with one of the tenant's keys. Left out it stays as it is; true to false is 409
+        MeridianPort, for that would open it to everybody. Closing the port deletes the keys. held false opens a port
+        that is closed since a restore or a takeover.
       parameters:
         - {$ref: "#/components/parameters/TenantId"}
       requestBody:
@@ -2417,6 +2898,8 @@ paths:
                       protocol: {type: string, enum: [http, h2c, https], default: http}
                       plainHttp: {type: boolean, default: false}
                       note: {type: string, maxLength: 100, description: "At most 100 characters, no control characters"}
+                      meridian: {type: boolean}
+                      held: {type: boolean}
       responses:
         "200":
           description: OK
@@ -2426,6 +2909,36 @@ paths:
                 type: object
                 properties:
                   generation: {type: [integer, "null"], description: null when the tenant is not scheduled yet}
+                  services: {$ref: "#/components/schemas/TenantServices"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants/{id}/meridian/frozen:
+    put:
+      summary: Stop the entrance to a tenant's Meridian, or open it again (03 §4.6)
+      description: >-
+        From the answer on requests get 404; the keys stay and work again afterwards. Works while the host takes no
+        writes: nothing is sent to it. 409 NoMeridianPort without a port marked as a Meridian.
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [frozen]
+              properties:
+                frozen: {type: boolean}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
                   services: {$ref: "#/components/schemas/TenantServices"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}

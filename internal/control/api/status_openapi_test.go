@@ -66,6 +66,13 @@ func TestStatusSchemasMatchStructs(t *testing.T) {
 		"TenantServices":        tenants.ServicesView{},
 		"TenantServicesBlocked": tenants.ServicesBlocked{},
 		"TenantServicePort":     tenants.ServicePortView{},
+		// The user portal's side (03 §4.13).
+		"PortalUserRef":      tenants.OwnerRef{},
+		"PortalUser":         userRow{},
+		"EnvironmentRequest": envRequestRow{},
+		"TenantOwnership":    tenants.OwnershipView{},
+		"OwnershipCleanup":   tenants.Cleanup{},
+		"Announcement":       announcementRow{},
 	}
 	for name, v := range pairs {
 		s, ok := schemas[name]

@@ -429,7 +429,155 @@ ALTER TABLE audit_log ADD COLUMN source text NOT NULL DEFAULT '';
 	// 15: the work VM ports a tenant has open to the outside (08 rule 5.20,
 	// 05 §2.3): [{"port", "protocol", "plainHttp", "note"}], by port.
 	`ALTER TABLE tenants ADD COLUMN service_ports jsonb NOT NULL DEFAULT '[]';`,
+	// 16: M14 user portal (05 §2.7, §2.8): accounts, their login methods
+	// and sessions, environment requests, the record of user resets,
+	// announcements, the portal's settings, notifications waiting to be
+	// sent, and who owns a tenant. Links, codes and Google logins under way
+	// are kept in memory only.
+	`
+CREATE TABLE users (
+  id            text PRIMARY KEY,
+  email         text NOT NULL,
+  email_key     text NOT NULL UNIQUE,
+  password_hash text,
+  disabled_at   timestamptz,
+  tenant_limit  int NOT NULL DEFAULT 1 CHECK (tenant_limit BETWEEN 0 AND 20),
+  terms_version text NOT NULL,
+  terms_at      timestamptz NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  last_login_at timestamptz
+);
+CREATE TABLE user_identities (
+  provider   text NOT NULL CHECK (provider IN ('google')),
+  subject    text NOT NULL,
+  user_id    text NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (provider, subject),
+  UNIQUE (user_id, provider)
+);
+CREATE TABLE user_sessions (
+  id           text PRIMARY KEY,
+  token_sha256 bytea NOT NULL UNIQUE,
+  user_id      text NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at   timestamptz NOT NULL,
+  last_used_at timestamptz NOT NULL,
+  expires_at   timestamptz NOT NULL,
+  verified_at  timestamptz NOT NULL,
+  revoked_at   timestamptz,
+  user_agent   text NOT NULL DEFAULT '',
+  source       text NOT NULL DEFAULT ''
+);
+CREATE INDEX user_sessions_user_idx ON user_sessions (user_id);
+CREATE TABLE environment_requests (
+  id         text PRIMARY KEY,
+  user_id    text REFERENCES users (id) ON DELETE SET NULL,
+  purpose    text NOT NULL,
+  software   jsonb NOT NULL DEFAULT '[]',
+  state      text NOT NULL CHECK (state IN ('Pending', 'Approved', 'Rejected', 'Withdrawn')),
+  reason     text NOT NULL DEFAULT '',
+  tenant_id  text REFERENCES tenants (id),
+  created_at timestamptz NOT NULL,
+  decided_at timestamptz,
+  decided_by text NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX environment_requests_pending_idx ON environment_requests (user_id) WHERE state = 'Pending';
+CREATE INDEX environment_requests_created_idx ON environment_requests (created_at, id);
+CREATE TABLE tenant_resets (
+  id        bigserial PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants (id),
+  host      text NOT NULL,
+  user_id   text REFERENCES users (id) ON DELETE SET NULL,
+  at        timestamptz NOT NULL
+);
+CREATE INDEX tenant_resets_at_idx ON tenant_resets (at);
+CREATE TABLE announcements (
+  id         text PRIMARY KEY,
+  title      text NOT NULL,
+  body       text NOT NULL,
+  starts_at  timestamptz NOT NULL,
+  ends_at    timestamptz,
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL
+);
+CREATE TABLE portal_settings (
+  singleton           boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  registration_open   boolean NOT NULL DEFAULT false,
+  smtp_host           text,
+  smtp_port           int,
+  smtp_security       text CHECK (smtp_security IN ('tls', 'starttls')),
+  smtp_username       text,
+  smtp_password_ct    bytea,
+  smtp_password_nonce bytea,
+  smtp_from           text,
+  smtp_from_name      text,
+  smtp_key_id         text,
+  google_client_id    text,
+  google_secret_ct    bytea,
+  google_secret_nonce bytea,
+  google_key_id       text,
+  version             bigint NOT NULL DEFAULT 1,
+  updated_at          timestamptz
+);
+INSERT INTO portal_settings (singleton) VALUES (true);
+CREATE TABLE mail_outbox (
+  id         bigserial PRIMARY KEY,
+  user_id    text NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  kind       text NOT NULL,
+  data       jsonb NOT NULL DEFAULT '{}',
+  attempts   int NOT NULL DEFAULT 0,
+  next_at    timestamptz NOT NULL,
+  created_at timestamptz NOT NULL
+);
+CREATE INDEX mail_outbox_next_idx ON mail_outbox (next_at);
+ALTER TABLE tenants ADD COLUMN owner_user_id text REFERENCES users (id) ON DELETE SET NULL;
+-- The name a web admin session began on (11 §2.4).
+ALTER TABLE sessions ADD COLUMN host text NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN power_release boolean NOT NULL DEFAULT false;
+ALTER TABLE tenants ADD COLUMN owner_version bigint NOT NULL DEFAULT 0;
+ALTER TABLE tenants ADD COLUMN ownership_state text NOT NULL DEFAULT 'Unassigned'
+  CHECK (ownership_state IN ('Unassigned', 'Assigned', 'Transferring'));
+ALTER TABLE tenants ADD COLUMN next_owner_user_id text REFERENCES users (id) ON DELETE SET NULL;
+ALTER TABLE tenants ADD COLUMN transfer_started_at timestamptz;
+ALTER TABLE tenants ADD COLUMN transfer_work_incarnation int;
+CREATE INDEX tenants_owner_idx ON tenants (owner_user_id);
+CREATE INDEX audit_log_actor_idx ON audit_log (actor, id);
+`,
+
+	// 17: keys for the Meridian in a tenant's work VM (docs/13, 05 §2.8).
+	// A database restored from a backup of an older version does not know
+	// which of its open ports have become a Meridian since.
+	`
+CREATE TABLE meridian_keys (
+  id           text PRIMARY KEY,
+  tenant_id    text NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+  name         text NOT NULL,
+  suffix       text NOT NULL,
+  digest       bytea NOT NULL UNIQUE,
+  key_ct       bytea NOT NULL,
+  key_nonce    bytea NOT NULL,
+  key_id       text NOT NULL,
+  created_at   timestamptz NOT NULL,
+  rotated_at   timestamptz,
+  last_used_at timestamptz
+);
+CREATE INDEX meridian_keys_tenant_idx ON meridian_keys (tenant_id);
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM instance WHERE read_only_reason LIKE 'restored from backup%') THEN
+    ` + HoldServicePorts + `
+  END IF;
+END $$;
+`,
 }
+
+// HoldServicePorts closes every service port that is not marked as a
+// Meridian until the operator has looked at it (docs/13 §5). The mark is
+// nowhere but in this database: in one that was restored, or that takes the
+// hosts over, a port marked later looks like any other, and behind it is a
+// Meridian without a key of its own. A backup ends with this statement, run
+// with an empty search_path.
+const HoldServicePorts = `UPDATE public.tenants SET service_ports = (
+  SELECT jsonb_agg(CASE WHEN e.p ? 'meridian' THEN e.p ELSE e.p || '{"held": true}'::jsonb END ORDER BY e.n)
+  FROM jsonb_array_elements(service_ports) WITH ORDINALITY AS e (p, n)) WHERE service_ports <> '[]'::jsonb;`
 
 // The two install items migration 11 inserts (03 §4.10, 09 §12). The
 // scripts are byte for byte docs/reference/install-lab/items/nodejs.sh and

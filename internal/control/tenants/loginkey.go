@@ -61,10 +61,11 @@ func StoreLoginKey(ctx context.Context, tx pgx.Tx, v *vault.Vault, id string, k 
 
 // EnsureLoginKey generates the login key of a tenant that has no
 // registered key (the scheduler, 01 §8.2); a key registered before
-// scheduling is kept. It reports whether it generated one.
+// scheduling is kept, and a tenant being handed over gets none (05 §2.8).
+// It reports whether it generated one.
 func EnsureLoginKey(ctx context.Context, tx pgx.Tx, v *vault.Vault, id string, at time.Time) (bool, error) {
 	var has bool
-	if err := tx.QueryRow(ctx, `SELECT access_key IS NOT NULL FROM tenants WHERE id = $1`, id).Scan(&has); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT access_key IS NOT NULL OR ownership_state = 'Transferring' FROM tenants WHERE id = $1`, id).Scan(&has); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, pg.ErrNotFound
 		}
@@ -89,31 +90,27 @@ func EnsureLoginKey(ctx context.Context, tx pgx.Tx, v *vault.Vault, id string, a
 func (s *Service) GenerateAccessKey(ctx context.Context, id string) (string, error) {
 	var host, fp string
 	var changed bool
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		t, err := Lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if err := keyRefused(t); err != nil {
-			return err
+	err := s.keyTx(ctx, id, func(tx pgx.Tx, t Tenant) (string, error) {
+		if err := newKeyRefused(t); err != nil {
+			return "", err
 		}
 		k, err := NewLoginKey(id)
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer clear(k.PrivatePEM)
 		if fp, err = StoreLoginKey(ctx, tx, s.Vault, id, k, s.now().UTC()); err != nil {
-			return err
+			return "", err
 		}
 		host = t.HostName()
 		if host == "" {
-			return nil // the scheduler generates the host key
+			return fp, nil // the scheduler generates the host key
 		}
 		if _, err := EnsureAccessHostKey(ctx, tx, s.Vault, id); err != nil {
-			return err
+			return "", err
 		}
 		changed, err = RecomputeAccounts(ctx, tx, s.Vault, host)
-		return err
+		return fp, err
 	})
 	if err == nil && changed {
 		s.kick(host)
@@ -148,12 +145,9 @@ func LoginPrivateKey(ctx context.Context, q Querier, v *vault.Vault, id string) 
 // public key and the account stay (03 §4.6). Dropping none is not an
 // error.
 func (s *Service) DropLoginPrivateKey(ctx context.Context, id string) error {
-	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := Lock(ctx, tx, id); err != nil {
-			return err
-		}
+	return s.keyTx(ctx, id, func(tx pgx.Tx, _ Tenant) (string, error) {
 		_, err := tx.Exec(ctx, `UPDATE tenants SET access_key_priv_ct = NULL, access_key_priv_nonce = NULL, updated_at = now()
 			WHERE id = $1 AND access_key_priv_ct IS NOT NULL`, id)
-		return err
+		return "", err
 	})
 }

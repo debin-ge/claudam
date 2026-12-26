@@ -126,6 +126,22 @@ func TestBackupRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Nor are a user's session and a notification waiting to be sent; the
+	// account is (05 §2.7).
+	for _, q := range []string{
+		`INSERT INTO users (id, email, email_key, password_hash, terms_version, terms_at) VALUES ('usr_kept', 'kept@example.com', 'kept@example.com', 'user-hash', 'v1', now())`,
+		`INSERT INTO user_sessions (id, token_sha256, user_id, created_at, last_used_at, expires_at, verified_at)
+			VALUES ('user-session-in-db', 'x', 'usr_kept', now(), now(), now(), now())`,
+		`INSERT INTO tenants (id, phase, service_ports) VALUES ('mrdn01', 'Unschedulable',
+			'[{"port": 3456, "protocol": "http", "plainHttp": false, "note": "", "meridian": true}, {"port": 8080, "protocol": "h2c", "plainHttp": false, "note": "marked-later"}]')`,
+		`INSERT INTO meridian_keys (id, tenant_id, name, suffix, digest, key_ct, key_nonce, key_id, created_at)
+			VALUES ('mk_1', 'mrdn01', 'key-in-db', 'abcd', 'd', 'c', 'n', 'k', now())`,
+		`INSERT INTO mail_outbox (user_id, kind, data, next_at, created_at) VALUES ('usr_kept', 'k', '{"m":"mail-in-db"}', now(), now())`,
+	} {
+		if _, err := e.db.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res, err := e.b.Once(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -196,12 +212,38 @@ func TestBackupRoundTrip(t *testing.T) {
 	if err := rdb.Pool.QueryRow(ctx, `SELECT count(*) FROM sessions`).Scan(&sessions); err != nil || sessions != 0 {
 		t.Fatalf("restored sessions: %d %v", sessions, err)
 	}
-	if bytes.Contains(files["db.sql"], []byte("session-in-db")) {
-		t.Fatal("the dump holds a session row")
+	for _, row := range []string{"session-in-db", "mail-in-db", "key-in-db"} {
+		if bytes.Contains(files["db.sql"], []byte(row)) {
+			t.Fatalf("the dump holds %s", row)
+		}
+	}
+	if u, err := rdb.UserByEmail(ctx, "kept@example.com"); err != nil || u.PasswordHash == nil || *u.PasswordHash != "user-hash" {
+		t.Fatalf("restored user %+v %v", u, err)
+	}
+	for _, table := range []string{"user_sessions", "mail_outbox", "meridian_keys"} {
+		var n int
+		if err := rdb.Pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("restored %s: %d %v", table, n, err)
+		}
+	}
+	// Ports that may have been marked as a Meridian after the backup are
+	// closed until the operator has looked (docs/13 §5).
+	ports := func(db *pg.DB) (s string) {
+		if err := db.Pool.QueryRow(ctx, `SELECT service_ports::text FROM tenants WHERE id = 'mrdn01'`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	const live = `[{"note": "", "port": 3456, "meridian": true, "protocol": "http", "plainHttp": false}, {"note": "marked-later", "port": 8080, "protocol": "h2c", "plainHttp": false}]`
+	if got := ports(rdb); got != strings.Replace(live, `{"note": "marked-later"`, `{"held": true, "note": "marked-later"`, 1) {
+		t.Fatalf("restored ports %s", got)
 	}
 	// The running database is untouched.
 	if in, _ := e.db.GetInstance(ctx); in.ReadOnlyReason != nil {
 		t.Fatalf("live database read-only: %s", *in.ReadOnlyReason)
+	}
+	if got := ports(e.db); got != live {
+		t.Fatalf("live ports %s", got)
 	}
 	if e.events(resources.EvCPBackupDone) != 1 {
 		t.Fatal("no CP_BACKUP_DONE")

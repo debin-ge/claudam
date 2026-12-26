@@ -22,6 +22,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"claudam/internal/control/mailer"
+	"claudam/internal/core"
 )
 
 // Config is .local/deploy.env (09 §13).
@@ -30,9 +33,15 @@ type Config struct {
 	SSHPort    int    // SSH_PORT, default 22
 	SSHKey     string // SSH_KEY, default deploy/keys/ssh/id_ed25519
 	SSHHostKey string // SSH_HOST_KEY: SHA256:… of the host key
-	Domain     string // DOMAIN: the web admin's domain
-	Repo       string // REPO: <account>/<repository> on GitHub
-	Node       string // NODE: the PVE node name, to check the right machine
+	Domain     string // DOMAIN: the main domain; the services' names end in it
+	// AdminDomain is ADMIN_DOMAIN, the web admin's name, default DOMAIN. On
+	// a host that is set up already only move-admin follows it (09 §16.2).
+	AdminDomain string
+	// UserContact is USER_CONTACT, the mail address the user portal's pages
+	// show; portal-on wants one (09 §16.3).
+	UserContact string
+	Repo        string // REPO: <account>/<repository> on GitHub
+	Node        string // NODE: the PVE node name, to check the right machine
 	// Keys is the local copy of the key directory (KEYS, default
 	// deploy/keys): the admin token and the agent CA certificate are read
 	// from it, and rotate-admin-token writes the new token into it.
@@ -44,11 +53,13 @@ var (
 	repoRE    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 	nodeRE    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 	hostKeyRE = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+	// contactRE keeps to what needs no quoting in control.env.
+	contactRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*@[A-Za-z0-9.-]+$`)
 	// versionRE is the version name rule of 03 §5 (artifacts, the agent).
 	versionRE = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
 )
 
-var configKeys = []string{"HOST", "SSH_PORT", "SSH_KEY", "SSH_HOST_KEY", "DOMAIN", "REPO", "NODE", "KEYS"}
+var configKeys = []string{"HOST", "SSH_PORT", "SSH_KEY", "SSH_HOST_KEY", "DOMAIN", "ADMIN_DOMAIN", "USER_CONTACT", "REPO", "NODE", "KEYS"}
 
 // LoadConfig reads a deploy.env file: KEY=VALUE lines, # comments, an
 // optional "export " and optional quotes around the value. Unknown keys
@@ -89,7 +100,10 @@ func ParseConfig(r io.Reader) (Config, error) {
 		return Config{}, err
 	}
 	c := Config{Host: vals["HOST"], SSHPort: 22, SSHKey: vals["SSH_KEY"], SSHHostKey: vals["SSH_HOST_KEY"],
-		Domain: strings.ToLower(vals["DOMAIN"]), Repo: vals["REPO"], Node: vals["NODE"], Keys: vals["KEYS"]}
+		Domain: strings.ToLower(vals["DOMAIN"]), AdminDomain: strings.ToLower(vals["ADMIN_DOMAIN"]), UserContact: vals["USER_CONTACT"], Repo: vals["REPO"], Node: vals["NODE"], Keys: vals["KEYS"]}
+	if c.AdminDomain == "" {
+		c.AdminDomain = c.Domain
+	}
 	if c.SSHKey == "" {
 		c.SSHKey = filepath.FromSlash("deploy/keys/ssh/id_ed25519")
 	}
@@ -118,6 +132,18 @@ func (c Config) Validate() error {
 	}
 	if !domainRE.MatchString(c.Domain) {
 		errs = append(errs, fmt.Errorf("DOMAIN %q is not a domain name", c.Domain))
+	}
+	if c.AdminDomain != c.Domain {
+		if !domainRE.MatchString(c.AdminDomain) {
+			errs = append(errs, fmt.Errorf("ADMIN_DOMAIN %q is not a domain name", c.AdminDomain))
+		} else if _, _, ok := core.ParseServiceHost(c.AdminDomain, c.Domain); ok {
+			errs = append(errs, fmt.Errorf("ADMIN_DOMAIN %q is the name of a tenant's service (03 §4.11)", c.AdminDomain))
+		}
+	}
+	if c.UserContact != "" {
+		if _, ok := mailer.ParseAddress(c.UserContact); !ok || !contactRE.MatchString(c.UserContact) {
+			errs = append(errs, errors.New("USER_CONTACT must be one plain mail address"))
+		}
 	}
 	if !repoRE.MatchString(c.Repo) {
 		errs = append(errs, fmt.Errorf("REPO %q must be <account>/<repository>", c.Repo))

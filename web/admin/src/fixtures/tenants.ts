@@ -281,6 +281,41 @@ const servicesOff = tenant({
   services: { ports: [servicePort("sVoFfX", 3456, { url: "" })], blocked: { reason: "ServicesDisabled" }, plainHttpAvailable: false },
 });
 
+/** A Meridian, whose requests need one of the owner's keys (docs/13), next to a port open to all. */
+export const withMeridian = tenant({
+  id: "sVmErD",
+  slot: next(),
+  controlPhase: "Ready",
+  phase: "Ready",
+  services: {
+    ports: [servicePort("sVmErD", 3456, { meridian: true }), servicePort("sVmErD", 8080, { note: "docs" })],
+    blocked: null,
+    plainHttpAvailable: true,
+    meridianKeys: { count: 2, lastUsedAt: ago(12) },
+  },
+});
+/** The operator stopped it; nobody has made a key yet. */
+const meridianFrozen = tenant({
+  id: "sVmFrZ",
+  slot: next(),
+  controlPhase: "Ready",
+  phase: "Ready",
+  services: { ports: [servicePort("sVmFrZ", 3456, { meridian: true, frozen: true })], blocked: null, plainHttpAvailable: false, meridianKeys: { count: 0, lastUsedAt: null } },
+});
+/** After a restore: nobody has said yet what these two are. */
+const servicesHeld = tenant({
+  id: "sVhElD",
+  slot: next(),
+  controlPhase: "Ready",
+  phase: "Ready",
+  services: {
+    ports: [servicePort("sVhElD", 3456, { protocol: "h2c", held: true }), servicePort("sVhElD", 8080, { note: "docs", held: true })],
+    blocked: null,
+    plainHttpAvailable: false,
+    meridianKeys: null,
+  },
+});
+
 /** A tenant with 45 phase changes: the detail has the latest 20, /history the rest. */
 export const longHistoryEntries = Array.from({ length: 45 }, (_, i) => ({
   id: 5000 + i,
@@ -291,6 +326,32 @@ export const longHistoryEntries = Array.from({ length: 45 }, (_, i) => ({
   generation: 3,
 }));
 const readyWithHistory: TenantDetail = { ...readyWithKey, history: longHistoryEntries.slice(25), historyTotal: longHistoryEntries.length };
+
+export const address = (name: string) => [name, "example.com"].join("@");
+/** Two users of the portal (M14); the rest of them is in portal.ts. */
+export const anna = { id: "usr_anna000000000000000000", email: address("anna") };
+export const ben = { id: "usr_ben0000000000000000000", email: address("ben") };
+
+const owned = (id: string, ownership: Partial<TenantDetail["ownership"]>): TenantDetail => ({
+  ...tenant({ id, slot: next(), controlPhase: "Ready", phase: "Ready" }),
+  owner: anna,
+  ownership: { state: "Assigned", version: 1, startedAt: null, nextOwner: null, cleanup: null, ...ownership },
+});
+/** anna's; one on its way from anna to ben; one being taken back, only the work VM left to make anew. */
+export const ownedByAnna = owned("oWnEd1", {});
+export const handedToBen = owned("oWnEd2", {
+  state: "Transferring",
+  version: 2,
+  startedAt: ago(50),
+  nextOwner: ben,
+  cleanup: { ssh: "Done", services: "Pending", data: "Pending" },
+});
+export const takenFromAnna = owned("oWnEd3", {
+  state: "Transferring",
+  version: 2,
+  startedAt: ago(26 * 60),
+  cleanup: { ssh: "Done", services: "Done", data: "Pending" },
+});
 
 export const allTenants: TenantDetail[] = [
   readyWithHistory,
@@ -315,6 +376,12 @@ export const allTenants: TenantDetail[] = [
   servicesOldTemplate,
   servicesOldAgent,
   servicesOff,
+  { ...withMeridian, owner: anna, ownership: ownedByAnna.ownership },
+  meridianFrozen,
+  servicesHeld,
+  ownedByAnna,
+  handedToBen,
+  takenFromAnna,
   ...atStep,
   ...blocked,
 ];

@@ -14,6 +14,7 @@ import (
 	"claudam/internal/control/credential"
 	"claudam/internal/control/ctltest"
 	"claudam/internal/control/fwconfirm"
+	"claudam/internal/control/reqmeta"
 	"claudam/internal/resources"
 )
 
@@ -54,8 +55,8 @@ func TestSourceAddress(t *testing.T) {
 		"198.51.100.7": "198.51.100.7", "local": "local", "": "",
 		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64", "2001:db8:1:2::1": "2001:db8:1:2::/64", "2001:db8:1:3::1": "2001:db8:1:3::/64",
 	} {
-		if got := limitKey(src); got != want {
-			t.Errorf("limitKey(%q) = %q, want %q", src, got, want)
+		if got := reqmeta.LimitKey(src); got != want {
+			t.Errorf("LimitKey(%q) = %q, want %q", src, got, want)
 		}
 	}
 }

@@ -138,7 +138,7 @@ func attention(t tenants.Tenant, ts resources.TenantStatus) (bool, string) {
 func (s *Server) listTenants(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	list, err := tenants.List(r.Context(), s.DB.Pool, tenants.Filter{Phase: q.Get("phase"), Host: q.Get("host"), After: q.Get("after"), Limit: limit})
+	list, err := tenants.List(r.Context(), s.DB.Pool, tenants.Filter{Phase: q.Get("phase"), Host: q.Get("host"), After: q.Get("after"), Owner: q.Get("owner"), Limit: limit})
 	if err != nil {
 		return err
 	}
@@ -160,13 +160,20 @@ func (s *Server) listTenants(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	owners, err := tenants.Owners(ctx, s.DB.Pool, list...)
+	if err != nil {
+		return err
+	}
 	out := []map[string]any{}
 	for _, t := range list {
 		raw, ts := s.tenantStatus(r, t)
 		att, reason := attention(t, ts)
 		v := map[string]any{"id": t.ID, "host": t.Host, "slot": t.Slot, "phase": t.Phase, "reason": reason,
 			"egressIP": nilIfEmpty(ts.EgressIP), "deliveredAt": t.DeliveredAt, "attention": att,
-			"note": t.Note, "createdAt": t.CreatedAt, "accessState": access[t.ID], "generation": nil, "observedGeneration": nil}
+			"note": t.Note, "createdAt": t.CreatedAt, "accessState": access[t.ID], "generation": nil, "observedGeneration": nil, "owner": nil}
+		if t.OwnerID != nil {
+			v["owner"] = owners[*t.OwnerID]
+		}
 		if g, ok := gens[t.ID]; ok {
 			v["generation"] = g
 		}
@@ -247,6 +254,9 @@ func (s *Server) getTenant(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v["access"] = acc
+	if v["owner"], v["ownership"], err = tenants.Ownership(ctx, s.DB.Pool, t); err != nil {
+		return err
+	}
 	if v["services"], err = s.Tenants.ServicesView(ctx, s.DB.Pool, t); err != nil {
 		return err
 	}

@@ -55,12 +55,12 @@ func (d *Deployer) Check(ctx context.Context) error {
 	ok, detail := d.forwardCheck(ctx, ca, caErr)
 	item(ok, "SSH port forward (ssh -L) to 127.0.0.1:9443", detail)
 
-	res, err := d.run(ctx, script{vars: [][2]string{{"domain", d.Cfg.Domain}}, body: scriptResolve}, runOpts{capture: true})
-	if err != nil {
-		return fmt.Errorf("resolving the domain on the host: %w", err)
+	for _, name := range d.Cfg.names(d.Cfg.AdminDomain) {
+		if ok, detail, err = d.resolvesHere(ctx, name); err != nil {
+			return err
+		}
+		item(ok, "domain "+name+" resolves on the host to HOST only", detail)
 	}
-	ok, detail = judgeResolve(res, d.Cfg.Host)
-	item(ok, "domain "+d.Cfg.Domain+" resolves on the host to HOST only", detail)
 
 	busy := busyPorts(f.listen, "7080", "443")
 	item(len(busy) == 0, "ports 7080 and 443 free", orNone(strings.Join(busy, " ")))
@@ -188,6 +188,25 @@ func (d *Deployer) forwardCheck(ctx context.Context, ca *x509.CertPool, caErr er
 	return judgeAgentChain(chain, ca, caErr)
 }
 
+// names are the names that lead to HOST: the main domain and, when it is
+// another one, the web admin's.
+func (c Config) names(admin string) []string {
+	if admin == "" || admin == c.Domain {
+		return []string{c.Domain}
+	}
+	return []string{c.Domain, admin}
+}
+
+// resolvesHere has the host resolve name and judges the answer.
+func (d *Deployer) resolvesHere(ctx context.Context, name string) (bool, string, error) {
+	res, err := d.run(ctx, script{vars: [][2]string{{"domain", name}}, body: scriptResolve}, runOpts{capture: true})
+	if err != nil {
+		return false, "", fmt.Errorf("resolving %s on the host: %w", name, err)
+	}
+	ok, detail := judgeResolve(res, d.Cfg.Host)
+	return ok, detail, nil
+}
+
 // judgeResolve passes when the domain has A records and all of them are
 // HOST, and no AAAA record (09 §13.4).
 func judgeResolve(out, host string) (bool, string) {
@@ -282,10 +301,15 @@ func (d *Deployer) prepare(ctx context.Context, version string, total int) error
 		return err
 	}
 	if _, err := d.step(ctx, 5, total, "/etc/claudam/control.env",
-		script{vars: [][2]string{{"ver", version}, {"domain", d.Cfg.Domain}}, body: scriptEnv}, runOpts{}); err != nil {
+		d.envScript(version), runOpts{}); err != nil {
 		return err
 	}
 	return nil
+}
+
+// envScript writes control.env for a release (scriptEnv).
+func (d *Deployer) envScript(version string) script {
+	return script{vars: [][2]string{{"ver", version}, {"domain", d.Cfg.Domain}, {"admin", d.Cfg.AdminDomain}}, body: scriptEnv}
 }
 
 // Install sets the host up from a key directory, without a database to
@@ -593,7 +617,7 @@ func (d *Deployer) Upgrade(ctx context.Context, version string) error {
 		return err
 	}
 	if _, err := d.step(ctx, 3, total, "/etc/claudam/control.env",
-		script{vars: [][2]string{{"ver", version}, {"domain", d.Cfg.Domain}}, body: scriptEnv}, runOpts{}); err != nil {
+		d.envScript(version), runOpts{}); err != nil {
 		return err
 	}
 	since := time.Now()
@@ -643,7 +667,7 @@ func (d *Deployer) Rollback(ctx context.Context, version string) error {
 		return err
 	}
 	if _, err := d.step(ctx, 2, total, "/etc/claudam/control.env",
-		script{vars: [][2]string{{"ver", version}, {"domain", d.Cfg.Domain}}, body: scriptEnv}, runOpts{}); err != nil {
+		d.envScript(version), runOpts{}); err != nil {
 		return err
 	}
 	since := time.Now()
@@ -660,6 +684,9 @@ func (d *Deployer) Rollback(ctx context.Context, version string) error {
 		return err
 	}
 	d.section("release " + version + " does not start: back to " + cur)
+	if _, err2 := d.run(ctx, d.envScript(cur), runOpts{}); err2 != nil {
+		return fmt.Errorf("%v; and writing control.env for %s again failed too: %w", err, cur, err2)
+	}
 	if _, err2 := d.run(ctx, script{vars: [][2]string{{"ver", cur}}, body: scriptActivate}, runOpts{}); err2 != nil {
 		return fmt.Errorf("%v; and pointing current back at %s failed too: %w", err, cur, err2)
 	}

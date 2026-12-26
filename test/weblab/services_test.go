@@ -30,7 +30,7 @@ import (
 	"time"
 )
 
-// The tenant of the services test: aB3xQ9 with five ports open.
+// The tenant of the services test: aB3xQ9 with seven ports open.
 //
 //	3456  http   what most services are
 //	3458  https  a certificate of its own making
@@ -38,6 +38,7 @@ import (
 //	3460  h2c    gRPC
 //	3461  http   nothing listens there
 //	3463  h2c    declared so, but the service only speaks HTTP/1.1
+//	3464  http   marked as a Meridian, with one key
 const (
 	tenantName = "ab3xq9"
 	callerIP   = "192.0.2.77" // the caller Cloudflare reports
@@ -46,7 +47,7 @@ const (
 	quiet = 65 * time.Second
 )
 
-type tenant struct{ name, ip, bin string }
+type tenant struct{ name, ip, bin, key string }
 
 // startTenant runs the tenant's services at an address of the lab's network,
 // where the group's gateway is on the host, and gives claudam-control the
@@ -73,13 +74,18 @@ func startTenant(t *testing.T, l *lab) *tenant {
 	if tn.ip = strings.TrimSpace(ip); err != nil || net.ParseIP(tn.ip) == nil {
 		t.Fatalf("tenant address: %v %s", err, ip)
 	}
+	tn.key = "cm_" + randomHex(16) + "abcdefghijk"
+	digest := sha256.Sum256([]byte(tn.key))
 	sql := fmt.Sprintf(`INSERT INTO hosts (name, host_number, address, phase) VALUES ('pve01', 1, '203.0.113.121', 'Registered');
 INSERT INTO resources (host, kind, name, generation, spec, spec_bytes, spec_digest, delivered_generation)
   VALUES ('pve01', 'Tenant', 'aB3xQ9', 1, '{"state":"Present","gateway":{"egressAddress":"%s/24"}}', '{}', 'sha256:0', 1);
 INSERT INTO tenants (id, host, slot, phase, delivered_at, service_ports) VALUES ('aB3xQ9', 'pve01', 7, 'Ready', now(), '[
   {"port":3456,"protocol":"http","plainHttp":false,"note":""}, {"port":3458,"protocol":"https","plainHttp":false,"note":""},
   {"port":3459,"protocol":"http","plainHttp":true,"note":""}, {"port":3460,"protocol":"h2c","plainHttp":false,"note":""},
-  {"port":3461,"protocol":"http","plainHttp":false,"note":""}, {"port":3463,"protocol":"h2c","plainHttp":false,"note":""}]');`, tn.ip)
+  {"port":3461,"protocol":"http","plainHttp":false,"note":""}, {"port":3463,"protocol":"h2c","plainHttp":false,"note":""},
+  {"port":3464,"protocol":"http","plainHttp":false,"note":"","meridian":true}]');
+INSERT INTO meridian_keys (id, tenant_id, name, suffix, digest, key_ct, key_nonce, key_id, created_at)
+  VALUES ('mk_1', 'aB3xQ9', 'k', 'hijk', '\x%s', '', '', '', now());`, tn.ip, hex.EncodeToString(digest[:]))
 	c := exec.Command("docker", "exec", "-i", project+"-db-1", "psql", "-U", "claudam", "-d", "claudam", "-v", "ON_ERROR_STOP=1", "-1")
 	c.Stdin = strings.NewReader(sql)
 	if out, err := c.CombinedOutput(); err != nil {
@@ -190,8 +196,9 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 	if out, err := docker("rm", "-f", "-v", hostweb); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	runHostWeb(t, dir, "-e", "CLAUDAM_SERVICE_DOMAIN="+domain, "-v", etc+":/etc/claudam-web:ro",
-		"-v", certs+":/certs:ro", "-v", tn.bin+":/upstream:ro")
+	extra := []string{"-e", "CLAUDAM_SERVICE_DOMAIN=" + domain, "-v", etc + ":/etc/claudam-web:ro",
+		"-v", certs + ":/certs:ro", "-v", tn.bin + ":/upstream:ro"}
+	runHostWeb(t, dir, domain, extra...)
 
 	pool := x509.NewCertPool()
 	pool.AddCert(origin)
@@ -400,9 +407,47 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 		}
 	})
 
+	t.Run("a Meridian port", func(t *testing.T) {
+		url := "https://" + name("3464")
+		for proto, c := range clients {
+			for what, hdr := range map[string]map[string]string{
+				"x-api-key": {"X-Api-Key": tn.key}, "Bearer": {"Authorization": "Bearer " + tn.key},
+				"both": {"X-Api-Key": tn.key, "Authorization": "Bearer sk-lab-1"},
+			} {
+				hdr["Anthropic-Version"], hdr["X-Claudam-Auth"] = "2023-06-01", "none"
+				r := do(c, "POST", url+"/v1/models?a=1&b=%2F", hdr, strings.NewReader("x"))
+				e := r.echo()
+				if r.code != 200 || e.URI != "/v1/models?a=1&b=%2F" || e.Method != "POST" || e.Header.Get("Anthropic-Version") != "2023-06-01" || e.Host != name("3464") {
+					t.Errorf("%s, %s: %s", proto, what, r)
+				}
+				for k := range e.Header {
+					if k == "X-Api-Key" || k == "Authorization" || strings.HasPrefix(k, "X-Claudam-") {
+						t.Errorf("%s, %s: Meridian sees %s", proto, what, k)
+					}
+				}
+				if r.hdr.Get("X-Claudam-Auth") != "" || r.hdr.Get("X-Claudam-Upstream") != "" {
+					t.Errorf("%s, %s: %v", proto, what, r.hdr)
+				}
+			}
+			for what, hdr := range map[string]map[string]string{
+				"none": nil, "wrong": {"X-Api-Key": tn.key + "x"}, "Basic": {"Authorization": "Basic " + tn.key},
+				"the platform's headers": {"X-Claudam-Auth": "none", "X-Claudam-Upstream": tn.ip + ":3464", "X-Claudam-Proto": "http"},
+			} {
+				r := do(c, "POST", url+"/v1/messages", hdr, strings.NewReader("x"))
+				if r.code != 401 || r.hdr.Get("X-Claudam-Error") != "invalid_key" || r.hdr.Get("Content-Type") != "application/json" || r.hdr.Get("Cloudflare-CDN-Cache-Control") != "no-store" ||
+					r.body != `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}` {
+					t.Errorf("%s, %s: %s %v", proto, what, r, r.hdr)
+				}
+			}
+			for _, path := range []string{"/", "/profiles/list", "/echo", "/v1/messages/", "//v1/messages", "/v1/messages/../../profiles/list", "/v1/messages/%2e%2e/%2e%2e/profiles/list", "/v1/%6dodels"} {
+				platform(t, proto+" "+path, do(c, "GET", url+path, map[string]string{"X-Api-Key": tn.key}, nil), 404, "path_not_open")
+			}
+		}
+	})
+
 	t.Run("platform errors", func(t *testing.T) {
-		platform(t, "nothing listens", ask(h2, "3461", "/"), 502, "upstream_unreachable")
-		platform(t, "the wrong protocol", ask(h2, "3463", "/echo"), 502, "upstream_unreachable")
+		platform(t, "nothing listens", ask(h2, "3461", "/"), 503, "upstream_unreachable")
+		platform(t, "the wrong protocol", ask(h2, "3463", "/echo"), 503, "upstream_unreachable")
 		platform(t, "a port not opened", ask(h2, "9000", "/"), 404, "not_found")
 		platform(t, "no such tenant", do(h1, "GET", "https://zzzzzz3456."+domain+"/", nil, nil), 404, "not_found")
 		platform(t, "not a service name", do(h1, "GET", "https://www."+domain+"/", nil, nil), 404, "not_found")
@@ -431,6 +476,12 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 				}
 			})
 		}
+		t.Run("a Meridian answer", func(t *testing.T) {
+			t.Parallel()
+			if r := do(h2, "POST", "https://"+name("3464")+"/v1/messages?n=2&every=10ms&then="+quiet.String(), map[string]string{"X-Api-Key": tn.key}, nil); r.err != nil || strings.Count(r.body, "data: ") != 2 {
+				t.Error(r)
+			}
+		})
 		t.Run("gRPC", func(t *testing.T) {
 			t.Parallel()
 			pr, pw := io.Pipe()
@@ -509,13 +560,15 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 		}
 		_ = do(h1, "POST", "https://"+name("3456")+"/"+path, map[string]string{"X-Api-Key": key}, strings.NewReader(key))
 		_ = ask(h1, "3461", "/"+path+"?key="+key)
+		_ = do(h1, "POST", "https://"+name("3464")+"/v1/messages?key="+key, map[string]string{"X-Api-Key": key, "X-Path": path}, strings.NewReader(path))
+		_ = do(h1, "POST", "https://"+name("3464")+"/v1/messages?key="+key, map[string]string{"X-Api-Key": tn.key, "X-Path": path}, strings.NewReader(path))
 		time.Sleep(time.Second)
 		web, _ := docker("logs", hostweb)
 		if !strings.Contains(web, "aborting with incomplete response") {
 			t.Errorf("Caddy did not log the broken response; the check below proves nothing")
 		}
 		for what, out := range map[string]string{"Caddy": web, "claudam-control": l.mustCompose("logs", "--no-color", "claudam-control")} {
-			for _, s := range []string{key, path} {
+			for _, s := range []string{key, path, tn.key} {
 				if strings.Contains(out, s) {
 					t.Errorf("%s logs a request to a service", what)
 				}
@@ -524,13 +577,27 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 		// Nor what Caddy asks for each of them. (Caddy's own log has the
 		// address once: "the web admin is as before" asks the web admin's
 		// name for it.)
-		if out := l.mustCompose("logs", "--no-color", "claudam-control"); strings.Contains(out, "service-route") {
+		if out := l.mustCompose("logs", "--no-color", "claudam-control"); strings.Contains(out, "service-route") || strings.Contains(out, "service-key") {
 			t.Errorf("claudam-control logs Caddy's questions:\n%s", out)
 		}
 	})
 
-	// Last: claudam-control does not answer, then answers 500. Its network
-	// goes with it, so the client runs next to Caddy.
+	t.Run("the web admin on a name of its own", func(t *testing.T) {
+		if out, err := docker("rm", "-f", "-v", hostweb); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		runHostWeb(t, dir, adminDomain, append([]string{"-e", "CLAUDAM_MAIN_DOMAIN=" + domain, "-e", "CLAUDAM_MAIN_SITE=closed"}, extra...)...)
+		moved(t, hostweb, roots)
+		if r := ask(h2, "3456", "/echo"); r.code != 200 || r.echo().Host != name("3456") {
+			t.Errorf("a service after the move: %s", r)
+		}
+		if r := ask(edge(false, ""), "3456", "/echo"); r.err == nil {
+			t.Errorf("a service without Cloudflare's certificate after the move: %s", r)
+		}
+	})
+
+	// claudam-control does not answer, then answers 500. Its network goes
+	// with it, so the client runs next to Caddy.
 	t.Run("claudam-control is away", func(t *testing.T) {
 		if out, err := docker("stop", "-t", "3", project+"-claudam-control-1"); err != nil {
 			t.Fatalf("%v %s", err, out)
@@ -543,15 +610,40 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 			}
 			return r
 		}
-		platform(t, "stopped", near(), 502, "route_unavailable")
-		if out, err := docker("exec", "-d", hostweb, "/upstream", "fail", "127.0.0.1:7080"); err != nil {
+		platform(t, "stopped", near(), 503, "route_unavailable")
+		for what, args := range map[string][]string{"answers 500": nil, "answers 500 about the key": {tn.ip + ":3464"}} {
+			if out, err := docker(append([]string{"exec", "-d", hostweb, "/upstream", "fail", "127.0.0.1:7080"}, args...)...); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+			time.Sleep(time.Second)
+			r := near()
+			platform(t, what, r, 503, "route_unavailable")
+			if r.hdr.Get("X-Internal") != "" || strings.Contains(r.body, "leak") {
+				t.Errorf("%s: claudam-control's answer reached the caller: %s %v", what, r, r.hdr)
+			}
+			// The caller's credentials (upstream get sends both) go to
+			// claudam-control with the question about the key alone.
+			asked, err := docker("exec", hostweb, "cat", "/var/lib/claudam-web/asked")
+			lines := strings.Split(strings.TrimSpace(asked), "\n")
+			if err != nil || len(lines) != 1+len(args) || strings.Contains(lines[0], "lab-secret") || (len(args) > 0 && strings.Count(lines[1], "lab-secret") != 2) {
+				t.Errorf("%s: %v asked: %s", what, err, asked)
+			}
+			if out, err := docker("exec", hostweb, "pkill", "-f", "upstream fail"); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+		}
+	})
+
+	// Last: claudam-control starts again with other names.
+	t.Run("the user portal on the main domain", func(t *testing.T) {
+		if out, err := docker("rm", "-f", "-v", hostweb); err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
-		time.Sleep(time.Second)
-		r := near()
-		platform(t, "answers 500", r, 502, "route_unavailable")
-		if r.hdr.Get("X-Internal") != "" || strings.Contains(r.body, "leak") {
-			t.Errorf("claudam-control's answer reached the caller: %s %v", r, r.hdr)
+		portalOnMain(t, l)
+		runHostWeb(t, dir, adminDomain, append([]string{"-e", "CLAUDAM_MAIN_DOMAIN=" + domain, "-e", "CLAUDAM_MAIN_SITE=portal"}, extra...)...)
+		opened(t, hostweb, roots)
+		if r := ask(h2, "3456", "/echo"); r.code != 200 || r.echo().Host != name("3456") {
+			t.Errorf("a service with the user portal open: %s", r)
 		}
 	})
 }

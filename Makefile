@@ -9,11 +9,11 @@ BIN       := bin
 STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@v0.8.2
 SCRIPTS   := $(patsubst deploy/agent/%,%,$(wildcard deploy/agent/*.sh deploy/agent/tests/*.sh))
 
-.PHONY: all ci vet lint test test-race build claudam-gw claudam-ap agent control image shellcheck test-scripts test-systemd test-install-shell test-rename gwlab aplab caplab s3lab weblab hostlab release-package host-deploy golden clean check-public web-tools web-install web-check web-types web-image web-dev web-e2e web-e2e-run
+.PHONY: all ci vet lint test test-race build claudam-gw claudam-ap agent control image shellcheck test-scripts test-systemd test-install-shell test-rename gwlab aplab caplab s3lab weblab portallab hostlab release-package host-deploy golden clean check-public web-tools web-install web-check web-types web-image web-dev web-e2e web-e2e-run e2e-pages tenant-install tenant-same tenant-check tenant-types tenant-preview tenant-e2e tenant-e2e-run
 
 all: build
 
-ci: vet lint test-race build shellcheck test-scripts test-systemd test-install-shell test-rename web-check web-e2e
+ci: vet lint test-race build shellcheck test-scripts test-systemd test-install-shell test-rename web-check tenant-check web-e2e tenant-e2e
 
 vet:
 	$(GO) vet ./...
@@ -118,7 +118,7 @@ WEB_RUN   := docker run --rm -v "$(CURDIR)/web/admin:/w" -v claudam-web-pnpm-sto
 WEB_API   := -v "$(CURDIR)/api/public/openapi.yaml:/openapi.yaml:ro"
 
 web-tools:
-	docker build -q --target tools -t $(WEB_TOOLS) web/admin >/dev/null
+	docker build -q --target tools -t $(WEB_TOOLS) web >/dev/null
 
 # By the lockfile only; dependencies run no install scripts (pnpm-workspace.yaml).
 web-install: web-tools
@@ -136,9 +136,10 @@ web-check:
 web-types: web-tools
 	$(WEB_RUN) --network none $(WEB_API) $(WEB_TOOLS) pnpm run types
 
-# The web image, with the same version as claudam-control (09 §10).
+# The web image with both sets of pages, with the same version as
+# claudam-control (09 §10).
 web-image:
-	docker build --build-arg VERSION=$(VERSION) -t claudam-web:$(VERSION) web/admin
+	docker build --build-arg VERSION=$(VERSION) -t claudam-web:$(VERSION) web
 
 # The dev server against the control plane on this computer, read-only
 # (11 §8.1); WRITES=1 lets changes through. Stop with Ctrl-C: the session
@@ -161,16 +162,60 @@ web-e2e:
 	else echo "docker unavailable; skipping web-e2e"; fi
 
 web-e2e-run: web-install
-	docker build -q --build-arg VERSION=e2e -t claudam-web:$(E2E) web/admin >/dev/null
+	$(MAKE) --no-print-directory e2e-pages PAGES=admin
+
+# The tests of web/$(PAGES) against the web image: admin is on its port
+# 8080, tenant on 8081.
+e2e-pages:
+	docker build -q --build-arg VERSION=e2e -t claudam-web:$(E2E) web >/dev/null
 	@docker rm -f -v $(E2E_NAME) >/dev/null 2>&1; docker network rm $(E2E_NAME) >/dev/null 2>&1; true
 	docker network create --internal $(E2E_NAME) >/dev/null
 	docker run -d --rm --name $(E2E_NAME) --network $(E2E_NAME) \
 		--read-only --tmpfs /config:uid=10002,gid=10002,mode=0700 --tmpfs /data:uid=10002,gid=10002,mode=0700 \
 		--cap-drop ALL --security-opt no-new-privileges claudam-web:$(E2E) >/dev/null
 	@for i in $$(seq 30); do docker exec $(E2E_NAME) wget -q -O /dev/null http://127.0.0.1:8080/ 2>/dev/null && break; sleep 0.5; done
-	docker run --rm --init --ipc=host --network container:$(E2E_NAME) -v "$(CURDIR)/web/admin:/w" -w /w \
+	docker run --rm --init --ipc=host --network container:$(E2E_NAME) -v "$(CURDIR)/web/$(PAGES):/w" -w /w \
 		$(PLAYWRIGHT_IMAGE) node node_modules/@playwright/test/cli.js test; \
 		status=$$?; docker rm -f -v $(E2E_NAME) >/dev/null; docker network rm $(E2E_NAME) >/dev/null; exit $$status
+
+# The user portal (12 §8), like the web admin: every npm step in a container
+# that sees only web/tenant/ (and the OpenAPI file, for the types), without
+# network after the install.
+TENANT_RUN := docker run --rm -v "$(CURDIR)/web/tenant:/w" -w /w
+TENANT_API := -v "$(CURDIR)/api/user/openapi.yaml:/openapi.yaml:ro"
+
+tenant-install: web-tools
+	$(TENANT_RUN) -v claudam-web-pnpm-store:/pnpm-store $(WEB_TOOLS) pnpm install --frozen-lockfile
+
+# The copied components, colours and helpers are the web admin's (08 §2.19).
+tenant-same:
+	diff -r web/admin/src/components/ui web/tenant/src/components/ui
+	diff -r web/admin/src/styles web/tenant/src/styles
+	@for f in index.css lib/utils.ts lib/time.ts; do cmp web/admin/src/$$f web/tenant/src/$$f || exit 1; done
+
+tenant-check: tenant-same
+	@if docker info >/dev/null 2>&1; then \
+		$(MAKE) --no-print-directory tenant-install && \
+		$(TENANT_RUN) --network none $(TENANT_API) $(WEB_TOOLS) pnpm run check; \
+	else echo "docker unavailable; skipping tenant-check"; fi
+
+# Regenerate src/api/schema.d.ts after changing api/user/openapi.yaml.
+tenant-types: web-tools
+	$(TENANT_RUN) --network none $(TENANT_API) $(WEB_TOOLS) pnpm run types
+
+# One file to open with a double click: web/tenant/dist-preview/index.html.
+tenant-preview: tenant-install
+	$(TENANT_RUN) --network none $(WEB_TOOLS) pnpm run preview
+
+# Every scene of the preview, and the real pages in the web image with
+# /api/ answered in the browser. Not at the same time as web-e2e: the container
+# has the same name.
+tenant-e2e:
+	@if docker info >/dev/null 2>&1; then $(MAKE) --no-print-directory tenant-e2e-run; \
+	else echo "docker unavailable; skipping tenant-e2e"; fi
+
+tenant-e2e-run: tenant-preview
+	$(MAKE) --no-print-directory e2e-pages PAGES=tenant
 
 # The web container lab (10 M9-03): a separate Compose project from
 # deploy/compose.yaml with its own ports, keys and database; checks the
@@ -178,6 +223,13 @@ web-e2e-run: web-install
 # images. By hand only, not part of ci. Needs Docker and `make agent`.
 weblab:
 	$(GO) test -tags weblab -count=1 -v -timeout 20m ./test/weblab/
+
+# The user portal end to end in Chromium, Firefox and WebKit (12 §10, §11):
+# the assembled control plane, both sets of pages behind a real Caddy with
+# HTTPS, a fake mail server and a fake Google. By hand only, not part of ci.
+# Needs Docker Desktop. PORTALLAB_ONLY=<project> runs one browser's tests.
+portallab: tenant-install
+	PLAYWRIGHT_IMAGE=$(PLAYWRIGHT_IMAGE) $(GO) test -tags portallab -count=1 -v -timeout 30m ./test/portallab/
 
 # The release package (08 §2.17, 09 §13.1): dist/<VERSION>/claudam-<VERSION>-
 # linux-<ARCH>.tar.gz and SHA256SUMS, built in pinned images; the same

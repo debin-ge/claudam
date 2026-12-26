@@ -1,12 +1,16 @@
 // The tenant list (11 §5): filtered by phase (meta's control phases) and
-// host, in the URL so a filtered list can be linked to; opening tenants
-// (OpenTenants) on top.
+// host, in the URL so a filtered list can be linked to; a user's page links
+// here with owner (M14); opening tenants (OpenTenants) on top.
 import { Link, useSearchParams } from "react-router";
+import { XIcon } from "lucide-react";
+import { useUser } from "../api/portal";
 import { useHosts, useMeta, useTenants } from "../api/queries";
 import type { TenantRow } from "../api/types";
 import { Choose } from "../components/form";
+import { UserLink } from "../components/portal";
 import { Code, Loaded, None, PageHeader, Phase, Section, Time } from "../components/status";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { phaseLabel } from "../lib/labels";
@@ -17,10 +21,11 @@ export function TenantsPage() {
   const [params, setParams] = useSearchParams();
   const phase = params.get("phase") ?? "";
   const host = params.get("host") ?? "";
+  const owner = params.get("owner") ?? "";
   const onlyAttention = params.get("attention") === "1";
   const meta = useMeta();
   const hosts = useHosts();
-  const tenants = useTenants({ phase, host });
+  const tenants = useTenants({ phase, host, owner });
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -61,10 +66,24 @@ export function TenantsPage() {
             <Checkbox checked={onlyAttention} onCheckedChange={(c) => set("attention", c ? "1" : "")} />
             只看需要关注的
           </label>
+          {owner !== "" && <OwnerFilter id={owner} onClear={() => set("owner", "")} />}
         </div>
         <Loaded q={tenants}>{(rows) => <TenantTable rows={onlyAttention ? rows.filter((r) => r.attention) : rows} />}</Loaded>
       </Section>
     </>
+  );
+}
+
+/** Only one user's tenants: whose, and how to see all again. */
+function OwnerFilter({ id, onClear }: { id: string; onClear: () => void }) {
+  const user = useUser(id);
+  return (
+    <span className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-md border bg-background py-1 pr-1 pl-2.5" data-testid="owner-filter">
+      只看归 <UserLink user={{ id, email: user.data?.email }} className="font-medium" /> 的
+      <Button type="button" size="icon-xs" variant="ghost" aria-label="不按归属筛" onClick={onClear}>
+        <XIcon />
+      </Button>
+    </span>
   );
 }
 
@@ -82,6 +101,7 @@ function TenantTable({ rows }: { rows: TenantRow[] }) {
             <TableHead>原因</TableHead>
             <TableHead>出口 IP</TableHead>
             <TableHead>接入</TableHead>
+            <TableHead>归属</TableHead>
             <TableHead className="pr-6">交付于</TableHead>
           </TableRow>
         </TableHeader>
@@ -120,6 +140,9 @@ function TenantTable({ rows }: { rows: TenantRow[] }) {
                 <TableCell className="font-mono text-xs">{t.egressIP ?? "—"}</TableCell>
                 <TableCell>
                   <Code code={t.accessState} kind="state" />
+                </TableCell>
+                <TableCell className="max-w-48 text-xs whitespace-normal">
+                  <UserLink user={t.owner} />
                 </TableCell>
                 <TableCell className="pr-6">
                   <Time at={t.deliveredAt} />

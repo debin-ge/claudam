@@ -132,6 +132,9 @@ func (d *Deriver) OnStatus(ctx context.Context, tx pgx.Tx, host string, items []
 			if err := storeWorkHostKey(ctx, tx, s, host, it); err != nil {
 				return err
 			}
+			if err := finishHandover(ctx, tx, it.Name); err != nil {
+				return err
+			}
 		case resources.KindAccessPoint:
 			s.accessPoints[host] = true
 		}
@@ -213,6 +216,9 @@ func (d *Deriver) Evaluate(ctx context.Context, id string) error {
 	s := newTxState()
 	err := d.DB.Tx(ctx, func(tx pgx.Tx) error {
 		if err := d.evaluate(ctx, tx, s, id); err != nil {
+			return err
+		}
+		if err := finishHandover(ctx, tx, id); err != nil {
 			return err
 		}
 		return d.recomputeAccounts(ctx, tx, s)
@@ -338,12 +344,33 @@ func (d *Deriver) evaluate(ctx context.Context, tx pgx.Tx, s *txState, id string
 			}
 			t.EverReady = true
 			s.accounts[t.HostName()] = true
+			if t.Ownership == tenants.Assigned && t.OwnerID != nil {
+				// Delivered (12 §6): the mail is queued in the same step, so
+				// it is neither lost nor sent twice.
+				if err := pg.QueueNotice(ctx, tx, *t.OwnerID, pg.NoticeDelivered, pg.NoticeData{Environment: t.ID}, d.now().UTC()); err != nil {
+					return err
+				}
+			}
 		}
 		if from == t.Phase {
 			return nil // a new reason only
 		}
 	}
 	return nil
+}
+
+// finishHandover gives a tenant to its next owner once nothing of the old
+// one is left (05 §2.8).
+func finishHandover(ctx context.Context, tx pgx.Tx, id string) error {
+	t, err := tenants.Lock(ctx, tx, id)
+	if errors.Is(err, pg.ErrNotFound) {
+		return nil
+	}
+	if err != nil || t.Ownership != tenants.Transferring {
+		return err
+	}
+	_, err = tenants.FinishHandover(ctx, tx, &t)
+	return err
 }
 
 // storeWorkHostKey stores the work VM host key from a tenant's mirrored

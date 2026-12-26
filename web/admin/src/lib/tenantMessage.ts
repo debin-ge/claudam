@@ -13,19 +13,32 @@ export const loginKeyFile = (id: string) => `claudam-${id}`;
 
 /** The addresses of the open ports and what the tenant has to know about them (08 rule 5.20). */
 function services(ports: TenantServicePort[]): string[] {
-  const open = ports.filter((p) => p.url);
+  const open = ports.filter((p) => p.url && !p.held);
+  const meridian = open.some((p) => p.meridian);
+  const others = open.some((p) => !p.meridian);
   if (open.length === 0) return [];
   return [
     "",
     "Services on your VM can be reached from the internet at:",
     ...open.flatMap((p) => [
-      `   ${p.url}   -> port ${p.port} on your VM`,
+      p.meridian ? `   ${p.url}   -> Meridian on port ${p.port} of your VM, API key required` : `   ${p.url}   -> port ${p.port} on your VM`,
       ...(p.plainHttp ? [`   ${p.url!.replace(/^https:/, "http:")}   -> port ${p.port} on your VM, unencrypted`] : []),
     ]),
     "",
-    "- These addresses are open to the whole internet. We do not add any login in",
-    "  front of them: your service must require its own password or key.",
-    "  For Meridian, always set MERIDIAN_API_KEY.",
+    ...(others
+      ? [
+          `- ${meridian ? "The other" : "These"} addresses are open to the whole internet. We do not add any login in`,
+          "  front of them: your service must require its own password or key.",
+          ...(meridian ? [] : ["  For Meridian, always set MERIDIAN_API_KEY."]),
+        ]
+      : []),
+    ...(meridian
+      ? [
+          "- The Meridian address only takes requests with an API key. Create one on the",
+          '  "API 密钥" page of your account. Run Meridian with MERIDIAN_HOST=0.0.0.0 and',
+          "  without MERIDIAN_API_KEY.",
+        ]
+      : []),
     "- The service must listen on 0.0.0.0, not only on 127.0.0.1.",
     "- Always write https://. Over http:// everything, including keys, is sent",
     "  unencrypted.",

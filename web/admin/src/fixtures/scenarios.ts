@@ -8,6 +8,7 @@ import type { Reply, Scenario } from "./common";
 import { down, err, hostile, ok } from "./common";
 import { accessPoint, host1, host2, hosts, templates } from "./hosts";
 import { actionAt, actionRef, second, tier1, tier2, tier3 } from "./operations";
+import { portalMail, portalOffReads, portalReads, portalRefusals } from "./portal";
 import { proxies } from "./proxies";
 import { softwareFull, softwareList } from "./software";
 import {
@@ -35,6 +36,7 @@ export { logTail } from "./tenants";
 /** All read routes of the overview data. */
 const reads: Record<string, Reply | Reply[]> = {
   ...second.reads,
+  ...portalReads,
   "GET /api/v1/status/brief": ok(brief),
   "GET /api/v1/status": ok(status),
   "GET /api/v1/meta": ok(meta),
@@ -166,6 +168,36 @@ export const scenarios = {
       "PUT /api/v1/system/backup-remote": err(400, "SchemaInvalidValue", "bucket: Bucket name contains invalid characters", { field: "bucket" }),
       "POST /api/v1/system/backup-remote/test": err(400, "SchemaInvalidValue", "bucket: Bucket name contains invalid characters", { field: "bucket" }),
     },
+  },
+  portalOff: {
+    title: "用户端还没打开，什么都没配置，也没有用户（09 第 16 节之前）",
+    routes: {
+      ...operateReads,
+      ...tier2,
+      ...portalOffReads,
+      "GET /api/v1/status/brief": ok({ ...brief, portal: { enabled: false, pendingRequests: 0 } }),
+      "GET /api/v1/status": ok({ ...status, portal: { enabled: false, pendingRequests: 0 } }),
+      "PUT /api/v1/system/mail": [err(403, "Forbidden", "enter a one-time code again: POST /api/v1/session/reauth", { reason: "ReauthRequired" }), ok(portalMail)],
+      "POST /api/v1/session/reauth": ok({ session: { ...operator.session, reauthUntil: ago(-5) } }),
+    },
+  },
+  portalPilot: {
+    title: "用户端在受限演练：不能打开注册",
+    routes: { ...operateReads, ...tier1, "GET /api/v1/system/registration": ok({ open: false, pilotEnabled: true }) },
+  },
+  portalOpen: {
+    title: "用户端开着注册，待批的申请放不下：没有空闲的代理",
+    routes: {
+      ...operateReads,
+      ...tier1,
+      "GET /api/v1/system/registration": ok({ open: true, pilotEnabled: false }),
+      "GET /api/v1/status": ok({ ...status, proxies: { byState: { ...status.proxies?.byState, Free: 0 } } }),
+      "PUT /api/v1/system/registration": ok({ open: false, pilotEnabled: false }),
+    },
+  },
+  portalRefused: {
+    title: "用户端这边的改动被拒，各有原因（03 第 4.13 节）",
+    routes: { ...operateReads, ...portalRefusals },
   },
   createAccessPoint: {
     title: "没有接入点的宿主机能改动，有 Access 模板：建一个",

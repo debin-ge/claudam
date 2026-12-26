@@ -80,6 +80,17 @@ describe("tenantMessage", () => {
     expect(text).toContain("- To open another port or close one, ask us.\n\nRunning tunnels");
     expect(text).not.toContain("9001");
     expect(text.endsWith("open a port.\n")).toBe(true);
+    const withMeridian = tenantMessage(a, "aB3xQ9", [
+      { port: 3456, url: "https://ab3xq93456.claudam.example", meridian: true },
+      { port: 9000, url: "https://ab3xq99000.claudam.example" },
+      { port: 9002, url: "https://ab3xq99002.claudam.example", held: true },
+    ])!;
+    expect(withMeridian).toContain("   https://ab3xq93456.claudam.example   -> Meridian on port 3456 of your VM, API key required\n");
+    expect(withMeridian).toContain("- The other addresses are open to the whole internet.");
+    expect(withMeridian).toContain("  without MERIDIAN_API_KEY.\n- The service must listen");
+    expect(withMeridian).not.toContain("always set MERIDIAN_API_KEY");
+    expect(withMeridian).not.toContain("9002");
+    expect(tenantMessage(a, "aB3xQ9", [{ port: 3456, url: "https://ab3xq93456.claudam.example", meridian: true }])).not.toContain("whole internet");
     // None open, or none with an address: nothing about services.
     for (const ports of [[], [{ port: 9001, url: "" }]]) expect(tenantMessage(a, "aB3xQ9", ports)).toBe(tenantMessage(a, "aB3xQ9"));
     expect(tenantMessage(a, "aB3xQ9")).not.toContain("Services on your VM");

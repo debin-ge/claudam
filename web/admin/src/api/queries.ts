@@ -92,6 +92,8 @@ export const PAGE = 1000;
 export interface TenantFilter {
   phase?: string;
   host?: string;
+  /** a portal user's id (03 §4.13). */
+  owner?: string;
 }
 
 /** All tenants matching the filter, page after page. */

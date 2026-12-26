@@ -1,0 +1,34 @@
+# The web container (11 §2.1, §4.3; 12 §2.1): the web admin on 8080, the
+# user portal on 8081, and /api/ of both passed to claudam-control with the
+# Host header as the browser sent it. Runs as a non-root user on a read-only
+# file system: no admin endpoint, no automatic HTTPS, no saved config. The
+# sites themselves are in site.caddy, shared with the host's
+# deploy/host/Caddyfile.
+{
+	admin off
+	auto_https off
+	persist_config off
+	# When claudam-control cannot be reached, Caddy logs the request with its
+	# headers and address; Google's authorization code is in one (12 §2.1).
+	log default {
+		format filter {
+			wrap json
+			request>headers delete
+			request>uri delete
+		}
+	}
+}
+
+import site.caddy
+
+# Plain HTTP on this computer: no transport headers.
+(transport) {
+}
+
+:8080 {
+	import site claudam-control:7080 /srv/admin
+}
+
+:8081 {
+	import portal claudam-control:7080 /srv/portal
+}

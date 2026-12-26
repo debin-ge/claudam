@@ -11,6 +11,7 @@ import (
 	"claudam/internal/control/tenants"
 	"claudam/internal/guest/gwapi"
 	"claudam/internal/resources"
+	"claudam/internal/store/pg"
 	"claudam/internal/store/pg/pgtest"
 )
 
@@ -334,5 +335,40 @@ func TestEgressDuplicate(t *testing.T) {
 	e.WantPhase(ids[1], tenants.ProxySwapping, "*")
 	if st := e.Proxy(p1).State; st != proxies.Duplicate {
 		t.Fatalf("proxy is %s", st)
+	}
+}
+
+// The first Ready of a user's tenant queues one mail, in the step that
+// records the delivery; later ones, a tenant of nobody and one being handed
+// over queue none (12 §6).
+func TestDeliveryNotice(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	e.AddHost("metal-a", 1, big)
+	e.AddProxies(10, 4)
+	e.AddUser("a", 5)
+	e.AddUser("b", 5)
+	ids := provision(t, e, "k", 3)
+	a, b := "a", "b"
+	for _, id := range ids[:2] {
+		if _, err := e.Tenants.SetOwner(e.Ctx, id, &a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pending, err := e.Tenants.SetOwner(e.Ctx, ids[1], &b); err != nil || !pending {
+		t.Fatalf("%v %v", pending, err)
+	}
+	e.Deliver("metal-a")
+	for range 2 {
+		for _, id := range ids {
+			e.ReportTenant(id, ctltest.Report{Phase: resources.TenantReady, EverReady: true, ProxyVerified: ctltest.ProxyCond(true, "Pass", endpoint(e, id), "1.2.3.250")})
+			e.WantPhase(id, tenants.Ready, "")
+			e.ReportTenant(id, ctltest.Report{Phase: resources.TenantDegraded, EverReady: true})
+		}
+	}
+	if n := e.Count(`SELECT count(*) FROM mail_outbox`); n != 1 {
+		t.Fatalf("%d mails", n)
+	}
+	if n := e.Count(`SELECT count(*) FROM mail_outbox WHERE user_id = 'a' AND kind = $1 AND data->>'environment' = $2`, pg.NoticeDelivered, ids[0]); n != 1 {
+		t.Fatal("not the mail about the delivery")
 	}
 }

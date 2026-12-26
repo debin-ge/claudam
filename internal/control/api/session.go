@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"claudam/internal/control/credential"
+	"claudam/internal/control/reqmeta"
 	"claudam/internal/control/secrets"
 	"claudam/internal/resources"
 	"claudam/internal/store/pg"
@@ -52,7 +53,6 @@ const (
 	sessionActorAdmin   = "admin"
 	maxLoginBody        = 4 << 10
 	maxSessionLabel     = 40
-	maxUserAgent        = 200
 	adminTokenFPInput   = "claudam-session-v1"
 )
 
@@ -395,6 +395,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		code = *req.Code
 	}
 	ok, err := s.checkCredential(r.Context(), req.Password, code)
+	if errors.Is(err, credential.ErrBusy) {
+		ri.summary = map[string]any{"result": "busy", "label": label}
+		return hashingBusy(w)
+	}
 	if err != nil {
 		return err
 	}
@@ -407,7 +411,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 
 	now := s.Now()
 	sess := pg.Session{Scope: sessionScopeOperate, Auth: pg.SessionAuthPassword, Label: label, Actor: sessionActorAdmin,
-		CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(s.SessionMax), ReauthAt: &now, UserAgent: cleanUserAgent(r.UserAgent())}
+		CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(s.SessionMax), ReauthAt: &now, UserAgent: reqmeta.UserAgent(r), Host: r.Host}
 	tok, err := s.createSession(r, &sess, true)
 	if err != nil {
 		return err
@@ -439,10 +443,9 @@ func (s *Server) checkCredential(ctx context.Context, password, code string) (bo
 	}
 	set := hash != ""
 	if !set {
-		hash = s.dummyHash()
 		secret = make([]byte, credential.SecretLen)
 	}
-	pwOK, err := s.verifyPassword(hash, password)
+	pwOK, err := s.verifyPassword(ctx, hash, password)
 	if err != nil {
 		return false, err
 	}
@@ -461,12 +464,30 @@ func (s *Server) checkCredential(ctx context.Context, password, code string) (bo
 	return taken, err
 }
 
-// verifyPassword is credential.Verify; tests count the calls.
-func (s *Server) verifyPassword(hash, password string) (bool, error) {
-	if s.hashHook != nil {
-		s.hashHook()
+// verifyPassword is credential.Verify behind the gate; without a hash it
+// compares with the dummy one. credential.ErrBusy means nothing was
+// computed. Tests count the calls.
+func (s *Server) verifyPassword(ctx context.Context, hash, password string) (ok bool, err error) {
+	gateErr := s.hashing.Do(ctx, func() {
+		if s.hashHook != nil {
+			s.hashHook()
+		}
+		if hash == "" {
+			hash = s.dummyHash()
+		}
+		ok, err = credential.Verify(hash, password)
+	})
+	if gateErr != nil {
+		return false, gateErr
 	}
-	return credential.Verify(hash, password)
+	return ok, err
+}
+
+// hashingBusy answers 503 when a password could not be computed now (03
+// §4.9). It is not a failed login: nothing is counted.
+func hashingBusy(w http.ResponseWriter) error {
+	w.Header().Set("Retry-After", strconv.Itoa(int(credential.GateWait/time.Second)))
+	return Errorf(http.StatusServiceUnavailable, resources.CodeUnavailable, "too many logins at the same time; try again in a few seconds")
 }
 
 // dummyHash is a hash of a random password with the parameters in use,
@@ -536,7 +557,7 @@ func (s *Server) loginRead(w http.ResponseWriter, r *http.Request) error {
 	ri.summary = map[string]any{"result": "error", "label": label}
 	now := s.Now()
 	sess := pg.Session{AdminTokenFP: adminTokenFP(s.Keys.Token), Scope: sessionScopeRead, Auth: pg.SessionAuthToken, Label: label,
-		Actor: sessionActorAdmin, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(s.ReadSessionMax), UserAgent: cleanUserAgent(r.UserAgent())}
+		Actor: sessionActorAdmin, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(s.ReadSessionMax), UserAgent: reqmeta.UserAgent(r)}
 	tok, err := s.createSession(r, &sess, false)
 	if err != nil {
 		return err
@@ -668,25 +689,6 @@ func validLabel(l string) bool {
 		}
 	}
 	return true
-}
-
-// cleanUserAgent keeps the browser identification for display: valid
-// UTF-8, no control characters, at most 200 characters (05 §2.5).
-func cleanUserAgent(ua string) string {
-	ua = strings.ToValidUTF8(ua, "�")
-	var b strings.Builder
-	n := 0
-	for _, c := range ua {
-		if n == maxUserAgent {
-			break
-		}
-		if unicode.IsControl(c) {
-			c = ' '
-		}
-		b.WriteRune(c)
-		n++
-	}
-	return b.String()
 }
 
 // newSessionToken returns a session token and its SHA-256.

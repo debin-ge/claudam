@@ -10,17 +10,20 @@ import { DevModeContext, markDevSessionExpired, type DevSetup } from "./lib/dev"
 import { readSessionToken } from "./lib/session";
 import { LoginPage } from "./pages/Login";
 import { AccessPointPage } from "./pages/AccessPoint";
+import { AnnouncementsPage } from "./pages/Announcements";
 import { EventsPage } from "./pages/Events";
 import { HostDetailPage, HostsPage } from "./pages/Hosts";
 import { NotFound } from "./pages/NotFound";
 import { OverviewPage } from "./pages/Overview";
 import { ProxiesPage } from "./pages/Proxies";
 import { AuditPage, BackupsPage } from "./pages/Records";
+import { RequestsPage } from "./pages/Requests";
 import { SystemPage } from "./pages/System";
 import { SoftwarePage } from "./pages/Software";
 import { TemplatesPage } from "./pages/Templates";
 import { TenantDetailPage } from "./pages/TenantDetail";
 import { TenantsPage } from "./pages/Tenants";
+import { UserDetailPage, UsersPage } from "./pages/Users";
 
 function RequireSession({ dev, children }: { dev: DevSetup | null; children: ReactNode }) {
   const location = useLocation();
@@ -38,7 +41,7 @@ export function createApp(dev: DevSetup | null = null) {
       queries: { retry: 1, refetchOnWindowFocus: true },
     },
   });
-  // The pages of 11 §5; navItems (Layout) lists the ten on top.
+  // The pages of 11 §5; navItems (Layout) lists the thirteen on top.
   const pages = [
     { index: true, element: <OverviewPage /> },
     { path: "tenants", element: <TenantsPage /> },
@@ -49,6 +52,10 @@ export function createApp(dev: DevSetup | null = null) {
     { path: "proxies", element: <ProxiesPage /> },
     { path: "templates", element: <TemplatesPage /> },
     { path: "software", element: <SoftwarePage /> },
+    { path: "users", element: <UsersPage /> },
+    { path: "users/:id", element: <UserDetailPage /> },
+    { path: "requests", element: <RequestsPage /> },
+    { path: "announcements", element: <AnnouncementsPage /> },
     { path: "events", element: <EventsPage /> },
     { path: "audit", element: <AuditPage /> },
     { path: "backups", element: <BackupsPage /> },

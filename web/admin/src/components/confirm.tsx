@@ -46,6 +46,9 @@ export function ConfirmBox({ label, heading, name, what, consequences, children,
   const matches = name !== "" && typed === name;
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    // React sends it on through the portal: a box opened from a form would
+    // submit that form too, and open again.
+    e.stopPropagation();
     // The button is greyed already; this is the rule itself (11 §6).
     if (!matches || invalid || blocked) return;
     onConfirm(typed);

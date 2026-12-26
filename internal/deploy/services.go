@@ -179,9 +179,8 @@ func certPEM(c *x509.Certificate) []byte {
 }
 
 // checkOrigin checks the certificate Cloudflare signed (09 §15.3 step 5):
-// for the wildcard name only, for this key, valid now. With the domain
-// itself in it Caddy would take it for the web admin too and stop renewing
-// that one's.
+// for the wildcard name only, for this key, valid now. The domain itself
+// has a certificate of its own, which Caddy renews.
 func checkOrigin(cert, key []byte, domain string, now time.Time) (*x509.Certificate, error) {
 	c, err := pki.ParseCert(bytes.TrimSpace(cert))
 	if err != nil {
@@ -276,6 +275,7 @@ func (d *Deployer) ServicesOff(ctx context.Context) error {
 // servicesState is what scriptServicesState printed.
 type servicesState struct {
 	dir, domain  string
+	admin        string // where the web admin is
 	files, units map[string]string
 	ranges       []netip.Prefix
 }
@@ -290,6 +290,8 @@ func parseServicesState(out string) servicesState {
 			s.dir = v
 		case "domain":
 			s.domain = v
+		case "admin":
+			s.admin = v
 		case "file":
 			f, m, _ := strings.Cut(v, " ")
 			s.files[f] = m
@@ -375,16 +377,16 @@ func (d *Deployer) dial(ctx context.Context, addr string) (net.Conn, error) {
 	return nd.DialContext(ctx, "tcp", addr)
 }
 
-// checkWebAdmin: the domain itself, straight to the host, has a
-// certificate this computer trusts, from Let's Encrypt.
-func (d *Deployer) checkWebAdmin(ctx context.Context) (bool, string) {
+// checkOwnCertificate: name, straight to the host, has a certificate this
+// computer trusts, from Let's Encrypt.
+func (d *Deployer) checkOwnCertificate(ctx context.Context, name string) (bool, string) {
 	c, err := d.dial(ctx, net.JoinHostPort(d.Cfg.Host, "443"))
 	if err != nil {
 		return false, err.Error()
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
-	tc := tls.Client(c, &tls.Config{ServerName: d.Cfg.Domain, RootCAs: d.Roots, MinVersion: tls.VersionTLS12})
+	tc := tls.Client(c, &tls.Config{ServerName: name, RootCAs: d.Roots, MinVersion: tls.VersionTLS12})
 	if err := tc.HandshakeContext(ctx); err != nil {
 		return false, err.Error()
 	}
@@ -514,24 +516,26 @@ func (d *Deployer) ServicesCheck(ctx context.Context) error {
 	}
 	item(true, "installed on the host", hostWebDir+", CLAUDAM_SERVICE_DOMAIN="+st.domain+", both services active")
 
-	resolve := func(name string) (string, error) {
-		return d.run(ctx, script{vars: [][2]string{{"domain", name}}, body: scriptResolve}, runOpts{capture: true})
+	names := d.Cfg.names(st.admin)
+	for _, name := range names {
+		ok, detail, err := d.resolvesHere(ctx, name)
+		if err != nil {
+			return err
+		}
+		item(ok, name+" resolves to HOST only", detail)
 	}
-	res, err := resolve(d.Cfg.Domain)
+	res, err := d.run(ctx, script{vars: [][2]string{{"domain", checkName + "." + d.Cfg.Domain}}, body: scriptResolve}, runOpts{capture: true})
 	if err != nil {
-		return fmt.Errorf("resolving the domain on the host: %w", err)
-	}
-	ok, detail := judgeResolve(res, d.Cfg.Host)
-	item(ok, d.Cfg.Domain+" resolves to HOST only", detail)
-	if res, err = resolve(checkName + "." + d.Cfg.Domain); err != nil {
 		return fmt.Errorf("resolving a service name on the host: %w", err)
 	}
 	edge, ok, detail := judgeCloudflare(res, st.ranges)
 	item(ok, "*."+d.Cfg.Domain+" resolves to Cloudflare", detail)
 
 	d.printf("  (this computer: connections to HOST's 443 and 80, and to Cloudflare)\n")
-	ok, detail = d.checkWebAdmin(ctx)
-	item(ok, "the web admin's certificate is from Let's Encrypt", detail)
+	for _, name := range names {
+		ok, detail = d.checkOwnCertificate(ctx, name)
+		item(ok, "the certificate of "+name+" is from Let's Encrypt", detail)
+	}
 	ok, detail = d.checkDirect443(ctx)
 	item(ok, "a service's name straight to HOST:443 is refused", detail)
 	open, ok, detail := d.checkDirect80(ctx)

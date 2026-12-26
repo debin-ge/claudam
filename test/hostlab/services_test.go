@@ -199,7 +199,7 @@ func testServicesOff(t *testing.T, h *host) {
 	servicesAreOn(t, h) // through an upgrade, a rollback and another upgrade
 	h.mustDeploy(t, "services-off")
 	servicesAreOff(t, h)
-	h.must(t, `sed 's/@DOMAIN@/`+domain+`/g' /opt/claudam/current/host/control.env | cmp - /etc/claudam/control.env`)
+	webAdminIsAt(t, h, adminDomain)
 	ids := h.invocations(t)
 	if c := changes(h.mustDeploy(t, "services-off")); len(c) > 0 || h.invocations(t) != ids {
 		t.Errorf("the second services-off changed: %q", c)

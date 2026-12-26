@@ -1,0 +1,19 @@
+# The main domain while the web admin has a name of its own and the user
+# portal is not open (11 §2.4): one page that says so. 503, so that no
+# search engine keeps it.
+{$CLAUDAM_MAIN_DOMAIN} {
+	import certificate
+	import transport
+	header {
+		Content-Security-Policy "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Cache-Control no-store
+		Content-Type "text/html; charset=utf-8"
+	}
+	# The web admin's session cookie from when it was here: pages can read
+	# it, and this name is about to be somebody else's.
+	@old header_regexp Cookie (^|;\s*)__Host-claudam_session=
+	header @old Set-Cookie "__Host-claudam_session=; Path=/; Secure; SameSite=Strict; Max-Age=0"
+	respond `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>还没开放</title></head><body><h1>还没开放</h1><p>这里还没有开放，请以后再来。</p></body></html>` 503
+}

@@ -131,8 +131,7 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 	}
 	hosts := map[string]bool{}
 	for i := len(have); i < req.Count; i++ {
-		var placedOn string
-		var unsched string
+		var placedOn, id, unsched string
 		if err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `INSERT INTO idempotency_keys (key, request_hash, response) VALUES ($1, $2, $3) ON CONFLICT (key) DO NOTHING`,
 				req.Key, hash, json.RawMessage(`{"complete":false}`)); err != nil {
@@ -142,9 +141,9 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 			if err != nil {
 				return err
 			}
-			placedOn, unsched = t.HostName(), ""
+			placedOn, id, unsched = t.HostName(), t.ID, ""
 			if t.Phase == tenants.Unschedulable {
-				unsched = t.ID + ": " + reason
+				unsched = reason
 			}
 			faults.Point("schedule:pre-commit")
 			return nil
@@ -155,8 +154,7 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 			hosts[placedOn] = true
 		}
 		if unsched != "" {
-			_ = s.DB.AddEvent(ctx, nil, resources.LevelWarning, resources.EvCPTenantUnschedulable, resources.KindTenant, unsched[:core.IDLength],
-				"tenant cannot be scheduled yet: "+unsched[core.IDLength+2:], nil)
+			s.unschedulable(ctx, id, unsched)
 		}
 	}
 	for h := range hosts {
@@ -186,6 +184,92 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 		return Result{}, err
 	}
 	return res, nil
+}
+
+// Approval is the operator's yes to an environment request (12 §6).
+type Approval struct {
+	Request string
+	// Software replaces the items the user chose; nil keeps them.
+	Software *[]string
+	// By is audit_log.actor of the operator.
+	By string
+}
+
+// Approve opens a tenant for a pending request: the tenant, its owner, the
+// request's end and the mail to the user come together or not at all. A
+// request approved before gets the same tenant again.
+func (s *Scheduler) Approve(ctx context.Context, a Approval) (Brief, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out Brief
+	var host, unsched string
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		r, u, err := pg.LockRequest(ctx, tx, a.Request)
+		if err != nil {
+			return err
+		}
+		if r.State == pg.RequestApproved && r.TenantID != nil {
+			t, err := tenants.Get(ctx, tx, *r.TenantID)
+			out = Brief{ID: t.ID, Phase: t.Phase}
+			return err
+		}
+		if r.State != pg.RequestPending {
+			return pg.ErrAlreadyDecided
+		}
+		if u.DisabledAt != nil {
+			return tenants.UserDisabled(u.ID)
+		}
+		have, err := pg.CountTenants(ctx, tx, u.ID)
+		if err != nil {
+			return err
+		}
+		if have+1 > u.TenantLimit {
+			return pg.ErrTenantLimit
+		}
+		names := r.Software
+		if a.Software != nil {
+			names = *a.Software
+		}
+		if _, err := software.Resolve(ctx, tx, "software", names); err != nil {
+			return err
+		}
+		t, reason, err := s.provisionOne(ctx, tx, Request{Software: names})
+		if err != nil {
+			return err
+		}
+		if err := tenants.Assign(ctx, tx, &t, &u.ID); err != nil {
+			return err
+		}
+		at := s.now().UTC()
+		if err := pg.DecideRequest(ctx, tx, r.ID, pg.RequestApproved, "", &t.ID, a.By, at); err != nil {
+			return err
+		}
+		if err := pg.QueueNotice(ctx, tx, u.ID, pg.NoticeApproved, pg.NoticeData{Environment: t.ID}, at); err != nil {
+			return err
+		}
+		out, host = Brief{ID: t.ID, Phase: t.Phase}, t.HostName()
+		if t.Phase == tenants.Unschedulable {
+			unsched = reason
+		}
+		faults.Point("schedule:pre-commit")
+		return nil
+	})
+	if err != nil {
+		return Brief{}, err
+	}
+	if unsched != "" {
+		s.unschedulable(ctx, out.ID, unsched)
+	}
+	if host != "" && s.Kick != nil {
+		s.Kick(host)
+	}
+	return out, nil
+}
+
+// unschedulable records that a new tenant has to wait.
+func (s *Scheduler) unschedulable(ctx context.Context, id, reason string) {
+	_ = s.DB.AddEvent(ctx, nil, resources.LevelWarning, resources.EvCPTenantUnschedulable, resources.KindTenant, id,
+		"tenant cannot be scheduled yet: "+reason, nil)
 }
 
 // provisionOne registers a new id and tries to place it.

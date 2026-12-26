@@ -144,6 +144,12 @@ export type ServicesAnswer = JSONAnswer<"/api/v1/tenants/{id}/services", "put", 
 export const putServices = (id: string, ports: ServicesBody["ports"]) =>
   request<ServicesAnswer>("PUT", `/api/v1/tenants/${e(id)}/services`, { body: { ports } });
 
+export type FrozenAnswer = JSONAnswer<"/api/v1/tenants/{id}/meridian/frozen", "put", 200>;
+
+/** Stops the way to a tenant's Meridian, or opens it again; the keys stay (13 §5). */
+export const setMeridianFrozen = (id: string, frozen: boolean) =>
+  request<FrozenAnswer>("PUT", `/api/v1/tenants/${e(id)}/meridian/frozen`, { body: { frozen } });
+
 export const revokeAccessKey = (id: string) => request<void>("DELETE", `/api/v1/tenants/${e(id)}/access-key`);
 
 /**

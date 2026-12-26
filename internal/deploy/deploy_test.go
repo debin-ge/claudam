@@ -41,12 +41,25 @@ NODE=pve01
 		t.Fatal(err)
 	}
 	want := Config{Host: "203.0.113.121", SSHPort: 2222, SSHKey: filepath.FromSlash("deploy/keys/ssh/id_ed25519"),
-		SSHHostKey: "SHA256:" + strings.Repeat("a", 43), Domain: "claudam.example", Repo: "account/claudam", Node: "pve01",
+		SSHHostKey: "SHA256:" + strings.Repeat("a", 43), Domain: "claudam.example", AdminDomain: "claudam.example", Repo: "account/claudam", Node: "pve01",
 		Keys: filepath.FromSlash("deploy/keys")}
 	if c != want {
 		t.Fatalf("got %+v\nwant %+v", c, want)
 	}
+	want.AdminDomain = "admin.claudam.example"
+	if c, err = ParseConfig(strings.NewReader(good + "ADMIN_DOMAIN=Admin.Claudam.Example\n")); err != nil || c != want {
+		t.Fatalf("with ADMIN_DOMAIN: %+v, %v", c, err)
+	}
+	want.AdminDomain, want.UserContact = "claudam.example", "help@claudam.example"
+	if c, err = ParseConfig(strings.NewReader(good + "USER_CONTACT=help@claudam.example\n")); err != nil || c != want {
+		t.Fatalf("with USER_CONTACT: %+v, %v", c, err)
+	}
 	for name, mutate := range map[string]func(string) string{
+		"no address":       func(s string) string { return s + "USER_CONTACT=help\n" },
+		"address and name": func(s string) string { return s + "USER_CONTACT=Help <help@claudam.example>\n" },
+		"address to quote": func(s string) string { return s + "USER_CONTACT=he$lp@claudam.example\n" },
+		"admin domain":     func(s string) string { return s + "ADMIN_DOMAIN=admin_claudam\n" },
+		"a tenant's name":  func(s string) string { return s + "ADMIN_DOMAIN=ab3xq93456.claudam.example\n" },
 		"unknown key":      func(s string) string { return s + "HOSTS=x\n" },
 		"not KEY=VALUE":    func(s string) string { return s + "HOST\n" },
 		"a name for HOST":  func(s string) string { return strings.Replace(s, "203.0.113.121", "pve01.claudam.example", 1) },
@@ -408,8 +421,8 @@ func newFake(t *testing.T, answer func(string, []byte) (string, int)) (*Deployer
 		return answer(s, in)
 	}}
 	var out bytes.Buffer
-	d := &Deployer{Cfg: Config{Host: "203.0.113.121", SSHPort: 22, Node: "pve01", Domain: "claudam.example", Repo: "account/claudam",
-		Keys: t.TempDir()}, Remote: f, Out: &out}
+	d := &Deployer{Cfg: Config{Host: "203.0.113.121", SSHPort: 22, Node: "pve01", Domain: "claudam.example", AdminDomain: "claudam.example",
+		Repo: "account/claudam", Keys: t.TempDir()}, Remote: f, Out: &out}
 	return d, f, &out
 }
 

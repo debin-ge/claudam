@@ -116,3 +116,41 @@ func TestConfigRefusesLegacyEnv(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// The user portal is off unless it has an address of its own (03 §5).
+func TestConfigUserPortal(t *testing.T) {
+	t.Setenv("CLAUDAM_DATABASE_URL", "postgres://claudam@db/claudam")
+	c, err := FromEnv()
+	if err != nil || c.UserOrigin != "" || c.UserSessionIdle != 168*time.Hour || c.UserSessionMax != 720*time.Hour {
+		t.Fatalf("defaults %q %v %v %v", c.UserOrigin, c.UserSessionIdle, c.UserSessionMax, err)
+	}
+	t.Setenv("CLAUDAM_PUBLIC_HOSTS", "admin.claudam.example")
+	t.Setenv("CLAUDAM_USER_ORIGIN", "https://claudam.example")
+	t.Setenv("CLAUDAM_USER_SESSION_IDLE", "24h")
+	t.Setenv("CLAUDAM_USER_SESSION_MAX", "48h")
+	if c, err = FromEnv(); err != nil || c.UserOrigin != "https://claudam.example" || c.UserSessionIdle != 24*time.Hour || c.UserSessionMax != 48*time.Hour {
+		t.Fatalf("%q %v %v %v", c.UserOrigin, c.UserSessionIdle, c.UserSessionMax, err)
+	}
+	for _, bad := range []string{"claudam.example", "https://claudam.example/", "http://claudam.example", "https://ADMIN.claudam.example", "https://admin.claudam.example"} {
+		t.Setenv("CLAUDAM_USER_ORIGIN", bad)
+		if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "CLAUDAM_USER_ORIGIN") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+	t.Setenv("CLAUDAM_USER_ORIGIN", "https://claudam.example")
+	for _, bad := range []string{"help", "Help <help" + "@example.com>", "a" + "@example.com, b" + "@example.com"} {
+		t.Setenv("CLAUDAM_USER_CONTACT", bad)
+		if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "CLAUDAM_USER_CONTACT") {
+			t.Errorf("CLAUDAM_USER_CONTACT=%q: %v", bad, err)
+		}
+	}
+	t.Setenv("CLAUDAM_USER_CONTACT", "help"+"@example.com")
+	t.Setenv("CLAUDAM_USER_PILOT_EMAILS_FILE", "/run/pilot")
+	if c, err = FromEnv(); err != nil || c.UserPilotEmailsFile != "/run/pilot" || c.UserContact != "help"+"@example.com" {
+		t.Errorf("trial list %q, contact %q, %v", c.UserPilotEmailsFile, c.UserContact, err)
+	}
+	t.Setenv("CLAUDAM_USER_ORIGIN", "http://localhost:7080")
+	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "CLAUDAM_LOCAL_HOSTS") {
+		t.Errorf("the local name taken twice: %v", err)
+	}
+}

@@ -89,7 +89,14 @@ func (s *Server) putAdminCredential(w http.ResponseWriter, r *http.Request) erro
 		return invalid("password", "%s", err.Error())
 	}
 	ri.summary = map[string]any{"result": "error"}
-	hash, err := credential.Hash(req.Password, s.PasswordParams)
+	var hash string
+	var err error
+	if gateErr := s.hashing.Do(r.Context(), func() { hash, err = credential.Hash(req.Password, s.PasswordParams) }); errors.Is(gateErr, credential.ErrBusy) {
+		ri.summary = map[string]any{"result": "busy"}
+		return hashingBusy(w)
+	} else if gateErr != nil {
+		return gateErr
+	}
 	if err != nil {
 		return err
 	}

@@ -30,6 +30,12 @@ const (
 	ReasonPlainHTTPUnavailable  = "PlainHttpUnavailable"
 )
 
+// Refusals about the port marked as a Meridian (02 §7.4).
+const (
+	ReasonMeridianPort   = "MeridianPort"
+	ReasonNoMeridianPort = "NoMeridianPort"
+)
+
 // Protocols of a service port: how Caddy talks to the work VM.
 const (
 	ProtocolHTTP  = "http"
@@ -46,18 +52,51 @@ type ServicePort struct {
 	Protocol  string `json:"protocol"`
 	PlainHTTP bool   `json:"plainHttp"`
 	Note      string `json:"note"`
+	// Meridian: the platform lets a request through only with one of the
+	// tenant's keys (08 rule 8.16, docs/13).
+	Meridian bool `json:"meridian,omitempty"`
+	// Frozen: the operator stopped this Meridian's entrance.
+	Frozen bool `json:"frozen,omitempty"`
+	// Held: closed since a restore or a takeover, until the operator says
+	// what the port is (pg.HoldServicePorts).
+	Held bool `json:"held,omitempty"`
+}
+
+// PortSetting is one item of the list a PUT sends. What it does not say of
+// Meridian and Held stays as it is.
+type PortSetting struct {
+	Port      int
+	Protocol  string
+	PlainHTTP bool
+	Note      string
+	Meridian  *bool
+	Held      *bool
+}
+
+func meridianPort(list []ServicePort) (ServicePort, bool) {
+	i := slices.IndexFunc(list, func(p ServicePort) bool { return p.Meridian })
+	if i < 0 {
+		return ServicePort{}, false
+	}
+	return list[i], true
+}
+
+func badPort(field, format string, args ...any) error {
+	return resources.Errf(resources.CodeSchemaInvalidValue, field+": "+format, args...).WithDetail("field", field)
 }
 
 // CheckServicePorts checks the list of a PUT, in the order it was sent:
 // details.field names the item (03 §4.6).
-func CheckServicePorts(list []ServicePort) error {
-	bad := func(field, format string, args ...any) error {
-		return resources.Errf(resources.CodeSchemaInvalidValue, field+": "+format, args...).WithDetail("field", field)
-	}
+func CheckServicePorts(list []PortSetting) error {
+	bad := badPort
 	if len(list) > core.MaxServicePorts {
 		return bad("ports", "at most %d ports may be open", core.MaxServicePorts)
 	}
-	if i, why := core.CheckServicePorts(portNumbers(list)); why != "" {
+	numbers := make([]int, len(list))
+	for i, p := range list {
+		numbers[i] = p.Port
+	}
+	if i, why := core.CheckServicePorts(numbers); why != "" {
 		return bad(fmt.Sprintf("ports[%d].port", i), "%s", why)
 	}
 	for i, p := range list {
@@ -71,6 +110,49 @@ func CheckServicePorts(list []ServicePort) error {
 		}
 	}
 	return nil
+}
+
+// settle turns the list of a PUT, in the order it was sent, into the one to
+// store. A port marked as a Meridian does not become an ordinary one: that
+// would open it to everybody. It can only be closed.
+func settle(t Tenant, list []PortSetting) ([]ServicePort, error) {
+	out := make([]ServicePort, 0, len(list))
+	marked := false
+	for i, p := range list {
+		old, open := portIn(t.Services, p.Port)
+		sp := ServicePort{Port: p.Port, Protocol: p.Protocol, PlainHTTP: p.PlainHTTP, Note: p.Note, Meridian: open && old.Meridian}
+		if p.Meridian != nil {
+			if sp.Meridian && !*p.Meridian {
+				return nil, resources.Errf(resources.CodeConflict, "port %d of tenant %s is a Meridian; close it first to open it as an ordinary port", p.Port, t.ID).
+					WithDetail("reason", ReasonMeridianPort)
+			}
+			sp.Meridian = *p.Meridian
+		}
+		field := fmt.Sprintf("ports[%d].", i)
+		if sp.Meridian {
+			switch {
+			case marked:
+				return nil, badPort(field+"meridian", "a tenant has one Meridian port at most")
+			case p.Protocol != ProtocolHTTP:
+				return nil, badPort(field+"protocol", "the Meridian port must be %s", ProtocolHTTP)
+			case p.PlainHTTP:
+				return nil, badPort(field+"plainHttp", "the Meridian port does not take plain HTTP: the key would travel in the clear")
+			}
+			marked = true
+			sp.Frozen = open && old.Frozen
+		} else {
+			sp.Held = open && old.Held
+		}
+		if p.Held != nil {
+			if *p.Held && !sp.Held {
+				return nil, badPort(field+"held", "held can only be taken away")
+			}
+			sp.Held = *p.Held
+		}
+		out = append(out, sp)
+	}
+	slices.SortFunc(out, func(a, b ServicePort) int { return a.Port - b.Port })
+	return out, nil
 }
 
 func portNumbers(list []ServicePort) []int {
@@ -92,14 +174,13 @@ func portIn(list []ServicePort, port int) (ServicePort, bool) {
 
 // SetServicePorts replaces the ports a tenant has open (03 §4.6). A changed
 // set of ports is a new generation of the declaration; protocol, plainHttp
-// and note alone are not, they take effect with the route table. It returns
-// the current generation, 0 for a tenant without a declaration.
-func (s *Service) SetServicePorts(ctx context.Context, id string, want []ServicePort) (int64, error) {
-	if err := CheckServicePorts(want); err != nil {
+// and note alone are not, they take effect with the route table. Closing the
+// Meridian port deletes its keys. It returns the current generation, 0 for a
+// tenant without a declaration.
+func (s *Service) SetServicePorts(ctx context.Context, id string, list []PortSetting) (int64, error) {
+	if err := CheckServicePorts(list); err != nil {
 		return 0, err
 	}
-	want = slices.Clone(want)
-	slices.SortFunc(want, func(a, b ServicePort) int { return a.Port - b.Port })
 	var gen int64
 	var host string
 	changed, declared := false, false
@@ -112,6 +193,10 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, want []Service
 			if err := changeable(t); err != nil {
 				return err
 			}
+		}
+		want, err := settle(t, list)
+		if err != nil {
+			return err
 		}
 		host = t.HostName()
 		var r pg.Resource
@@ -129,6 +214,9 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, want []Service
 			}
 		}
 		if opens {
+			if t.Ownership == Transferring {
+				return ownershipPending(t)
+			}
 			b, err := s.servicesBlocked(ctx, tx, t, spec)
 			if err != nil {
 				return err
@@ -157,6 +245,13 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, want []Service
 		if err := setServices(ctx, tx, id, want); err != nil {
 			return err
 		}
+		if old, was := meridianPort(t.Services); was {
+			if now, is := meridianPort(want); !is || now.Port != old.Port {
+				if err := dropMeridianKeys(ctx, tx, id); err != nil {
+					return err
+				}
+			}
+		}
 		if slices.Equal(portNumbers(want), portNumbers(t.Services)) {
 			return nil
 		}
@@ -180,6 +275,32 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, want []Service
 		s.kick(host)
 	}
 	return gen, nil
+}
+
+// FreezeMeridian stops the entrance to a tenant's Meridian, or opens it
+// again; the keys stay (03 §4.6). Nothing of it reaches the host, so it
+// works whatever state that is in.
+func (s *Service) FreezeMeridian(ctx context.Context, id string, frozen bool) error {
+	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		t, err := Lock(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(t.Services, func(p ServicePort) bool { return p.Meridian })
+		if i < 0 {
+			return resources.Errf(resources.CodeConflict, "tenant %s has no Meridian port", id).WithDetail("reason", ReasonNoMeridianPort)
+		}
+		if t.Services[i].Frozen == frozen {
+			return nil
+		}
+		t.Services[i].Frozen = frozen
+		return setServices(ctx, tx, id, t.Services)
+	})
+	if err != nil {
+		return err
+	}
+	s.Routes.Refresh(ctx, id)
+	return nil
 }
 
 // setServices stores the list; list is sorted by port.
@@ -325,6 +446,8 @@ type ServicesView struct {
 	Ports              []ServicePortView `json:"ports"`
 	Blocked            *ServicesBlocked  `json:"blocked"`
 	PlainHTTPAvailable bool              `json:"plainHttpAvailable"`
+	// MeridianKeys is nil without a port marked as a Meridian.
+	MeridianKeys *MeridianKeyCount `json:"meridianKeys"`
 }
 
 // ServicePortView is one open port.
@@ -371,6 +494,13 @@ func (s *Service) ServicesView(ctx context.Context, q Querier, t Tenant) (Servic
 		}
 		v.Ports = append(v.Ports, pv)
 	}
+	if _, ok := meridianPort(t.Services); ok {
+		n, err := countMeridianKeys(ctx, q, t.ID)
+		if err != nil {
+			return v, err
+		}
+		v.MeridianKeys = &n
+	}
 	if t.Phase != Unschedulable && changeable(t) != nil {
 		return v, nil // going or gone: the phase says so
 	}
@@ -380,13 +510,15 @@ func (s *Service) ServicesView(ctx context.Context, q Querier, t Tenant) (Servic
 }
 
 // mergeServices is the list after a takeover (03 §3.7): the ports of the
-// declaration the agent holds, with the settings the database still has.
+// declaration the agent holds, with the settings the database still has. One
+// it does not know may be a Meridian, so it stays closed for now (docs/13
+// §5).
 func mergeServices(have []ServicePort, ports []int) []ServicePort {
 	out := make([]ServicePort, 0, len(ports))
 	for _, n := range ports {
 		p, ok := portIn(have, n)
 		if !ok {
-			p = ServicePort{Port: n, Protocol: ProtocolHTTP}
+			p = ServicePort{Port: n, Protocol: ProtocolHTTP, Held: true}
 		}
 		out = append(out, p)
 	}

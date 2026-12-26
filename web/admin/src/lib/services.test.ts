@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { changeOf, MAX_PORTS, noteProblem, portProblem, rowsProblem, toRows, toSettings, type PortRow } from "./services";
+import { changeOf, emptyRow, MAX_PORTS, noteProblem, portProblem, rowsProblem, toRows, toSettings, type PortRow } from "./services";
 
-const row = (port: string, o: Partial<PortRow> = {}): PortRow => ({ key: 0, port, protocol: "http", plainHttp: false, note: "", ...o });
+const row = (port: string, o: Partial<PortRow> = {}): PortRow => ({ ...emptyRow(0), port, ...o });
 const open = (port: number, o: object = {}) => ({ port, protocol: "http" as const, plainHttp: false, note: "", url: "", live: true, ...o });
 
 describe("portProblem", () => {
@@ -37,15 +37,15 @@ describe("changeOf", () => {
   const as = (rows: PortRow[]) => changeOf(now, toSettings(rows));
 
   it("the list as it is: nothing", () => {
-    expect(as(toRows(now))).toEqual({ opened: [], closed: [], plain: [], any: false, cuts: false });
+    expect(as(toRows(now))).toMatchObject({ opened: [], closed: [], plain: [], any: false, cuts: false });
     expect(as([...toRows(now)].reverse()).any, "the order does not matter").toBe(false);
   });
   it("one more port while some are open does not cut connections; closing one does", () => {
-    expect(as([...toRows(now), row("9000")])).toEqual({ opened: [9000], closed: [], plain: [], any: true, cuts: false });
-    expect(as(toRows(now).slice(0, 1))).toEqual({ opened: [], closed: [8443], plain: [], any: true, cuts: true });
+    expect(as([...toRows(now), row("9000")])).toMatchObject({ opened: [9000], closed: [], plain: [], any: true, cuts: false });
+    expect(as(toRows(now).slice(0, 1))).toMatchObject({ opened: [], closed: [8443], plain: [], any: true, cuts: true });
   });
   it("the first port cuts them too", () => {
-    expect(changeOf([], toSettings([row("3456")]))).toEqual({ opened: [3456], closed: [], plain: [], any: true, cuts: true });
+    expect(changeOf([], toSettings([row("3456")]))).toMatchObject({ opened: [3456], closed: [], plain: [], any: true, cuts: true });
     expect(changeOf([], []).any).toBe(false);
   });
   it("http:// newly taken, by an open port or with a new one", () => {
@@ -57,6 +57,32 @@ describe("changeOf", () => {
   it("a protocol or a note alone", () => {
     const rows = toRows(now);
     rows[0]!.note = "";
-    expect(as(rows)).toEqual({ opened: [], closed: [], plain: [], any: true, cuts: false });
+    expect(as(rows)).toMatchObject({ opened: [], closed: [], plain: [], any: true, cuts: false });
+  });
+  it("a Meridian: marked, over http and nothing else, and no opening to everybody", () => {
+    const rows = toRows(now);
+    rows[1] = { ...rows[1]!, meridian: true, plainHttp: true };
+    const settings = toSettings(rows);
+    expect(settings[1]).toEqual({ port: 8443, protocol: "http", plainHttp: false, note: "", meridian: true });
+    expect(settings[0], "left out: as it was").toEqual({ port: 3456, protocol: "http", plainHttp: false, note: "meridian" });
+    expect(changeOf(now, settings)).toMatchObject({ marked: [8443], opened: [], plain: [], moves: false, any: true, keysOf: null });
+    expect(as([...toRows(now), row("9000", { meridian: true })])).toMatchObject({ added: [9000], opened: [], marked: [9000], moves: true });
+    expect(rowsProblem([row("3000", { meridian: true }), row("3001", { meridian: true })])).toMatch(/^一组最多一个 Meridian/);
+  });
+  it("closing the Meridian takes the keys with it; leaving it as it is changes nothing", () => {
+    const marked = [open(3456, { meridian: true }), open(8080)];
+    expect(changeOf(marked, toSettings(toRows(marked))).any).toBe(false);
+    expect(changeOf(marked, toSettings(toRows(marked).slice(1)))).toMatchObject({ closed: [3456], keysOf: 3456 });
+    expect(changeOf(marked, toSettings(toRows(marked).slice(0, 1)))).toMatchObject({ closed: [8080], keysOf: null });
+  });
+  it("closed since a restore: only what is said about it changes", () => {
+    const held = [open(3456, { held: true }), open(8080, { held: true }), open(9000, { held: true })];
+    const rows = toRows(held);
+    expect(changeOf(held, toSettings(rows)).any).toBe(false);
+    rows[0]!.meridian = true;
+    rows[1]!.release = true;
+    const settings = toSettings(rows);
+    expect(settings.map((p) => [p.meridian, p.held])).toEqual([[true, undefined], [undefined, false], [undefined, undefined]]);
+    expect(changeOf(held, settings)).toMatchObject({ marked: [3456], released: [8080], opened: [], moves: false, any: true });
   });
 });

@@ -1,0 +1,49 @@
+# The sites of the lab, each with the lab's certificate: the user portal and
+# the web admin with the same site.caddy as on the host (deploy/host/), a
+# third name of the same domain, and the fake Google on a domain of its own.
+{
+	admin off
+	persist_config off
+	auto_https off
+	servers {
+		strict_sni_host on
+		protocols h1 h2
+	}
+}
+
+import site.caddy
+
+(transport) {
+	header Strict-Transport-Security "max-age=31536000"
+}
+
+(certificate) {
+	tls /lab/cert.pem /lab/key.pem
+}
+
+https://claudam.example {
+	import certificate
+	# Playwright 1.65 fails an assertion of its own ("!this._provisionalPage")
+	# when WebKit changes process twice in one navigation: a redirect from
+	# another site, then this header. It has no part in what is tested here,
+	# the cookies; test/weblab checks that it is sent.
+	@webkit header_regexp User-Agent Version/[0-9.]+\sSafari
+	header @webkit -Cross-Origin-Opener-Policy
+	import portal {$LAB_CONTROL} /srv/portal
+}
+
+https://admin.claudam.example {
+	import certificate
+	import site {$LAB_CONTROL} /srv/admin
+}
+
+https://other.claudam.example {
+	import certificate
+	header Content-Type "text/html; charset=utf-8"
+	respond "<!doctype html><title>other</title><p>A page of somebody else on the same domain.</p>"
+}
+
+https://accounts.google.example {
+	import certificate
+	reverse_proxy {$LAB_GOOGLE}
+}

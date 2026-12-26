@@ -1,7 +1,7 @@
 // The system page (11 §5 "系统"): the controller, read-only, backups and
 // their upload, the login (LoginSection), the control plane's SSH public
-// key, the agent versions it carries, this session and the others. The
-// audit log and the backup records have their own pages since 2026-12-20
+// key, the agent versions it carries, this session and the others, and the
+// user portal's settings (PortalSettings, M14). The audit log and the backup records have their own pages since 2026-12-20
 // (Records; the lists are in SystemLists, the upload's configuration in
 // BackupRemote).
 import { useState } from "react";
@@ -14,6 +14,7 @@ import { BackupNow } from "./BackupNow";
 import { BackupRemoteSection } from "./BackupRemote";
 import { BackupResult } from "./Overview";
 import { LoginSection } from "./LoginSection";
+import { PortalSettings } from "./PortalSettings";
 import { AgentVersions, SessionList } from "./SystemLists";
 
 export function SystemPage() {
@@ -33,7 +34,7 @@ export function SystemPage() {
 
   return (
     <>
-      <PageHeader title="系统" description="控制面自己：版本和只读、备份和上传、登录、SSH 公钥、带的 agent 版本、登录的会话。审计日志和备份记录在「记录」下各有一页。" />
+      <PageHeader title="系统" description="控制面自己：版本和只读、备份和上传、登录、用户端、SSH 公钥、带的 agent 版本、登录的会话。审计日志和备份记录在「记录」下各有一页。" />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="控制面">
@@ -126,6 +127,8 @@ export function SystemPage() {
       <BackupRemoteSection />
 
       <LoginSection />
+
+      <PortalSettings />
 
       <Section title="控制面的 SSH 公钥" description="重新接入宿主机时，要手动加到宿主机的 /etc/pve/priv/authorized_keys（09 第 3.3 节）">
         <Loaded q={key}>

@@ -99,9 +99,18 @@ describe("the record pages", () => {
     open("/audit", "read");
     expect(await screen.findByRole("heading", { name: "审计日志", level: 1 })).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "导航" });
-    const links = [...nav.querySelectorAll("a")].map((a) => a.textContent?.trim().split(/\s/)[0]);
-    expect(links).toEqual(["总览", "组", "宿主机", "代理池", "模板", "安装项", "事件", "审计日志", "备份记录", "系统"]);
+    // The label alone, without the number of requests waiting after 申请.
+    const links = [...nav.querySelectorAll("a")].map((a) => [...a.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)?.textContent);
+    expect(links).toEqual(["总览", "组", "宿主机", "代理池", "模板", "安装项", "用户", "申请", "公告", "事件", "审计日志", "备份记录", "系统"]);
     expect(await screen.findByTestId("audit-log")).toBeTruthy();
+    expect((await screen.findByTestId("nav-waiting")).closest("a")?.getAttribute("href")).toBe("/requests");
+    expect(screen.getByTestId("nav-waiting").textContent).toBe("3 个待办");
+  });
+
+  it("shows no number when no request waits", async () => {
+    open("/requests", "read", "portalOff");
+    expect(await screen.findByText("没有待批的申请")).toBeTruthy();
+    expect(screen.queryByTestId("nav-waiting")).toBeNull();
   });
 
   it("shows the backup records on their own page", async () => {

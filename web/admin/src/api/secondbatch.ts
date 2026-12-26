@@ -40,7 +40,7 @@ const firstPageOnly = (q: Pages) => (q.state.data?.pages.length ?? 0) <= 1;
  * A list newest first, a page at a time. Polled like the events (useEvents)
  * only while one page is shown, or not at all.
  */
-function usePaged<T>(key: unknown[], path: string, params: Record<string, string | undefined>, opts: { enabled?: boolean; poll?: boolean } = {}) {
+export function usePaged<T>(key: unknown[], path: string, params: Record<string, string | undefined>, opts: { enabled?: boolean; poll?: boolean } = {}) {
   const { enabled = true, poll = true } = opts;
   return useInfiniteQuery<Page<T>, Error, InfiniteData<Page<T>, string | undefined>, unknown[], string | undefined>({
     queryKey: key,

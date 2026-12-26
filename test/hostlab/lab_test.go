@@ -36,7 +36,9 @@ const debianImage = "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab
 const (
 	node   = "pve01"
 	domain = "claudam.example"
-	repo   = "hostlab/claudam"
+	// adminDomain is the web admin's name after the move (move_test.go).
+	adminDomain = "admin." + domain
+	repo        = "hostlab/claudam"
 )
 
 // lab is what every host of the lab shares.
@@ -131,6 +133,8 @@ type host struct {
 	dir     string // this host's files on this computer
 	env     string // deploy.env
 	keys    string // KEYS: the local copy of the key directory
+	admin   string // ADMIN_DOMAIN, "" for none
+	contact string // USER_CONTACT, "" for none
 	sshKey  string
 	sshPort string
 	hostKey string // SHA256:…
@@ -148,7 +152,8 @@ func (l *lab) newHost(t *testing.T, suffix, keysDir string) *host {
 		"--privileged", "--cgroupns=private", "--tmpfs", "/run", "--tmpfs", "/run/lock",
 		"--network", l.network, "-p", "127.0.0.1::22",
 		"--add-host", "github.com:"+l.ghIP, "--add-host", "objects.githubusercontent.com:"+l.ghIP,
-		"--add-host", domain+":127.0.0.1",
+		"--add-host", "oauth2.googleapis.com:"+l.ghIP, "--add-host", smtpServer+":"+l.ghIP,
+		"--add-host", domain+":127.0.0.1", "--add-host", adminDomain+":127.0.0.1",
 		// Never the real ACME CAs, whatever the configuration says.
 		"--add-host", "acme-v02.api.letsencrypt.org:127.0.0.1", "--add-host", "acme.zerossl.com:127.0.0.1",
 		l.image)
@@ -156,9 +161,12 @@ func (l *lab) newHost(t *testing.T, suffix, keysDir string) *host {
 		if t.Failed() {
 			out, _ := h.sh("journalctl --no-pager -n 120 -u claudam-control -u claudam-web -u postgresql@17-main -u ssh 2>&1")
 			t.Logf("journal of %s:\n%s", h.name, redact(out))
+			// apt keeps to itself what dpkg said; its own log has it.
+			out, _ = h.sh("dpkg --audit; grep -ah -B2 -A4 'dpkg: error\\|rror:\\|annot ' /var/log/apt/term.log | tail -n 80")
+			t.Logf("dpkg on %s:\n%s", h.name, redact(out))
 		}
 		if os.Getenv("HOSTLAB_KEEP") == "" {
-			_, _ = docker("rm", "-f", "-v", h.name)
+			_, _ = docker("rm", "-f", "-v", h.name, h.name+"-pebble") // newMove starts the second
 		}
 	})
 	// systemd answers once its private socket is there.
@@ -203,6 +211,13 @@ func (l *lab) newHost(t *testing.T, suffix, keysDir string) *host {
 func (h *host) writeEnv(t *testing.T, hostKey, nodeName string) {
 	t.Helper()
 	h.env = filepath.Join(h.dir, "deploy.env")
+	admin := ""
+	if h.admin != "" {
+		admin = "ADMIN_DOMAIN=" + h.admin + "\n"
+	}
+	if h.contact != "" {
+		admin += "USER_CONTACT=" + h.contact + "\n"
+	}
 	writeFile(t, h.env, fmt.Appendf(nil, `# test/hostlab: %s
 HOST=127.0.0.1
 SSH_PORT=%s
@@ -212,7 +227,7 @@ DOMAIN=%s
 REPO=%s
 NODE=%s
 KEYS=%s
-`, h.name, h.sshPort, h.sshKey, hostKey, domain, repo, nodeName, h.keys), 0o600)
+%s`, h.name, h.sshPort, h.sshKey, hostKey, domain, repo, nodeName, h.keys, admin), 0o600)
 }
 
 // put writes a file on the host from standard input, never from argv.

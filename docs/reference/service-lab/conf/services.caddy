@@ -36,13 +36,36 @@ import /lab/conf/cloudflare-ips.caddy
 			header_up Host 127.0.0.1:7080
 			header_up X-Claudam-Service-Host {host}
 			header_up X-Claudam-Service-Scheme {scheme}
-			copy_headers X-Claudam-Upstream X-Claudam-Proto
+			copy_headers X-Claudam-Upstream X-Claudam-Proto X-Claudam-Auth
 			# claudam-control still loading (503) or failing: its answer
 			# does not go to the caller.
 			@failed status 5xx
 			handle_response @failed {
-				error 502
+				error 503
 			}
+		}
+		# A Meridian port (docs/13 §3): whether the caller has one of the
+		# tenant's keys. Only here do the caller's credentials go to
+		# claudam-control, and Meridian does not get them.
+		@keyed header X-Claudam-Auth meridian
+		route @keyed {
+			forward_auth 127.0.0.1:7080 {
+				uri /internal/service-key
+				header_up -*
+				header_up Host 127.0.0.1:7080
+				header_up X-Claudam-Service-Host {host}
+				header_up X-Api-Key {http.request.header.X-Api-Key}
+				header_up Authorization {http.request.header.Authorization}
+				@failed status 5xx
+				handle_response @failed {
+					# Not the "routed" of handle_errors: the service was
+					# not asked.
+					request_header -X-Claudam-Upstream
+					error 503
+				}
+			}
+			request_header -X-Api-Key
+			request_header -Authorization
 		}
 		# A WebSocket upgrade is an HTTP/1.1 request; Go's HTTP/2 client
 		# refuses it, so on an h2c port it goes to the last reverse_proxy.
@@ -76,6 +99,8 @@ import /lab/conf/cloudflare-ips.caddy
 			import service_upstream
 		}
 	}
+	# 503, not 502 or 504: Cloudflare puts a page of its own in the place of
+	# those two (07 §2.36).
 	handle_errors 502 503 504 {
 		header Cloudflare-CDN-Cache-Control no-store
 		header Content-Type application/json
@@ -83,11 +108,11 @@ import /lab/conf/cloudflare-ips.caddy
 		@routed header X-Claudam-Upstream *
 		handle @routed {
 			header X-Claudam-Error upstream_unreachable
-			respond `{"error":{"type":"claudam","code":"upstream_unreachable","message":"The service did not answer."}}` 502
+			respond `{"error":{"type":"claudam","code":"upstream_unreachable","message":"The service did not answer."}}` 503
 		}
 		handle {
 			header X-Claudam-Error route_unavailable
-			respond `{"error":{"type":"claudam","code":"route_unavailable","message":"The platform cannot route this request right now."}}` 502
+			respond `{"error":{"type":"claudam","code":"route_unavailable","message":"The platform cannot route this request right now."}}` 503
 		}
 	}
 	handle_errors {

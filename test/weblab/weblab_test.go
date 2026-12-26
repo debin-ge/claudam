@@ -49,6 +49,8 @@ var (
 	apiAddr   string // claudam-control's 7080
 	webAddr   string // the web container's 8080
 	webHost   string // claudam.localhost:<web port>, the Compose public name
+	userAddr  string // the web container's 8081
+	userHost  string // user.localhost:<that port>, the user portal
 	httpsAddr string // the host Caddy's 443 (hostweb_test.go)
 	httpAddr  string // its 80, once the services are on (services_test.go)
 	devAddr   string // the dev server (devserver_test.go)
@@ -181,8 +183,9 @@ func TestWebLab(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "bin/linux-amd64/claudam-agent")); err != nil {
 		t.Fatal("run `make agent` first: the claudam-control image carries bin/linux-amd64/claudam-agent")
 	}
-	apiAddr, webAddr, httpsAddr, httpAddr, devAddr = freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t)
+	apiAddr, webAddr, httpsAddr, httpAddr, devAddr, userAddr = freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t), freeAddr(t)
 	webHost = "claudam.localhost:" + port(webAddr)
+	userHost = "user.localhost:" + port(userAddr)
 	devHost = "dev.localhost:" + port(devAddr)
 
 	tmp := t.TempDir()
@@ -201,13 +204,14 @@ func TestWebLab(t *testing.T) {
 	write("db_url", "postgres://claudam:"+pw+"@db:5432/claudam?sslmode=disable")
 	// The names claudam-control knows (03 §4.1): local are the API port as
 	// this test calls it and 127.0.0.1:7080 (the dev server's forwarding,
-	// 11 §8.1); public are the web container's address and the domain the
-	// host's Caddy serves (hostweb_test.go).
+	// 11 §8.1); public are the web container's address and the names the
+	// host's Caddy serves (hostweb_test.go, move_test.go).
 	hosts := fmt.Sprintf(`      CLAUDAM_LOCAL_HOSTS: %s,127.0.0.1:7080,localhost:7080
-      CLAUDAM_PUBLIC_HOSTS: %s,%s`, apiAddr, webHost, domain)
+      CLAUDAM_PUBLIC_HOSTS: %s,%s,%s
+      CLAUDAM_USER_ORIGIN: http://%s`, apiAddr, webHost, domain, adminDomain, userHost)
 	// claudam-control also publishes 443 and 80 of its network namespace,
-	// where the host's Caddy runs (hostweb_test.go), and carries the domain as an
-	// alias for Pebble's TLS-ALPN validation.
+	// where the host's Caddy runs (hostweb_test.go), and carries its names as
+	// aliases for Pebble's TLS-ALPN validation.
 	write("override.yaml", fmt.Sprintf(`services:
   db:
     volumes: !override
@@ -219,7 +223,7 @@ func TestWebLab(t *testing.T) {
       - "%[7]s:80"
     networks: !override
       default:
-        aliases: [%[6]s]
+        aliases: [%[6]s, admin.%[6]s]
       backend: {}
     environment:
 %[5]s
@@ -232,12 +236,13 @@ func TestWebLab(t *testing.T) {
   web:
     ports: !override
       - "%[3]s:8080"
+      - "%[8]s:8081"
 secrets:
   db_password:
     file: %[1]s/db_password
   db_url:
     file: %[1]s/db_url
-`, tmp, apiAddr, webAddr, httpsAddr, hosts, domain, httpAddr))
+`, tmp, apiAddr, webAddr, httpsAddr, hosts, domain, httpAddr, userAddr))
 
 	l := &lab{t: t, root: root, tmp: tmp,
 		args: []string{"-p", project, "-f", "deploy/compose.yaml", "-f", filepath.Join(tmp, "override.yaml")},
@@ -368,6 +373,8 @@ secrets:
 		}
 	})
 
+	t.Run("user portal", func(t *testing.T) { composePortal(t, l, admin, session) })
+
 	t.Run("networks", func(t *testing.T) {
 		dbIP, err := docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", project+"-db-1")
 		if err != nil || strings.TrimSpace(dbIP) == "" {
@@ -431,7 +438,7 @@ secrets:
 		}
 		out, err = docker("run", "--rm", "--user", "0", "--entrypoint", "sh", "claudam-web:"+version, "-c",
 			`find / -xdev \( -name node_modules -o -name '*.tsx' -o -name package.json -o -name 'pnpm-*' \) 2>/dev/null; ls /srv`)
-		if err != nil || strings.TrimSpace(out) != "assets\nindex.html" {
+		if err != nil || strings.TrimSpace(out) != "admin\nportal" {
 			t.Errorf("web image: %v %q", err, out)
 		}
 	})

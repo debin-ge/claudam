@@ -26,6 +26,9 @@ export function loginErrorText(err: unknown, askCode = true): string {
       return askCode ? "密码或一次性码不对" : "密码不对";
     case "RateLimited":
       return waitText(err);
+    case "Unavailable":
+      // Too many passwords computed at once (03 §4.9): not a wrong one.
+      return "登录的人太多，几秒后再试";
     case "Forbidden":
       return err.details.reason === "PublicHostOnly"
         ? "这个地址不收登录：在管理界面的地址上登录（本机名字上只能用管理令牌换只读会话）"

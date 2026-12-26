@@ -25,7 +25,10 @@ import (
 	"claudam/internal/control/enroll"
 	"claudam/internal/control/fwconfirm"
 	"claudam/internal/control/keys"
+	"claudam/internal/control/mailer"
+	"claudam/internal/control/portalcfg"
 	"claudam/internal/control/proxies"
+	"claudam/internal/control/reqmeta"
 	"claudam/internal/control/scheduler"
 	"claudam/internal/control/status"
 	ccsync "claudam/internal/control/sync"
@@ -56,6 +59,8 @@ type Server struct {
 	DeleteGrace time.Duration
 	// Backups makes backups on demand (03 §4.7).
 	Backups *backup.Backups
+	// PortalSettings are the user portal's (03 §4.13).
+	PortalSettings *portalcfg.Settings
 	// Resolve looks up proxy domain names (tests override it).
 	Resolve proxies.Resolver
 	// Jobs is the context of background work started by a request
@@ -67,6 +72,12 @@ type Server struct {
 	// §4.1): CLAUDAM_LOCAL_HOSTS take the admin token and sessions,
 	// CLAUDAM_PUBLIC_HOSTS sessions only.
 	LocalHosts, PublicHosts []string
+	// Portal answers everything on PortalHost, the host name of
+	// CLAUDAM_USER_ORIGIN (12 §2.2); nil: the user portal is off.
+	Portal     http.Handler
+	PortalHost string
+	// PortalForget tells the portal that a user was disabled or deleted.
+	PortalForget func(userID string)
 	// Now is the wall clock (tests override it).
 	Now func() time.Time
 	// Fetch reads a public URL (the Ubuntu SHA256SUMS; tests override it).
@@ -95,6 +106,8 @@ type Server struct {
 	dummy     string
 	// hashHook runs before every password comparison (tests count them).
 	hashHook func()
+	// hashing bounds the password computations at a time (03 §4.9).
+	hashing *credential.Gate
 }
 
 // New builds the server and registers every route.
@@ -130,8 +143,12 @@ func New(s *Server) *Server {
 		start := time.Now()
 		s.Mono = func() time.Duration { return time.Since(start) }
 	}
+	if s.PortalSettings == nil && s.Keys != nil {
+		s.PortalSettings = &portalcfg.Settings{DB: s.DB, Vault: s.Keys.Master, Sender: &mailer.Sender{}}
+	}
 	s.sess = &sessionState{seen: map[string]monoDeadlines{}}
 	s.limits = newLimiter()
+	s.hashing = credential.NewGate()
 	s.openTiers = map[Tier]bool{}
 	for t, open := range sessionOpenTiers {
 		s.openTiers[t] = open
@@ -141,6 +158,8 @@ func New(s *Server) *Server {
 	s.routesAdminCredential()
 	s.routesSystem()
 	s.routesTakeover()
+	s.routesPortalAdmin()
+	s.routesPortalUsers()
 	for _, r := range extraRoutes {
 		r(s)
 	}
@@ -151,14 +170,35 @@ func New(s *Server) *Server {
 var extraRoutes []func(*Server)
 
 // Handler returns the root handler. Every answer, unknown routes
-// included, is kept out of caches and not sniffed (03 §4.9).
+// included, is kept out of caches and not sniffed (03 §4.9). The Host
+// header decides first which API a request can reach at all: the user
+// portal's name and the web admin's have separate route tables and
+// separate credentials (12 §2.2).
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
-		s.mux.ServeHTTP(w, r)
+		switch s.classify(r.Host) {
+		case hostNone:
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": resources.Errf(resources.CodeForbidden, "Host header not allowed")})
+		case hostUser:
+			s.Portal.ServeHTTP(w, r)
+		default:
+			s.mux.ServeHTTP(w, r)
+		}
 	})
+}
+
+// ReadOnly reports whether the control plane is read-only (03 §4.1), for
+// the user portal.
+func (s *Server) ReadOnly(ctx context.Context) (bool, error) {
+	err := s.checkWritable(ctx)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Err.Code == resources.CodeReadOnly {
+		return true, nil
+	}
+	return false, err
 }
 
 // ---------- request context ----------
@@ -341,7 +381,7 @@ func (s *Server) handle(pattern string, fn func(w http.ResponseWriter, r *http.R
 			return
 		}
 		ri.source = source(r, class)
-		ri.limitKey = limitKey(ri.source)
+		ri.limitKey = reqmeta.LimitKey(ri.source)
 		if publicOnly && class != hostPublic {
 			s.writeErr(rec, r, sessionRefused("PublicHostOnly", "log in on the web admin's address; on a local name use POST /api/v1/session/read with the admin token"))
 			return

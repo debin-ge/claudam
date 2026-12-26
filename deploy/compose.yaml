@@ -5,7 +5,8 @@
 #   docker compose -f deploy/compose.yaml up -d --build
 #
 # The API is published on 127.0.0.1:7080 only; the web admin on
-# 127.0.0.1:7088, opened as http://claudam.localhost:7088 (11 §2.1). The
+# 127.0.0.1:7088, opened as http://claudam.localhost:7088 (11 §2.1); the user
+# portal on 127.0.0.1:7089, opened as http://user.localhost:7089 (12 §2.1). The
 # database port is not published, and the database sits on an internal
 # network that only claudam-control joins (11 §9 item 3). keys/ and backups/ are directories on this computer: on the
 # first start claudam-control fills an empty keys/ and prints the backup recovery
@@ -61,6 +62,11 @@ services:
       # header through) and takes sessions only (03 §4.1).
       CLAUDAM_LOCAL_HOSTS: 127.0.0.1:7080,localhost:7080
       CLAUDAM_PUBLIC_HOSTS: claudam.localhost:7088
+      # The user portal: another API, other accounts (03 §4.12). Nobody can
+      # register until the web admin's system page opens it.
+      CLAUDAM_USER_ORIGIN: http://user.localhost:7089
+      # Optional: the address its pages name for help.
+      # CLAUDAM_USER_CONTACT: help@claudam.example
       CLAUDAM_DATABASE_URL_FILE: /run/secrets/db_url
       CLAUDAM_KEYS_DIR: /keys
       CLAUDAM_BACKUP_DIR: /backups
@@ -78,19 +84,20 @@ services:
       - ./backups:/backups
       - ./recordings:/recordings
 
-  # The web admin (11 §2): Caddy with the built page; /api/ goes to
-  # claudam-control. Built from web/admin/ only, with the same version as
-  # claudam-control (09 §10).
+  # The web admin (11 §2) and the user portal (12 §2.1): Caddy with the built
+  # pages; /api/ goes to claudam-control. Built from web/ only, with the same
+  # version as claudam-control (09 §10).
   web:
     image: claudam-web:${CLAUDAM_VERSION:-dev}
     build:
-      context: ../web/admin
+      context: ../web
       args:
         VERSION: ${CLAUDAM_VERSION:-dev}
     restart: unless-stopped
     depends_on: [claudam-control]
     ports:
       - "127.0.0.1:7088:8080"
+      - "127.0.0.1:7089:8081"
     # Docker Desktop gives every container that publishes a port a way out;
     # the web container still cannot reach the database (11 §9 item 3).
     networks: [default]

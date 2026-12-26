@@ -1,13 +1,13 @@
 // A host's operations (11 §6). First tier: cordon, pause and resume,
-// checks, retry, lifting the proxy-swap breaker, and the default
-// templates. Second tier, behind the typed host name: the two other
-// retries and allow-bulk-delete, shown with the third tier (HostTier3)
+// checks, retry, and lifting the proxy-swap breaker. Second tier, behind
+// the typed host name: the default templates, and the two other retries
+// and allow-bulk-delete, shown with the third tier (HostTier3)
 // under "危险操作".
 import { useState, type FormEvent } from "react";
 import { allowBulkDelete, hostAction, hostRetry, putDefaultTemplates } from "../api/ops";
 import type { Host, TemplateRow } from "../api/types";
 import { PauseIcon } from "lucide-react";
-import { ConfirmOp, DeleteQuotaNote, FlappingNote } from "../components/confirm";
+import { ConfirmDialog, ConfirmOp, DeleteQuotaNote, FlappingNote } from "../components/confirm";
 import { ChooseField, TextField } from "../components/form";
 import { OpBar, OpButton, OpLine, OpOutcome, useOps, useWriteGate, type Gate, type Ops, type Outcome } from "../components/ops";
 import { Button } from "../components/ui/button";
@@ -219,9 +219,13 @@ export function DefaultTemplates({ host, templates }: { host: string; templates:
   const changed = gateway !== current("Gateway") || work !== current("Work");
   // The route takes both, every time (03 §4.6).
   const complete = gateway !== "" && work !== "";
+  const [asking, setAsking] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!complete) return;
+    if (complete && changed && !gate.disabled) setAsking(true);
+  };
+  const send = () => {
+    setAsking(false);
     void ops.run("设默认模板", async () => {
       await putDefaultTemplates(host, { gateway, work });
       setGateway(null);
@@ -253,12 +257,33 @@ export function DefaultTemplates({ host, templates }: { host: string; templates:
       </div>
       <OpBar gate={gate} inline>
         <Button type="submit" size="sm" variant="outline" disabled={gate.disabled || ops.pending || !changed || !complete}>
-          设为默认
+          设为默认…
         </Button>
         {!changed && <span className="text-xs text-muted-foreground">选了别的模板才能设</span>}
         {changed && !complete && <span className="text-xs text-muted-foreground">网关和工作 VM 两个都要选</span>}
       </OpBar>
       <OpOutcome ops={ops} />
+      <ConfirmDialog
+        open={asking && complete && changed && !gate.disabled}
+        label="设为默认"
+        heading="设默认模板"
+        name={host}
+        what="宿主机名"
+        api="PUT /api/v1/hosts/{h}/default-templates"
+        blocked={ops.pending}
+        consequences={
+          <ul className="list-disc space-y-1 pl-5">
+            {([["网关", current("Gateway"), gateway], ["工作 VM", current("Work"), work]] as const).map(([role, from, to]) => (
+              <li key={role}>
+                {role}：{from === to ? <><code>{to}</code>，不变</> : <><code>{from || "还没设"}</code> 换成 <code>{to}</code></>}
+              </li>
+            ))}
+            <li>之后在 {host} 上新开的组都用这两个模板建；已有的组不变</li>
+          </ul>
+        }
+        onConfirm={send}
+        onCancel={() => setAsking(false)}
+      />
     </form>
   );
 }

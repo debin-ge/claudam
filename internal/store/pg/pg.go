@@ -43,10 +43,13 @@ func (db *DB) Close() { db.Pool.Close() }
 // SchemaVersion is the number of migrations this program knows.
 func SchemaVersion() int { return len(migrations) }
 
-// DumpFlags are the pg_dump flags of a backup (09 §8). The sessions
-// table keeps its definition but not its rows: a control plane restored
-// from a backup has no sessions (05 §2.5).
-var DumpFlags = []string{"--no-owner", "--no-privileges", "--format=plain", "--exclude-table-data=sessions"}
+// DumpFlags are the pg_dump flags of a backup (09 §8). The session tables,
+// the mail outbox and the Meridian keys keep their definitions but not their
+// rows: a control plane restored from a backup has no sessions, does not
+// send an old notification again, and takes no key that was deleted since
+// (05 §2.5, §2.7, §2.8).
+var DumpFlags = []string{"--no-owner", "--no-privileges", "--format=plain", "--exclude-table-data=sessions",
+	"--exclude-table-data=user_sessions", "--exclude-table-data=mail_outbox", "--exclude-table-data=meridian_keys"}
 
 func (db *DB) migrate(ctx context.Context) error {
 	conn, err := db.Pool.Acquire(ctx)

@@ -1,6 +1,6 @@
 // One tenant (11 §5 "组详情"): phase, the two rows of conditions, what it
 // waits on, proxy and egress, the way in, the services reachable from
-// outside, history, its events, and the raw spec and status; the first tier
+// outside, whose it is (TenantOwner), history, its events, and the raw spec and status; the first tier
 // in the 操作 card and the second in the 危险操作 card at the foot
 // (TenantOps).
 import { useState } from "react";
@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableRow } from "../components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { AccessOps, TenantActions, TenantLimits, TenantTier2 } from "./TenantOps";
 import { TenantNote } from "./TenantNote";
+import { TenantOwner } from "./TenantOwner";
 import { TenantServices } from "./TenantServices";
 import { TenantSoftware } from "./TenantSoftware";
 
@@ -160,6 +161,10 @@ function Tenant({ t, meta }: { t: TenantDetail; meta: Meta | undefined }) {
 
       <Section title="服务" description="从外面经 https:// 的网址用工作 VM 里的服务；网址经 Cloudflare 和这台宿主机转到网关">
         <TenantServices t={t} />
+      </Section>
+
+      <Section title="归属" description="这一组归用户端的哪位用户：用户在用户端能看到它、换登录密钥；开关机、重装、服务端口仍由你来做">
+        <TenantOwner t={t} />
       </Section>
 
       <Section title="安装项" description="交付之前在工作 VM 里装；交付后不再进工作 VM">

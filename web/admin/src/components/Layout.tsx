@@ -1,30 +1,35 @@
-// The frame of every page (11 §5, M9-10): a sidebar with the ten items in
-// four groups (2026-12-20: the audit log and the backup records left the
-// system page for 记录, and the system page is a group of its own) and the
-// session at its foot; a bar on top with where you are
-// and the status (StatusBar); then the page.
+// The frame of every page (11 §5, M9-10): a sidebar with the thirteen items
+// in five groups (2026-12-20: the audit log and the backup records left the
+// system page for 记录, and the system page is a group of its own; M14: 用户端,
+// with how many requests wait) and the session at its foot; a bar on top with
+// where you are and the status (StatusBar); then the page.
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveIcon,
   BellIcon,
   ChevronRightIcon,
   GlobeIcon,
+  InboxIcon,
   LayersIcon,
   LayoutDashboardIcon,
   LogOutIcon,
+  MegaphoneIcon,
   PackageIcon,
   ScrollTextIcon,
   ServerIcon,
   SettingsIcon,
+  UserRoundIcon,
   UsersIcon,
   type LucideIcon,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useStatusBrief, useWhoAmI } from "../api/queries";
 import { logout } from "../api/session";
+import type { StatusBrief } from "../api/types";
 import { useDevSessionExpired, type DevSetup } from "../lib/dev";
 import { cn } from "../lib/utils";
 import { StatusBar } from "./StatusBar";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
 interface NavItem {
@@ -33,6 +38,8 @@ interface NavItem {
   icon: LucideIcon;
   /** What the page is for, under the label on hover. */
   hint: string;
+  /** How many things wait there, from the brief status; nothing for none. */
+  waiting?: (brief: StatusBrief | undefined) => number;
 }
 
 const groups: { label: string | null; items: NavItem[] }[] = [
@@ -48,6 +55,20 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     ],
   },
   {
+    label: "用户端",
+    items: [
+      { to: "/users", label: "用户", icon: UserRoundIcon, hint: "用户端的账号和他们名下的组" },
+      {
+        to: "/requests",
+        label: "申请",
+        icon: InboxIcon,
+        hint: "用户申请开通的环境，在这里批准或拒绝",
+        waiting: (brief) => brief?.portal?.pendingRequests ?? 0,
+      },
+      { to: "/announcements", label: "公告", icon: MegaphoneIcon, hint: "用户端首页的公告，可以同时发邮件" },
+    ],
+  },
+  {
     label: "记录",
     items: [
       { to: "/events", label: "事件", icon: BellIcon, hint: "发生过什么，按级别和对象筛" },
@@ -57,11 +78,11 @@ const groups: { label: string | null; items: NavItem[] }[] = [
   },
   {
     label: "设置",
-    items: [{ to: "/system", label: "系统", icon: SettingsIcon, hint: "控制面自己：备份和上传、登录、会话、SSH 公钥" }],
+    items: [{ to: "/system", label: "系统", icon: SettingsIcon, hint: "控制面自己：备份和上传、登录、会话、SSH 公钥、用户端的邮件和登录" }],
   },
 ];
 
-/** The ten items of 11 §5, in order. */
+/** The thirteen items of 11 §5, in order. */
 export const navItems = groups.flatMap((g) => g.items.map(({ to, label }) => ({ to, label })));
 
 /** Where the page is: the nav item, and the object of a detail page. */
@@ -136,24 +157,33 @@ export function Layout({ dev }: { dev: DevSetup | null }) {
               <div key={gi} className={cn(gi > 0 && "mt-4")}>
                 {g.label && <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">{g.label}</div>}
                 <ul className="flex flex-col gap-0.5">
-                  {g.items.map((item) => (
-                    <li key={item.to}>
-                      <NavLink
-                        to={item.to}
-                        end={item.to === "/"}
-                        title={item.hint}
-                        className={({ isActive }) =>
-                          cn(
-                            "flex h-8 items-center gap-2.5 rounded-md px-2 text-sm outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring [&>svg]:size-4 [&>svg]:shrink-0",
-                            isActive ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground/80",
-                          )
-                        }
-                      >
-                        <item.icon />
-                        {item.label}
-                      </NavLink>
-                    </li>
-                  ))}
+                  {g.items.map((item) => {
+                    const waiting = item.waiting?.(brief.data) ?? 0;
+                    return (
+                      <li key={item.to}>
+                        <NavLink
+                          to={item.to}
+                          end={item.to === "/"}
+                          title={item.hint}
+                          className={({ isActive }) =>
+                            cn(
+                              "flex h-8 items-center gap-2.5 rounded-md px-2 text-sm outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring [&>svg]:size-4 [&>svg]:shrink-0",
+                              isActive ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground/80",
+                            )
+                          }
+                        >
+                          <item.icon />
+                          {item.label}
+                          {waiting > 0 && (
+                            <Badge variant="warning" className="ml-auto tabular-nums" data-testid="nav-waiting">
+                              {waiting}
+                              <span className="sr-only"> 个待办</span>
+                            </Badge>
+                          )}
+                        </NavLink>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ))}

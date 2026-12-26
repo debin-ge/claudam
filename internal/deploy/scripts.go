@@ -86,19 +86,23 @@ done
 
 // scriptPackages installs Debian's postgresql-17 (09 §13.6 step 4.1). An
 // interrupted earlier run leaves dpkg half done; that is finished first,
-// as apt-get itself would demand.
+// as apt-get itself would demand. A package cut off at the end of its
+// unpacking can only be reinstalled (07 §2.29); one that was configured
+// before is the host's own and is left alone.
 const scriptPackages = `if dpkg-query -W -f='${db:Status-Status}\n' postgresql-17 2>/dev/null | grep -qx installed &&
    [ -z "$(dpkg --audit 2>/dev/null)" ]; then
   echo "= postgresql-17 is installed"
   exit 0
 fi
 export DEBIAN_FRONTEND=noninteractive
+again=
 if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
   echo "+ an earlier installation was interrupted: dpkg --configure -a, then apt-get finishes it"
   dpkg --force-confdef --force-confold --configure -a >/dev/null 2>&1 || true
+  again=$(dpkg-query -W -f='${db:Status-Eflag} ${binary:Package} ${Config-Version}\n' 2>/dev/null | awk 'NF == 2 && $1 == "reinstreq" {print $2}')
 fi
 apt-get update -q >/dev/null 2>&1 || echo "  apt-get update failed; installing from the package lists there are"
-apt-get install -y -q -f --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold postgresql-17 >/dev/null
+apt-get install -y -q -f --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ${again:+--reinstall} postgresql-17 $again >/dev/null
 [ -z "$(dpkg --audit 2>/dev/null)" ] || { echo "dpkg --audit still reports half-installed packages" >&2; exit 1; }
 echo "+ installed postgresql-17 (Debian's package, --no-install-recommends)"
 `
@@ -237,12 +241,56 @@ fi
 echo "= claudam-control logs in to claudam over /var/run/postgresql as the role claudam; nothing listens on TCP"
 `
 
-// scriptEnv writes /etc/claudam/control.env from the release's template,
-// with the line services-on added kept (scriptServicesOn): an upgrade does
-// not turn the work VM services off.
-const scriptEnv = `new=/etc/claudam/control.env.claudam-new
-sed "s/@DOMAIN@/$domain/g" "/opt/claudam/releases/$ver/host/control.env" >"$new"
-grep '^CLAUDAM_SERVICE_DOMAIN=' /etc/claudam/control.env >>"$new" 2>/dev/null || true
+// envFunc: value prints what control.env has for the name $1; keep_portal
+// reads what it has of the user portal into $site and $user; build_env
+// prints a control.env from the template $1 for the web admin on $admin, the
+// main domain $domain, $site and $user, keeping the work VM services. The
+// order of the lines is part of it: services-on takes its line out and puts
+// it at the end again.
+const envFunc = `value() { sed -n "s/^$1=//p" /etc/claudam/control.env 2>/dev/null || true; }
+keep_portal() {
+  site=$(value CLAUDAM_MAIN_SITE)
+  user=$(grep '^CLAUDAM_USER_' /etc/claudam/control.env 2>/dev/null || true)
+}
+build_env() {
+  sed "s/@ADMIN_DOMAIN@/$admin/g; s/@DOMAIN@/$domain/g" "$1"
+  if [ "$admin" != "$domain" ]; then
+    echo "CLAUDAM_MAIN_DOMAIN=$domain"
+    echo "CLAUDAM_MAIN_SITE=${site:-closed}"
+  fi
+  [ -z "$user" ] || echo "$user"
+  grep '^CLAUDAM_SERVICE_DOMAIN=' /etc/claudam/control.env 2>/dev/null || true
+}
+`
+
+// scriptEnv writes /etc/claudam/control.env from the release's template
+// (build_env): an upgrade does not turn the work VM services or the user
+// portal off, and does not move the web admin either: $admin counts on a host that has none yet,
+// after that only move-admin changes the name (09 §13.7, §16.2). a release
+// from before M14 has the web admin on the main domain only.
+const scriptEnv = envFunc + `new=/etc/claudam/control.env.claudam-new
+t=/opt/claudam/releases/$ver/host/control.env
+now=$(value CLAUDAM_PUBLIC_HOSTS)
+if ! grep -q '@ADMIN_DOMAIN@' "$t"; then
+  if [ -n "$now" ] && [ "$now" != "$domain" ]; then
+    echo "release $ver knows the web admin on the main domain only, and it is at $now: move it back first (09 §16.2)" >&2
+    exit 3
+  fi
+  admin=$domain
+elif [ -n "$now" ] && [ "$now" != "$admin" ]; then
+  if [ "$now" != "$domain" ]; then
+    echo "the web admin is at $now, and deploy.env says $admin: put ADMIN_DOMAIN=$now there, or move it first (claudam-deploy move-admin, 09 §16.2)" >&2
+    exit 3
+  fi
+  echo "  the web admin stays at $now; claudam-deploy move-admin moves it to $admin (09 §16.2)"
+  admin=$now
+fi
+keep_portal
+if [ "$site" = portal ] && [ ! -f "/opt/claudam/releases/$ver/host/main-portal.caddy" ]; then
+  echo "release $ver has no user portal, and it is open: close it first (claudam-deploy portal-off, 09 §16.5)" >&2
+  exit 3
+fi
+build_env "$t" >"$new"
 if cmp -s "$new" /etc/claudam/control.env && [ "$(stat -c '%U:%G %a' /etc/claudam/control.env)" = "root:root 644" ]; then
   rm -f "$new"
   echo "= /etc/claudam/control.env"
@@ -416,6 +464,26 @@ done
 const scriptCat = `cat -- "/var/lib/claudam/backups/$name"
 `
 
+// webValidate checks the Caddyfile of the current release as claudam-web,
+// with the names in the control.env $1; with $2, that directory is mounted
+// over /etc/claudam-web in a mount namespace of its own. It prints Caddy's
+// output.
+const webValidate = `web_validate() {
+  c=/opt/claudam/current
+  names=$(grep -E '^CLAUDAM_(PUBLIC_HOSTS|MAIN_DOMAIN|MAIN_SITE|USER_ORIGIN|SERVICE_DOMAIN)=' "$1")
+  set -f
+  set -- "${2:-}" env -i HOME=/var/lib/claudam-web XDG_DATA_HOME=/var/lib/claudam-web XDG_CONFIG_HOME=/var/lib/claudam-web \
+    $names "$c/bin/caddy" validate --config "$c/host/Caddyfile" --adapter caddyfile
+  set +f
+  if [ -n "$1" ]; then
+    unshare -m --propagation private sh -c 'mount --bind "$1" /etc/claudam-web && shift && exec runuser -u claudam-web -- "$@"' sh "$@" 2>&1 </dev/null
+  else
+    shift
+    runuser -u claudam-web -- "$@" 2>&1 </dev/null
+  fi
+}
+`
+
 // webListens waits until claudam-web's process listens on every port
 // given: a Caddy that cannot start exits only after systemctl returned.
 const webListens = `web_listens() {
@@ -448,7 +516,7 @@ restart_marked() {
 // in a mount namespace of its own: until that passed nothing is changed.
 // The markers in /run carry a restart that did not happen over to a rerun
 // (as in scriptActivate).
-const scriptServicesOn = webListens + `cur=/opt/claudam/current
+const scriptServicesOn = webValidate + webListens + `cur=/opt/claudam/current
 for f in services.caddy cloudflare-ips.caddy; do
   [ -f "$cur/host/$f" ] || { echo "release $(basename "$(readlink "$cur")") has no host/$f: upgrade first (09 §13.7)" >&2; exit 3; }
 done
@@ -478,15 +546,10 @@ chmod 640 "$n/service-origin.key"
 { grep -v '^CLAUDAM_SERVICE_DOMAIN=' "$e"; echo "CLAUDAM_SERVICE_DOMAIN=$domain"; } >"$e.claudam-new"
 chmod 644 "$e.claudam-new"
 [ -d "$w" ] || install -d -o root -g claudam-web -m 750 "$w"
-set -f
-if ! said=$(unshare -m --propagation private sh -c 'mount --bind "$1" "$2" && shift 2 && exec runuser -u claudam-web -- "$@"' sh "$n" "$w" \
-    env -i HOME=/var/lib/claudam-web XDG_DATA_HOME=/var/lib/claudam-web XDG_CONFIG_HOME=/var/lib/claudam-web \
-    $(grep -E '^CLAUDAM_(PUBLIC_HOSTS|SERVICE_DOMAIN)=' "$e.claudam-new") \
-    "$cur/bin/caddy" validate --config "$cur/host/Caddyfile" --adapter caddyfile 2>&1 </dev/null); then
+if ! said=$(web_validate "$e.claudam-new" "$n"); then
   echo "caddy validate refused the configuration; nothing changed, nothing restarted: $(echo "$said" | tail -n 1)" >&2
   exit 3
 fi
-set +f
 echo "= caddy validate accepts the configuration with the services on"
 m=/run/claudam-deploy
 mkdir -p "$m"
@@ -543,6 +606,261 @@ web_listens 443 || { echo "claudam-web does not listen on 443 (journalctl -u cla
 echo "= the work VM services are off; claudam-web listens on 443"
 `
 
+// scriptAdminState says where the web admin is now, and, while a move is
+// under way, where it was before.
+const scriptAdminState = envFunc + `echo "admin=$(value CLAUDAM_PUBLIC_HOSTS)"
+echo "from=$(cat /run/claudam-deploy/admin-from 2>/dev/null || true)"
+`
+
+// scriptMoveAdmin gives the web admin the name $admin (09 §16.2). Caddy
+// checks the new configuration before anything is changed; the name it had
+// is written down first, so that a run that was cut off still knows where to
+// go back to. The restart of claudam-control ends the sessions that began
+// on another name (11 §2.4).
+const scriptMoveAdmin = envFunc + webValidate + webListens + `e=/etc/claudam/control.env
+t=/opt/claudam/current/host/control.env
+if ! grep -q '@ADMIN_DOMAIN@' "$t"; then
+  echo "release $(basename "$(readlink /opt/claudam/current)") knows the web admin on the main domain only: upgrade first (09 §13.7)" >&2
+  exit 3
+fi
+for u in claudam-control claudam-web; do
+  systemctl is-enabled -q "$u" 2>/dev/null || { echo "$u is not enabled (stopped by claudam-deploy stop?)" >&2; exit 3; }
+done
+now=$(value CLAUDAM_PUBLIC_HOSTS)
+if [ "$(value CLAUDAM_USER_ORIGIN)" = "https://$admin" ]; then
+  echo "the user portal is open on $admin: turn it off first (09 §16.5)" >&2
+  exit 3
+fi
+rm -f "$e.claudam-new"
+trap 'rm -f "$e.claudam-new"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
+keep_portal
+build_env "$t" >"$e.claudam-new"
+chmod 644 "$e.claudam-new"
+if ! said=$(web_validate "$e.claudam-new"); then
+  echo "caddy validate refused the configuration; nothing changed, nothing restarted: $(echo "$said" | tail -n 1)" >&2
+  exit 3
+fi
+m=/run/claudam-deploy
+mkdir -p "$m"
+if cmp -s "$e.claudam-new" "$e"; then
+  echo "= $e: the web admin is at $admin"
+else
+  [ -e "$m/admin-from" ] || echo "$now" >"$m/admin-from"
+  : >"$m/restart-claudam-control"
+  : >"$m/restart-claudam-web"
+  mv -f "$e.claudam-new" "$e"
+  echo "+ $e: the web admin is at $admin (it was at $now)"
+fi
+restart_marked
+web_listens 443 || { echo "claudam-web does not listen on 443 (journalctl -u claudam-web on the host)" >&2; exit 1; }
+echo "= claudam-web listens on 443"
+`
+
+// scriptAdminCert waits until the web admin's page comes on $admin with a
+// certificate this host trusts, as browsers do. It asks the host itself:
+// whether the certificate authority reaches it from outside is what the
+// certificate shows. Caddy asks for one at its start and again after a
+// minute or two.
+const scriptAdminCert = `i=0
+until said=$(curl -sS --noproxy '*' --max-time 20 --resolve "$admin:443:127.0.0.1" -o /dev/null -w 'status %{http_code}' "https://$admin/" 2>&1) &&
+    [ "$said" = "status 200" ]; do
+  i=$((i + 1))
+  if [ $i -ge 36 ]; then
+    echo "https://$admin/ does not come with a certificate this host trusts: $said" >&2
+    journalctl -u claudam-web --since "@$since" -o cat --no-pager 2>/dev/null | grep '"level":"error"' | grep -F "$admin" | tail -n 2 | cut -c1-600 >&2 || true
+    exit 1
+  fi
+  sleep 5
+done
+echo "= https://$admin/ answers with a certificate this host trusts"
+[ "$admin" = "$domain" ] ||
+  echo "= https://$domain/: $(curl -sS --noproxy '*' --max-time 20 --resolve "$domain:443:127.0.0.1" -o /dev/null -w 'status %{http_code}' "https://$domain/" 2>&1 || true)"
+`
+
+// scriptAdminMoved ends the move: there is nothing to go back to any more.
+const scriptAdminMoved = `rm -f /run/claudam-deploy/admin-from
+`
+
+// portalFunc is what the user portal's scripts share (09 §16.3, §16.5):
+// swap writes control.env anew from $site and $user, once Caddy accepts it,
+// and marks the services given for a restart; the markers carry one that
+// did not happen over to the next run (as in scriptActivate).
+const portalFunc = envFunc + webValidate + webListens + `e=/etc/claudam/control.env
+cur=/opt/claudam/current
+list=/etc/claudam/pilot-emails
+m=/run/claudam-deploy
+mkdir -p "$m"
+rm -f "$e.claudam-new" "$list.claudam-new"
+trap 'rm -f "$e.claudam-new" "$list.claudam-new"' EXIT
+trap 'exit 1' HUP INT TERM PIPE
+admin=$(value CLAUDAM_PUBLIC_HOSTS)
+running() {
+  for u in claudam-control claudam-web; do
+    systemctl is-enabled -q "$u" 2>/dev/null || { echo "$u is not enabled (stopped by claudam-deploy stop?)" >&2; exit 3; }
+  done
+}
+without_pilot() { echo "$user" | grep -v '^CLAUDAM_USER_PILOT_EMAILS_FILE=' || true; }
+swap() {
+  build_env "$cur/host/control.env" >"$e.claudam-new"
+  chmod 644 "$e.claudam-new"
+  if cmp -s "$e.claudam-new" "$e"; then
+    echo "= $e"
+    return 0
+  fi
+  if ! said=$(web_validate "$e.claudam-new"); then
+    echo "caddy validate refused the configuration; nothing changed, nothing restarted: $(echo "$said" | tail -n 1)" >&2
+    exit 3
+  fi
+  for u in "$@"; do : >"$m/restart-$u"; done
+  mv -f "$e.claudam-new" "$e"
+  echo "+ $e"
+}
+`
+
+// scriptPortalState says what the host has of the user portal. The list of
+// the restricted trial is not read, only whether it is there.
+const scriptPortalState = envFunc + `echo "admin=$(value CLAUDAM_PUBLIC_HOSTS)"
+echo "site=$(value CLAUDAM_MAIN_SITE)"
+echo "origin=$(value CLAUDAM_USER_ORIGIN)"
+echo "contact=$(value CLAUDAM_USER_CONTACT)"
+echo "pilot=$(value CLAUDAM_USER_PILOT_EMAILS_FILE)"
+if [ -f /opt/claudam/current/host/main-portal.caddy ] && [ -f /opt/claudam/current/portal/index.html ]; then echo pages=yes; else echo pages=no; fi
+`
+
+// scriptPortalOn opens the user portal on the main domain (09 §16.3 step 2).
+const scriptPortalOn = portalFunc + `running
+if [ ! -f "$cur/host/main-portal.caddy" ] || [ ! -f "$cur/portal/index.html" ]; then
+  echo "release $(basename "$(readlink "$cur")") has no user portal: upgrade first (09 §13.7)" >&2
+  exit 3
+fi
+if [ "$admin" = "$domain" ]; then
+  echo "the web admin is still on $domain: move it first (claudam-deploy move-admin, 09 §16.2)" >&2
+  exit 3
+fi
+keep_portal
+pilot=$(echo "$user" | grep '^CLAUDAM_USER_PILOT_EMAILS_FILE=' || true)
+site=portal
+user="CLAUDAM_USER_ORIGIN=https://$domain
+CLAUDAM_USER_CONTACT=$contact"
+[ -z "$pilot" ] || user="$user
+$pilot"
+swap claudam-control claudam-web
+restart_marked
+web_listens 443 || { echo "claudam-web does not listen on 443 (journalctl -u claudam-web on the host)" >&2; exit 1; }
+echo "= claudam-web listens on 443"
+`
+
+// scriptPortalUp asks the host itself for the user portal, as a browser
+// would: the certificate, claudam-control's answer, the page, and that the
+// web admin's API is not there. The certificate is the one of the closed
+// page; a new one takes Caddy a minute or two.
+const scriptPortalUp = `ask() { curl -sS --noproxy '*' --max-time 20 --resolve "$domain:443:127.0.0.1" "$@"; }
+status() { ask -o /dev/null -w 'status %{http_code}' "https://$domain$1" 2>&1 || true; }
+i=0
+until said=$(status /api/user/v1/options) && [ "$said" = "status 200" ]; do
+  i=$((i + 1))
+  if [ $i -ge 36 ]; then
+    echo "https://$domain/api/user/v1/options: $said" >&2
+    exit 1
+  fi
+  sleep 5
+done
+echo "= https://$domain/api/user/v1/options: $said, with a certificate this host trusts"
+if ! ask "https://$domain/" | grep -qF "$mark"; then
+  echo "https://$domain/ is not the user portal's page" >&2
+  exit 1
+fi
+echo "= https://$domain/ is the user portal's page"
+said=$(status /api/v1/status/brief)
+if [ "$said" != "status 404" ]; then
+  echo "the web admin's API answers on $domain: $said" >&2
+  exit 1
+fi
+echo "= the web admin's API is not on $domain ($said)"
+`
+
+// scriptPortalOff closes it again (09 §16.5): the main domain says "not
+// open", and the list of the restricted trial is gone. Accounts stay.
+const scriptPortalOff = portalFunc + `site=closed
+user=
+swap claudam-control claudam-web
+if [ -e "$list" ]; then
+  rm -f "$list"
+  echo "+ removed $list"
+fi
+for u in claudam-control claudam-web; do
+  systemctl is-enabled -q "$u" 2>/dev/null || { rm -f "$m/restart-$u"; echo "= $u is stopped: not restarted"; }
+done
+restart_marked
+systemctl is-enabled -q claudam-web 2>/dev/null || exit 0
+web_listens 443 || { echo "claudam-web does not listen on 443 (journalctl -u claudam-web on the host)" >&2; exit 1; }
+echo "= the user portal is closed; claudam-web listens on 443"
+`
+
+// scriptPilotOn installs the list of the restricted trial from standard
+// input and makes claudam-control read it, which it does at its start only
+// (09 §16.3 step 4). The output has the number of addresses, never one.
+const scriptPilotOn = portalFunc + `running
+keep_portal
+if [ "$site" != portal ]; then
+  echo "the user portal is not open: claudam-deploy portal-on first (09 §16.3)" >&2
+  exit 3
+fi
+(umask 077; cat >"$list.claudam-new")
+if [ "$(wc -l <"$list.claudam-new" | tr -d ' ')" != "$count" ]; then
+  echo "the list arrived incomplete; nothing changed" >&2
+  exit 3
+fi
+chown root:claudam-control "$list.claudam-new"
+chmod 640 "$list.claudam-new"
+if cmp -s "$list.claudam-new" "$list" && [ "$(stat -c '%U:%G %a' "$list")" = "root:claudam-control 640" ]; then
+  echo "= $list ($count addresses)"
+else
+  : >"$m/restart-claudam-control"
+  mv -f "$list.claudam-new" "$list"
+  echo "+ $list ($count addresses), from standard input"
+fi
+user="$(without_pilot)
+CLAUDAM_USER_PILOT_EMAILS_FILE=$list"
+swap claudam-control
+restart_marked
+`
+
+// scriptPilotOff ends the trial (09 §16.3 step 7). The restart drops the
+// registrations that were under way: they are in memory only.
+const scriptPilotOff = portalFunc + `running
+keep_portal
+user=$(without_pilot)
+swap claudam-control
+if [ -e "$list" ]; then
+  rm -f "$list"
+  echo "+ removed $list"
+fi
+restart_marked
+`
+
+// scriptPortalReach tries, on the host, what the portal needs of others: the
+// place where Google's codes are redeemed, and the SMTP server $smtp with
+// the TLS the mailer wants (12 §4). Nothing is sent and nobody logs in.
+const scriptPortalReach = `if said=$(curl -sS --noproxy '*' --max-time 20 -o /dev/null -w 'HTTP %{http_code}' https://oauth2.googleapis.com/token 2>&1); then
+  echo "google=ok $said"
+else
+  echo "google=failed $said"
+fi
+[ -n "$smtp" ] || exit 0
+set -- -connect "$smtp" -servername "${smtp%:*}" -verify_hostname "${smtp%:*}" -verify_return_error -brief
+[ "${smtp##*:}" = 465 ] || set -- "$@" -starttls smtp
+code=0
+said=$(timeout 20 openssl s_client "$@" 2>&1 </dev/null) || code=$?
+said=$(echo "$said" | tr '\n' ' ' | cut -c1-400)
+case $code in
+  0) echo "smtp=ok $said" ;;
+  124) echo "smtp=failed no answer within 20 seconds" ;;
+  *) echo "smtp=failed $said" ;;
+esac
+`
+
 // scriptServicesState is what services-check reads on the host: the files,
 // the variable, and the address ranges Caddy takes for Cloudflare's.
 const scriptServicesState = `w=/etc/claudam-web
@@ -551,6 +869,7 @@ for f in services.caddy service-origin.crt service-origin.key service-origin-pul
   echo "file=$f $(stat -c '%U:%G %a' "$w/$f" 2>/dev/null || echo missing)"
 done
 echo "domain=$(sed -n 's/^CLAUDAM_SERVICE_DOMAIN=//p' /etc/claudam/control.env)"
+echo "admin=$(sed -n 's/^CLAUDAM_PUBLIC_HOSTS=//p' /etc/claudam/control.env)"
 for u in claudam-control claudam-web; do echo "unit=$u $(systemctl is-active "$u" || true)"; done
 grep -v '^#' /opt/claudam/current/host/cloudflare-ips.caddy 2>/dev/null | grep -oE '[0-9a-f.:]+/[0-9]+' | sed 's/^/range=/' || true
 `

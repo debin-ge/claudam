@@ -195,7 +195,7 @@ func TestStatusFirstBatch(t *testing.T) {
 	code, out = c.do("GET", "/api/v1/status/brief", "", nil)
 	ctl := out["controller"].(map[string]any)
 	if code != 200 || out["backup"].(map[string]any)["lastOkAt"] != okAt.Format(time.RFC3339) || ctl["epoch"] != 1.0 ||
-		ctl["readOnly"] != nil || ctl["epochLabel"] == "" || ctl["id"] == "" || len(out) != 2 {
+		ctl["readOnly"] != nil || ctl["epochLabel"] == "" || ctl["id"] == "" || out["portal"] == nil || len(out) != 3 {
 		t.Fatalf("brief %d %v", code, out)
 	}
 }

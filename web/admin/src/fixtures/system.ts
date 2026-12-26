@@ -29,7 +29,7 @@ export const artifacts: Artifacts = {
   failed: [{ host: "metal-test01", version: "9f8e7d6", sha256: "9".repeat(64), reason: "RolledBack", at: ago(2 * 24 * 60) }],
 };
 
-export const brief: StatusBrief = { controller: { id: "ctl-example", epoch: 6, epochLabel: "6-1a2b3c4d", readOnly: null, version: "e2e" }, backup: { lastOkAt: ago(3 * 60) } };
+export const brief: StatusBrief = { controller: { id: "ctl-example", epoch: 6, epochLabel: "6-1a2b3c4d", readOnly: null, version: "e2e" }, backup: { lastOkAt: ago(3 * 60) }, portal: { enabled: true, pendingRequests: 3 } };
 
 export const backupRemote: BackupRemote = {
   endpoint: "https://s3.example.com",
@@ -84,6 +84,7 @@ for (const p of proxies.proxies ?? []) byState[p.state ?? ""] = (byState[p.state
 const attention = allTenants.filter(needsAttention);
 export const status: Status = {
   controller: brief.controller,
+  portal: brief.portal,
   hosts: [host1, host2].map((h) => ({
     name: h.name, phase: h.phase, connection: h.connection, cordoned: h.cordoned, schedulable: h.schedulable, agentVersion: h.agent?.version,
     firewall: h.config?.status?.firewall?.state, tenants: allTenants.filter((t) => t.host === h.name).length,

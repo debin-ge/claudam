@@ -4,8 +4,8 @@
 # release.yml. Needs git and Docker; every build step runs in a pinned
 # image:
 #
-#   web pages   web/admin/Dockerfile's build stage (by the lockfile, built
-#               without network, 11 §4.2)
+#   web pages   web/Dockerfile's stage with the pages: the web admin and the
+#               user portal (by the lockfiles, built without network, 11 §4.2)
 #   Go, Caddy   golang image by digest: claudam-control for ARCH, the agent
 #               (always linux/amd64, with claudam-gw and claudam-ap
 #               embedded), Caddy downloaded and checked against a pinned
@@ -47,11 +47,13 @@ git ls-files -z --cached --others --exclude-standard |
 tar --no-xattrs --null -T "$work/files" -cf "$work/src.tar"
 cp deploy/release/assemble.sh "$work/assemble.sh"
 
-# The web pages, from the web image's build stage.
+# The pages, from the web image's stage that holds nothing else. An image
+# from scratch has no command; docker create wants one, and never runs it.
 tag=claudam-release-web:$version-$arch-$$
-docker build -q --build-arg VERSION="$version" --target build -t "$tag" web/admin >/dev/null
-cid=$(docker create "$tag")
-docker cp -q "$cid:/w/dist" "$work/web"
+docker build -q --build-arg VERSION="$version" --target pages -t "$tag" web >/dev/null
+cid=$(docker create "$tag" none)
+docker cp -q "$cid:/web" "$work/web"
+docker cp -q "$cid:/portal" "$work/portal"
 docker rm "$cid" >/dev/null
 docker rmi "$tag" >/dev/null
 

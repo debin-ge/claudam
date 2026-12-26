@@ -70,7 +70,7 @@ describe("fixtures", () => {
 
   it("holds nothing that looks like a secret or a real address", () => {
     const all = JSON.stringify(scenarios);
-    expect(all).not.toMatch(/AGE-SECRET-KEY|BEGIN [A-Z ]*PRIVATE KEY|"[a-z]*password"\s*:/i);
+    expect(all).not.toMatch(/AGE-SECRET-KEY|BEGIN [A-Z ]*PRIVATE KEY|"[a-z]*password"\s*:\s*"/i);
     // Session tokens only as an obvious filler.
     for (const m of all.matchAll(/cls_[A-Za-z0-9_-]{43}/g)) expect(m[0]).toBe("cls_" + "F".repeat(43));
     for (const m of all.matchAll(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g)) {

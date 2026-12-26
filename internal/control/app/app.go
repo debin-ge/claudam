@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,7 +25,12 @@ import (
 	"claudam/internal/control/backup"
 	"claudam/internal/control/enroll"
 	"claudam/internal/control/fwconfirm"
+	"claudam/internal/control/googleid"
 	"claudam/internal/control/keys"
+	"claudam/internal/control/mailer"
+	"claudam/internal/control/portal"
+	"claudam/internal/control/portalcfg"
+	"claudam/internal/control/portalenv"
 	"claudam/internal/control/scheduler"
 	"claudam/internal/control/status"
 	ccsync "claudam/internal/control/sync"
@@ -77,6 +83,24 @@ type Config struct {
 	// ServiceDomain is CLAUDAM_SERVICE_DOMAIN, the domain under which work
 	// VM ports get their names (03 §4.11); empty turns them off.
 	ServiceDomain string
+	// UserOrigin is CLAUDAM_USER_ORIGIN, the user portal's address (03
+	// §4.12); empty turns the portal off. UserSessionIdle and
+	// UserSessionMax limit its sessions.
+	UserOrigin                      string
+	UserSessionIdle, UserSessionMax time.Duration
+	// UserContact is CLAUDAM_USER_CONTACT, the address the portal's pages
+	// name for help.
+	UserContact string
+	// UserPilotEmailsFile is CLAUDAM_USER_PILOT_EMAILS_FILE: the only
+	// addresses that can make an account during a restricted trial (09
+	// §16.3).
+	UserPilotEmailsFile string
+	// MailSender sends the portal's mails (tests; nil: the default).
+	MailSender *mailer.Sender
+	// Google is where Google sign-in goes (tests; zero: Google).
+	Google googleid.Endpoints
+	// TunePortal adjusts the portal before it is built (tests).
+	TunePortal func(*portal.Server)
 }
 
 // legacyEnv are the variables read before the rename to claudam (08 rule
@@ -116,6 +140,8 @@ func FromEnv() (Config, error) {
 		ReadSessionIdle:   api.DefaultReadSessionIdle,
 		ReadSessionMax:    api.DefaultReadSessionMax,
 		LocalHosts:        api.DefaultLocalHosts,
+		UserSessionIdle:   portal.DefaultSessionIdle,
+		UserSessionMax:    portal.DefaultSessionMax,
 	}
 	if c.DatabaseURL == "" {
 		if f := os.Getenv("CLAUDAM_DATABASE_URL_FILE"); f != "" {
@@ -157,7 +183,8 @@ func FromEnv() (Config, error) {
 		}
 	}
 	for k, d := range map[string]*time.Duration{"CLAUDAM_SESSION_IDLE": &c.SessionIdle, "CLAUDAM_SESSION_MAX": &c.SessionMax,
-		"CLAUDAM_READ_SESSION_IDLE": &c.ReadSessionIdle, "CLAUDAM_READ_SESSION_MAX": &c.ReadSessionMax} {
+		"CLAUDAM_READ_SESSION_IDLE": &c.ReadSessionIdle, "CLAUDAM_READ_SESSION_MAX": &c.ReadSessionMax,
+		"CLAUDAM_USER_SESSION_IDLE": &c.UserSessionIdle, "CLAUDAM_USER_SESSION_MAX": &c.UserSessionMax} {
 		if *d, err = duration(k, *d); err != nil {
 			return c, err
 		}
@@ -165,6 +192,25 @@ func FromEnv() (Config, error) {
 	if c.ServiceDomain = os.Getenv("CLAUDAM_SERVICE_DOMAIN"); c.ServiceDomain != "" && !serviceDomainRe.MatchString(c.ServiceDomain) {
 		return c, fmt.Errorf("CLAUDAM_SERVICE_DOMAIN must be a bare domain in lower case such as claudam.example, not %q", c.ServiceDomain)
 	}
+	if c.UserOrigin = os.Getenv("CLAUDAM_USER_ORIGIN"); c.UserOrigin != "" {
+		host, err := portal.ParseOrigin(c.UserOrigin)
+		if err != nil {
+			return c, fmt.Errorf("CLAUDAM_USER_ORIGIN %w", err)
+		}
+		for _, h := range slices.Concat(c.LocalHosts, c.PublicHosts) {
+			if strings.EqualFold(h, host) {
+				return c, fmt.Errorf("%s is in CLAUDAM_USER_ORIGIN and in CLAUDAM_LOCAL_HOSTS or CLAUDAM_PUBLIC_HOSTS; the user portal needs a name of its own (03 §4.12)", h)
+			}
+		}
+	}
+	if v := os.Getenv("CLAUDAM_USER_CONTACT"); v != "" {
+		address, ok := mailer.ParseAddress(v)
+		if !ok {
+			return c, fmt.Errorf("CLAUDAM_USER_CONTACT must be one plain mail address, not %q", v)
+		}
+		c.UserContact = address
+	}
+	c.UserPilotEmailsFile = os.Getenv("CLAUDAM_USER_PILOT_EMAILS_FILE")
 	switch v := os.Getenv("CLAUDAM_EXTERNAL_CHECKS"); v {
 	case "", "on":
 	case "off":
@@ -259,6 +305,10 @@ type App struct {
 	Routes *tenants.Routes
 	// Access checks the access points' public ports (03 §3.2a).
 	Access *accesspoint.Checker
+	// PortalSettings are the user portal's, there also while it is off.
+	PortalSettings *portalcfg.Settings
+	// Portal is the user portal; nil when it is off.
+	Portal *portal.Server
 
 	jobs       context.Context
 	cancelJobs context.CancelFunc
@@ -295,6 +345,13 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	}
 	if len(res.Refused) > 0 {
 		log.Error("some agent artifacts were refused", "versions", res.Refused)
+	}
+	// Sessions from a name the web admin no longer has (11 §2.4).
+	if n, err := db.RevokeSessionsOfOtherHosts(ctx, cfg.PublicHosts, time.Now()); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("web admin sessions: %w", err)
+	} else if n > 0 {
+		log.Info("ended web admin sessions that began on another name", "sessions", n)
 	}
 	kick := func(h string) {
 		if a.Sync != nil {
@@ -337,14 +394,69 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	a.Firewall = fwconfirm.New(fo)
 	a.Backups = &backup.Backups{DB: db, Keys: k, Dir: cfg.BackupDir, Dump: backup.PGDump(cfg.DatabaseURL),
 		Interval: cfg.BackupInterval, Keep: cfg.BackupKeep, Log: log, Vault: k.Master}
-	a.API = api.New(&api.Server{Backups: a.Backups, DB: db, Keys: k, Sync: a.Sync, Enroll: a.Enroll, Firewall: a.Firewall, Jobs: a.jobs, Log: log,
+	pilot := a.readPilot(cfg)
+	a.PortalSettings = &portalcfg.Settings{DB: db, Vault: k.Master, Sender: cfg.MailSender, Google: cfg.Google,
+		PilotConfigured: cfg.UserPilotEmailsFile != "", PilotEnabled: len(pilot) > 0}
+	if a.PortalSettings.Sender == nil {
+		a.PortalSettings.Sender = &mailer.Sender{}
+	}
+	if cfg.UserOrigin != "" {
+		a.PortalSettings.RedirectURI = portal.RedirectURI(cfg.UserOrigin)
+	}
+	a.API = api.New(&api.Server{PortalSettings: a.PortalSettings, Backups: a.Backups, DB: db, Keys: k, Sync: a.Sync, Enroll: a.Enroll, Firewall: a.Firewall, Jobs: a.jobs, Log: log,
 		Version: version.Version, LocalHosts: cfg.LocalHosts, PublicHosts: cfg.PublicHosts, Sched: a.Sched, Tenants: a.Tenants, Status: a.Status,
 		DeleteGrace: cfg.DeleteGrace, AccessPoints: &accesspoint.Service{DB: db, Vault: k.Master, Kick: kick},
 		SessionIdle: cfg.SessionIdle, SessionMax: cfg.SessionMax, ReadSessionIdle: cfg.ReadSessionIdle, ReadSessionMax: cfg.ReadSessionMax})
+	if cfg.UserOrigin != "" {
+		if err := a.openPortal(cfg, pilot); err != nil {
+			a.cancelJobs()
+			db.Close()
+			return nil, err
+		}
+	}
 	if cfg.TuneAPI != nil {
 		cfg.TuneAPI(a.API)
 	}
 	return a, nil
+}
+
+// openPortal builds the user portal and puts it on its host name. The
+// portal gets the database and the functions listed here, nothing that
+// reaches a host or a key (12 §2.2).
+func (a *App) openPortal(cfg Config, pilot []string) error {
+	p := &portal.Server{DB: a.DB, Origin: cfg.UserOrigin, Contact: cfg.UserContact, Log: a.Log, ReadOnly: a.API.ReadOnly,
+		SessionIdle: cfg.UserSessionIdle, SessionMax: cfg.UserSessionMax, Mail: a.PortalSettings, Google: portalcfg.GoogleClient{Settings: a.PortalSettings},
+		Environments: &portalenv.Service{DB: a.DB, Vault: a.Keys.Master, Tenants: a.Tenants},
+		PilotOnly:    cfg.UserPilotEmailsFile != "", PilotEmails: pilot}
+	if cfg.TunePortal != nil {
+		cfg.TunePortal(p)
+	}
+	p, err := portal.New(p)
+	if err != nil {
+		return err
+	}
+	a.Portal = p
+	a.API.Portal, a.API.PortalHost, a.API.PortalForget = p, p.Host(), p.Forget
+	return nil
+}
+
+// readPilot reads the addresses of a restricted trial. A file that cannot
+// be used does not stop the control plane: it lets nobody register, and
+// accounts that exist still log in (09 §16.3).
+func (a *App) readPilot(cfg Config) []string {
+	if cfg.UserPilotEmailsFile == "" {
+		return nil
+	}
+	b, err := os.ReadFile(cfg.UserPilotEmailsFile)
+	if err == nil {
+		var list []string
+		if list, err = portal.ParsePilotEmails(b); err == nil {
+			a.Log.Info("restricted trial: only listed addresses can make an account", "count", len(list))
+			return list
+		}
+	}
+	a.Log.Error("CLAUDAM_USER_PILOT_EMAILS_FILE is not usable: nobody can make an account", "err", err)
+	return nil
 }
 
 // InterruptedEnrollmentError is the error recorded for a host whose
@@ -417,7 +529,10 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	go a.runJobs(ctx)
 	go a.Backups.Run(ctx)
 	go a.Access.Run(ctx)
-	srv := &http.Server{Handler: a.API.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	if a.Portal != nil {
+		go a.Portal.Run(ctx)
+	}
+	srv := &http.Server{Handler: limitBodies(a.API.Handler(), bodyTime), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -466,10 +581,10 @@ func (a *App) RunJobsOnce(ctx context.Context) {
 		run  func(context.Context) error
 	}{
 		// First: until it ran once, every service address answers 503.
-		{"service-routes", a.Routes.Reload},
+		{"service-routes", a.Routes.Reload}, {"meridian-key-uses", a.saveKeyUses},
 		{"reschedule", a.Sched.Reschedule}, {"expire-deletions", a.Tenants.ExpireDeletions},
 		{"reevaluate", a.Status.ReevaluateAll}, {"idempotency-cleanup", a.Sched.CleanupKeys},
-		{"event-retention", a.PruneEvents}, {"session-cleanup", a.API.PruneSessions},
+		{"event-retention", a.PruneEvents}, {"session-cleanup", a.API.PruneSessions}, {"user-session-cleanup", a.pruneUserSessions},
 	} {
 		if err := j.run(ctx); err != nil && ctx.Err() == nil {
 			a.Log.Error("tenant job failed", "job", j.name, "err", err)
@@ -489,6 +604,24 @@ func (a *App) PruneEvents(ctx context.Context) error {
 		a.Log.Info("pruned events past retention", "count", n)
 	}
 	return err
+}
+
+// saveKeyUses writes down when the Meridian keys were last used; while the
+// control plane is read-only it keeps them in memory.
+func (a *App) saveKeyUses(ctx context.Context) error {
+	if ro, err := a.API.ReadOnly(ctx); err != nil || ro {
+		return err
+	}
+	return a.Routes.SaveUses(ctx)
+}
+
+// pruneUserSessions deletes the portal's dead sessions; there are none to
+// keep in order while the portal is off.
+func (a *App) pruneUserSessions(ctx context.Context) error {
+	if a.Portal == nil {
+		return nil
+	}
+	return a.Portal.PruneSessions(ctx)
 }
 
 // Close releases resources.

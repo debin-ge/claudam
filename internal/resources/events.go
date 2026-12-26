@@ -124,6 +124,15 @@ const (
 	// EvCPLoginOTPChanged: whether the login wants a one-time code was
 	// turned on or off (03 §4.9, 08 rule 8.11).
 	EvCPLoginOTPChanged = "CP_LOGIN_OTP_CHANGED"
+	// EvCPEnvironmentRequested: a user of the portal asked for an
+	// environment (12 §6).
+	EvCPEnvironmentRequested = "CP_ENVIRONMENT_REQUESTED"
+	// EvCPMailFailed: a mail to a user of the portal was not sent; only the
+	// first of failures in a row (12 §4).
+	EvCPMailFailed = "CP_MAIL_FAILED"
+	// EvCPMailLimitReached: the day's mails with a link or a code reached a
+	// limit for the whole site (12 §5).
+	EvCPMailLimitReached = "CP_MAIL_LIMIT_REACHED"
 )
 
 // The end of a layout migration (04 §15.5, 02 §8).
@@ -169,7 +178,8 @@ var EventLevels = map[string]string{
 	EvCPProbeTrialDone: LevelInfo, EvCPProbeTrialFailed: LevelWarning,
 	EvCPAccessUnreachable: LevelWarning, EvCPAccessReachable: LevelInfo,
 	EvCPLoginFailed: LevelWarning, EvCPLoginPaused: LevelCritical, EvCPFirewallConfirmedLocally: LevelWarning,
-	EvCPLoginOTPChanged: LevelWarning,
+	EvCPLoginOTPChanged:      LevelWarning,
+	EvCPEnvironmentRequested: LevelInfo, EvCPMailFailed: LevelWarning, EvCPMailLimitReached: LevelWarning,
 }
 
 // EventResource identifies the subject of an event.

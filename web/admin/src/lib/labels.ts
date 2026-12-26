@@ -225,10 +225,19 @@ export const reasonLabels: Record<string, string> = {
   WaitingForHostKey: "等工作 VM 的主机公钥",
   NoPlatformKey: "接入点还没有平台公钥",
   AgentTooOld: "agent 太旧",
+  // the user portal (03 §4.13)
+  AlreadyDecided: "这个申请已经批准、拒绝或撤回过",
+  UserDisabled: "这位用户停用了",
+  TenantLimitReached: "这位用户的组数到了上限",
+  OwnsTenants: "名下还有组、没完成的交接或待批的申请",
+  OwnershipPending: "这一组正在交接",
+  NotAvailable: "现在不能用",
   // work VM services (02 §7.4)
   ServicesDisabled: "这个功能没打开",
   GatewayTemplateTooOld: "网关的模板太旧",
   PlainHttpUnavailable: "宿主机没放行 80",
+  MeridianPort: "这个端口标成了 Meridian，不能改回普通端口",
+  NoMeridianPort: "这一组没有标成 Meridian 的端口",
 };
 
 /** States that are not phases: proxies, access, firewall, actions, checks. */
@@ -386,6 +395,9 @@ export const eventLabels: Record<string, string> = {
   CP_LOGIN_FAILED: "管理界面登录连续失败，限速生效",
   CP_LOGIN_PAUSED: "登录失败太多，全部暂停 15 分钟",
   CP_LOGIN_OTP_CHANGED: "登录要不要一次性码改了",
+  CP_ENVIRONMENT_REQUESTED: "有用户申请环境",
+  CP_MAIL_FAILED: "给用户的邮件发不出去",
+  CP_MAIL_LIMIT_REACHED: "当天发给用户的邮件到了上限",
   CP_FIREWALL_CONFIRMED_LOCALLY: "防火墙事务只在本机确认，没从外面验证",
 };
 

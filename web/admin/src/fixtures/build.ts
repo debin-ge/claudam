@@ -201,6 +201,8 @@ export function tenant(o: TenantOptions): TenantDetail {
       externalCheck: null,
     },
     services: o.services ?? { ports: [], blocked: delivered ? null : { reason: "NotDelivered" }, plainHttpAvailable: false },
+    owner: null,
+    ownership: { state: "Unassigned", version: 0, startedAt: null, nextOwner: null, cleanup: null },
     history: [{ id: o.slot * 10, at: ago(60), from: "Declared", to: o.controlPhase, reason: o.reason ?? "", generation }],
     historyTotal: 1,
   };
@@ -220,6 +222,7 @@ export function tenantRow(d: TenantDetail, attention = false): TenantRow {
     accessState: d.access?.state,
     generation: d.generation,
     observedGeneration: d.status?.observedGeneration ?? null,
+    owner: d.owner,
     attention,
   };
 }

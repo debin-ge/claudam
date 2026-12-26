@@ -1,0 +1,995 @@
+openapi: 3.1.0
+info:
+  title: claudam user portal API
+  version: 1.0.0
+  description: |
+    The API of the user portal (docs/03 §4.12, docs/12), reached only on the
+    host name of CLAUDAM_USER_ORIGIN. It is separate from the operator's API
+    in api/public/openapi.yaml: other accounts, other sessions, other routes.
+
+    A request that changes something must carry an Origin header equal to the
+    portal's address and a JSON body (`{}` when there is nothing to say).
+    Checks run in this order: Host, requests per source, Origin and content
+    type, login, requests per session, terms, ownership, whether the feature
+    is open, proof of identity, read-only, the body.
+
+    Something that belongs to someone else, is gone or never existed gives
+    the same 404. Times are RFC 3339 in UTC.
+servers:
+  - url: /api/user/v1
+security:
+  - session: []
+tags:
+  - name: account
+  - name: requests
+  - name: environments
+  - name: meridian
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-claudam_user
+      description: Set by the login; HttpOnly. Without the `__Host-` prefix when the portal runs on http://*.localhost.
+  responses:
+    Error:
+      description: "An error. 400: the request is wrong (details.field). 401: not logged in. 403: details.reason says why. 404: not there, or not yours. 409: not possible in this state (details.reason). 429: too many requests (Retry-After). 503: busy or read-only."
+      headers:
+        Retry-After:
+          description: Seconds to wait (429, and 503 when busy).
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details:
+              type: object
+              additionalProperties: true
+              properties:
+                reason: { type: string, description: "docs/02 §7.4" }
+                field: { type: string }
+    Empty:
+      type: object
+      additionalProperties: false
+    Options:
+      type: object
+      additionalProperties: false
+      required: [registrationOpen, pilotEnabled, emailEnabled, googleEnabled, termsVersion, contact]
+      properties:
+        registrationOpen: { type: boolean, description: New accounts can be made. }
+        pilotEnabled: { type: boolean, description: Only listed test accounts can register. }
+        emailEnabled: { type: boolean, description: "Mail can be sent: registration, password reset and codes work." }
+        googleEnabled: { type: boolean }
+        termsVersion: { type: string }
+        contact: { type: [string, "null"], description: The mail address for help. }
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, email, hasPassword, googleLinked, termsVersion, tenantLimit, verifiedUntil]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        hasPassword: { type: boolean }
+        googleLinked: { type: boolean }
+        termsVersion: { type: string, description: "The version this user agreed to; compare with options.termsVersion." }
+        tenantLimit: { type: integer }
+        verifiedUntil: { type: string, format: date-time, description: Operations that want a proof of identity work until then. }
+    User:
+      type: object
+      additionalProperties: false
+      required: [user]
+      properties:
+        user: { $ref: "#/components/schemas/Me" }
+    PendingGoogle:
+      type: object
+      additionalProperties: false
+      required: [step, email, passwordAvailable, codeAvailable]
+      properties:
+        step: { type: string, enum: [terms, code, prove, confirm] }
+        email: { type: string, description: The address of the account this is about. }
+        passwordAvailable: { type: boolean, description: The account to prove has a password. }
+        codeAvailable: { type: boolean, description: A code can be mailed. }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, client, address, lastUsedAt, current]
+      properties:
+        id: { type: string }
+        client: { type: string, description: Browser and system as the browser names itself. }
+        address: { type: string }
+        lastUsedAt: { type: string, format: date-time }
+        current: { type: boolean }
+    SoftwareItem:
+      type: object
+      additionalProperties: false
+      required: [name, description]
+      properties:
+        name: { type: string }
+        description: { type: string }
+    EnvironmentRequest:
+      type: object
+      additionalProperties: false
+      required: [id, state, purpose, software, createdAt]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [Pending, Approved, Rejected, Withdrawn] }
+        purpose: { type: string }
+        software: { type: array, items: { type: string }, description: What the user chose; the operator may have installed something else. }
+        createdAt: { type: string, format: date-time }
+        decidedAt: { type: string, format: date-time, description: Left out while Pending. }
+        reason: { type: string, description: What the operator wrote when rejecting it; left out when nothing. }
+        environmentId: { type: string, description: The environment opened for it; only when Approved. }
+    Announcement:
+      type: object
+      additionalProperties: false
+      required: [id, title, body, publishedAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        body: { type: string, description: "Plain text with line breaks: never to be taken as HTML." }
+        publishedAt: { type: string, format: date-time }
+    Environment:
+      description: |
+        One virtual machine of the user's. A field that is null is not known
+        yet or does not apply; null never means zero.
+      type: object
+      additionalProperties: false
+      required: [id, state, power, egressIP, resources, software, deliveredAt, canManage, access, services, canOpenPorts, plainHttpAvailable]
+      properties:
+        id: { type: string }
+        state: { type: string, enum: [Queued, Preparing, Ready, Updating, Problem, Closing, Deleting], description: docs/12 §6. }
+        power: { type: [string, "null"], enum: [Running, Stopped, null], description: What the machine really does. }
+        egressIP: { type: [string, "null"], description: The address the outside sees. }
+        resources:
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [cores, memoryMiB, diskGiB]
+              properties:
+                cores: { type: integer }
+                memoryMiB: { type: integer }
+                diskGiB: { type: integer }
+            - { type: "null" }
+        software: { type: array, items: { type: string }, description: "Before the delivery what was chosen, afterwards what was installed. Whether it runs is not looked at." }
+        deliveredAt: { type: [string, "null"], format: date-time }
+        deleteAfter: { type: string, format: date-time, description: Only while Closing. }
+        canManage: { type: boolean, description: "False: starting, stopping, resetting and changing ports are refused with 403 ViewOnly." }
+        access: { $ref: "#/components/schemas/EnvironmentAccess" }
+        services: { type: array, items: { $ref: "#/components/schemas/EnvironmentService" } }
+        canOpenPorts: { type: boolean }
+        plainHttpAvailable: { type: boolean, description: A port can take plain HTTP as well. }
+    EnvironmentAccess:
+      type: object
+      additionalProperties: false
+      required: [state, login, knownHosts, keyFingerprint, keySource, privateKeyStored]
+      properties:
+        state: { type: string, enum: [Connectable, Preparing, Unavailable], description: docs/12 §7. }
+        login: { type: [string, "null"], description: "The ssh command, without a key file. Null before the delivery." }
+        knownHosts: { type: [string, "null"], description: The line for known_hosts. }
+        keyFingerprint: { type: [string, "null"], description: "Null: no key, nobody can log in." }
+        keySource: { type: [string, "null"], enum: [generated, own, null] }
+        privateKeyStored: { type: boolean, description: The private key can be shown. }
+    EnvironmentService:
+      type: object
+      additionalProperties: false
+      required: [port, protocol, plainHttp, note, url, live]
+      properties:
+        port: { type: integer }
+        protocol: { type: string, enum: [http, h2c, https] }
+        plainHttp: { type: boolean }
+        note: { type: string }
+        url: { type: [string, "null"] }
+        live: { type: boolean, description: The port is open. Whether anything listens is not looked at. }
+        meridian: { type: boolean, description: "The port of the Meridian, which wants an API key; left out when it is not." }
+    Meridian:
+      type: object
+      additionalProperties: false
+      required: [state, baseUrl, maxKeys]
+      properties:
+        state: { type: string, enum: [NotSet, Preparing, Ready, Closed], description: "NotSet: no port is marked as a Meridian. Closed: no request gets through; why is not said." }
+        baseUrl: { type: [string, "null"], description: "An https address without a path. Null unless Preparing or Ready." }
+        maxKeys: { type: integer }
+    ApiKey:
+      type: object
+      additionalProperties: false
+      required: [id, name, suffix, createdAt, rotatedAt, lastUsedAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        suffix: { type: string, description: The last 4 characters of the value it has now. }
+        createdAt: { type: string, format: date-time }
+        rotatedAt: { type: [string, "null"], format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time, description: "To the minute; null again after a rotation." }
+    ApiKeys:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+    ApiKeyValue:
+      type: object
+      additionalProperties: false
+      required: [key, value]
+      properties:
+        key: { $ref: "#/components/schemas/ApiKey" }
+        value: { type: string, description: "The key itself, for x-api-key or Authorization: Bearer." }
+    Subscriptions:
+      type: object
+      additionalProperties: false
+      required: [observedAt, items]
+      properties:
+        observedAt: { type: string, format: date-time, description: When the oldest of the numbers was fetched. }
+        items: { type: array, items: { $ref: "#/components/schemas/Subscription" } }
+    Subscription:
+      type: object
+      additionalProperties: false
+      required: [id, name, current, plan, account, connected, fiveHour, sevenDay]
+      properties:
+        id: { type: string, description: Tells the items of one answer apart; not an account. }
+        name: { type: string, description: What the user calls it in Meridian. }
+        current: { type: boolean, description: The one Meridian uses unless told otherwise. }
+        plan: { type: [string, "null"] }
+        account: { type: [string, "null"], description: The e-mail address, masked. }
+        connected: { type: boolean }
+        fiveHour: { anyOf: [{ $ref: "#/components/schemas/QuotaWindow" }, { type: "null" }] }
+        sevenDay: { anyOf: [{ $ref: "#/components/schemas/QuotaWindow" }, { type: "null" }] }
+    QuotaWindow:
+      type: object
+      additionalProperties: false
+      required: [utilization, resetsAt]
+      properties:
+        utilization: { type: [number, "null"], description: "Used, 0 to 1. Null: not known, or older than 5 minutes; that is not zero." }
+        resetsAt: { type: [string, "null"], format: date-time }
+    Activity:
+      type: object
+      additionalProperties: false
+      required: [id, at, text, address]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        text: { type: string, description: "What was done, a fixed sentence in Chinese." }
+        address: { type: string, description: Where the request came from. }
+paths:
+  /options:
+    get:
+      operationId: getOptions
+      tags: [account]
+      summary: What the login pages offer
+      security: []
+      responses:
+        "200":
+          description: The options.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Options" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /session:
+    post:
+      operationId: logIn
+      tags: [account]
+      summary: Log in with address and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Logged in; the session cookie is set.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: logOut
+      tags: [account]
+      summary: Log out
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "204": { description: Logged out. }
+        default: { $ref: "#/components/responses/Error" }
+  /registrations:
+    post:
+      operationId: register
+      tags: [account]
+      summary: Ask for a registration link
+      description: "The answer is the same whether or not the address has an account. 409 RegistrationClosed while nobody can register, 409 NotAvailable without mail, 429 when too many mails were asked for."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, termsVersion]
+              properties:
+                email: { type: string }
+                termsVersion: { type: string }
+      responses:
+        "202": { description: Accepted; a mail is on its way if there is one to send. }
+        default: { $ref: "#/components/responses/Error" }
+  /registrations/complete:
+    post:
+      operationId: completeRegistration
+      tags: [account]
+      summary: Make the account behind a registration link
+      description: "token is what follows the # of the link. A wrong, used or old one is 400 about token; a password that is refused leaves the link working. Registration must still be open."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+      responses:
+        "201":
+          description: The account exists and is logged in.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /password-resets:
+    post:
+      operationId: requestPasswordReset
+      tags: [account]
+      summary: Ask for a link to set a new password
+      description: "The answer is the same whether or not the address has an account. 409 NotAvailable without mail."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        "202": { description: Accepted. }
+        default: { $ref: "#/components/responses/Error" }
+  /password-resets/complete:
+    post:
+      operationId: completePasswordReset
+      tags: [account]
+      summary: Set the new password
+      description: "Ends every session of the account and does not log in. 403 AccountDisabled for a disabled account."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+      responses:
+        "204": { description: The password is set. }
+        default: { $ref: "#/components/responses/Error" }
+  /google/start:
+    post:
+      operationId: startGoogle
+      tags: [account]
+      summary: Start signing in with Google, or linking a Google account
+      description: "Answers the address to send the browser to and sets a cookie for the way back. login needs no session; link wants one with a proof of identity from the last 10 minutes, and is 409 IdentityInUse when an account is linked already. 409 NotAvailable while Google sign-in is off."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [purpose]
+              properties:
+                purpose: { type: string, enum: [login, link] }
+      responses:
+        "200":
+          description: Where to go.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [url]
+                properties:
+                  url: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+  /google/callback:
+    get:
+      operationId: googleCallback
+      tags: [account]
+      summary: Where Google sends the browser back to
+      description: "Not for the pages. Redirects to /login (or /account when linking) with #google= and one of ok, terms, code, prove, confirm, closed, disabled, inUse, unverified, noMail, cancelled, expired, failed (docs/12 §3.4)."
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303": { description: Back to the pages. }
+        default: { $ref: "#/components/responses/Error" }
+  /google/pending:
+    get:
+      operationId: getPendingGoogle
+      tags: [account]
+      summary: The step that is left after Google confirmed who it is
+      description: Goes by a cookie the callback set. 404 when nothing is pending.
+      security: []
+      responses:
+        "200":
+          description: The step.
+          content: { application/json: { schema: { $ref: "#/components/schemas/PendingGoogle" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /google/complete:
+    post:
+      operationId: completeGoogle
+      tags: [account]
+      summary: Do the step that is left
+      description: |
+        By the step of getPendingGoogle: terms wants termsVersion; code wants
+        termsVersion and code; prove wants password or code; confirm wants
+        `{}` from the session that started it. `{sendCode: true}` mails a
+        code and `{cancel: true}` ends the sign-in. 400 about pending means
+        start again; a wrong code (400 about code) or password (401) can be
+        tried again.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                termsVersion: { type: string }
+                password: { type: string }
+                code: { type: string }
+                sendCode: { type: boolean }
+                cancel: { type: boolean }
+      responses:
+        "200":
+          description: Logged in, or linked.
+          content: { application/json: { schema: { $ref: "#/components/schemas/User" } } }
+        "202": { description: The request for a code is accepted. }
+        "204": { description: Cancelled. }
+        default: { $ref: "#/components/responses/Error" }
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [account]
+      summary: Devices logged in
+      responses:
+        "200":
+          description: The live sessions, the last used first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Session" } }
+        default: { $ref: "#/components/responses/Error" }
+  /sessions/{session}:
+    delete:
+      operationId: endSession
+      tags: [account]
+      summary: Log a device out
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "204": { description: Ended. }
+        default: { $ref: "#/components/responses/Error" }
+  /me:
+    get:
+      operationId: getMe
+      tags: [account]
+      summary: Who is logged in
+      responses:
+        "200":
+          description: The user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: closeAccount
+      tags: [account]
+      summary: Close the account
+      description: >-
+        Wants a proof of identity from the last 10 minutes. confirm is the account's own address (400
+        ConfirmationRequired otherwise). 409 OwnsTenants while an environment, a handover or a pending request is
+        left. The login ends with it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties:
+                confirm: { type: string }
+      responses:
+        "204": { description: Closed; the cookie is cleared. }
+        default: { $ref: "#/components/responses/Error" }
+  /me/terms:
+    put:
+      operationId: acceptTerms
+      tags: [account]
+      summary: Agree to the current terms
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [termsVersion]
+              properties:
+                termsVersion: { type: string }
+      responses:
+        "200":
+          description: The user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /me/password:
+    put:
+      operationId: setPassword
+      tags: [account]
+      summary: Set or change the password
+      description: "Wants a proof of identity from the last 10 minutes. Every other session ends."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: The user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /me/google:
+    delete:
+      operationId: unlinkGoogle
+      tags: [account]
+      summary: Unlink the Google account
+      description: Wants a proof of identity from the last 10 minutes. 409 LastLoginMethod without a password; 404 when none is linked.
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "200":
+          description: The user.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /reauth/code:
+    post:
+      operationId: sendReauthCode
+      tags: [account]
+      summary: Mail a code to reauthenticate with
+      description: "Only for an account without a password; 409 NotAvailable otherwise, or without mail. The code is good for 10 minutes, for this session."
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "202": { description: Accepted. }
+        default: { $ref: "#/components/responses/Error" }
+  /reauth:
+    post:
+      operationId: reauthenticate
+      tags: [account]
+      summary: Prove who you are again
+      description: Give either password or, for an account without one, the mailed code. A right one opens the operations that want it for 10 minutes. A wrong one is 401 with details.reason WrongCredential; the session stays.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                password: { type: string }
+                code: { type: string }
+      responses:
+        "200":
+          description: The user, with the new verifiedUntil.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /software:
+    get:
+      operationId: listSoftware
+      tags: [requests]
+      summary: What can be installed in a new environment
+      description: Names and descriptions, by name.
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/SoftwareItem" } }
+        default: { $ref: "#/components/responses/Error" }
+  /requests:
+    get:
+      operationId: listRequests
+      tags: [requests]
+      summary: The user's own requests
+      description: "The latest 50, newest first."
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/EnvironmentRequest" } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: submitRequest
+      tags: [requests]
+      summary: Ask for an environment
+      description: >-
+        409 RequestPending while one is waiting, 409 TenantLimitReached when the account has as many environments
+        as it may.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [purpose, software]
+              properties:
+                purpose: { type: string, minLength: 1, maxLength: 500, description: What it is for. }
+                software: { type: array, items: { type: string }, description: Names from GET /software in install order; may be empty. }
+      responses:
+        "201":
+          description: Submitted.
+          content: { application/json: { schema: { $ref: "#/components/schemas/EnvironmentRequest" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /requests/{request}:
+    delete:
+      operationId: withdrawRequest
+      tags: [requests]
+      summary: Withdraw a request
+      description: 409 AlreadyDecided when it is no longer waiting.
+      parameters:
+        - { name: request, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "204": { description: Withdrawn. }
+        default: { $ref: "#/components/responses/Error" }
+  /announcements:
+    get:
+      operationId: listAnnouncements
+      tags: [account]
+      summary: What the operator tells everybody
+      description: "The current ones, newest first."
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Announcement" } }
+        default: { $ref: "#/components/responses/Error" }
+  /activity:
+    get:
+      operationId: listActivity
+      tags: [account]
+      summary: What the user did
+      description: "The latest 100, newest first. Only what was carried out, and proofs of identity that failed."
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Activity" } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments:
+    get:
+      operationId: listEnvironments
+      tags: [environments]
+      summary: The user's environments
+      description: "The oldest first. One that is being handed over or is gone is not listed."
+      responses:
+        "200":
+          description: The list.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Environment" } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}:
+    get:
+      operationId: getEnvironment
+      tags: [environments]
+      summary: One environment
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The environment.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Environment" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/access-key:
+    put:
+      operationId: putAccessKey
+      tags: [environments]
+      summary: Log in with a public key of one's own
+      description: "Replaces the key there is; a private key the platform stored goes with it. Wants a proof of identity from the last 10 minutes. 400 with details.field publicKey for a key that cannot be used, 409 NotAvailable while the environment cannot be changed."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [publicKey]
+              properties:
+                publicKey: { type: string, description: "One line as in authorized_keys, without options. RSA is not accepted." }
+      responses:
+        "200":
+          description: Registered; it works a few seconds later.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [access]
+                properties:
+                  access: { $ref: "#/components/schemas/EnvironmentAccess" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: revokeAccessKey
+      tags: [environments]
+      summary: Revoke the login key
+      description: "Nobody can log in until there is a new one, and sessions that are open are cut. Wants a proof of identity from the last 10 minutes."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "204": { description: "Revoked, or there was none." }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/actions/generate-access-key:
+    post:
+      operationId: generateAccessKey
+      tags: [environments]
+      summary: Have the platform generate a new login key
+      description: "The old key stops working. The private key is shown by the reveal request. Wants a proof of identity from the last 10 minutes."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "200":
+          description: Generated; it works a few seconds later.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [access]
+                properties:
+                  access: { $ref: "#/components/schemas/EnvironmentAccess" }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/credentials/access-key/reveal:
+    post:
+      operationId: revealAccessKey
+      tags: [environments]
+      summary: Show the stored login private key
+      description: "Recorded each time. Wants a proof of identity from the last 10 minutes; refused while read-only. 404 NoStoredKey when none is stored."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "200":
+          description: The key.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [fingerprint, privateKey]
+                properties:
+                  fingerprint: { type: string }
+                  privateKey: { type: string, description: "OpenSSH format, without a passphrase." }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/credentials/access-key:
+    delete:
+      operationId: forgetAccessKey
+      tags: [environments]
+      summary: Delete the stored login private key
+      description: "The key goes on working for whoever has it. Wants a proof of identity from the last 10 minutes."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "204": { description: "Deleted, or none was stored." }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/meridian:
+    get:
+      operationId: getMeridian
+      tags: [meridian]
+      summary: How the Meridian in an environment is reached
+      description: "Whether anything listens in the environment is not looked at."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The entrance.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Meridian" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/subscriptions:
+    get:
+      operationId: getSubscriptions
+      tags: [meridian]
+      summary: The Claude subscriptions its Meridian is logged in to
+      description: "Asked of the Meridian itself, at most every 10 seconds. 503 MeridianUnavailable when it does not answer or its entrance is not open; an empty list means there is none."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: What the Meridian says.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Subscriptions" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/api-keys:
+    get:
+      operationId: listApiKeys
+      tags: [meridian]
+      summary: The API keys for the Meridian
+      description: "The newest first, without their values."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The keys.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiKeys" } } }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createApiKey
+      tags: [meridian]
+      summary: Make an API key
+      description: "Recorded. Wants a proof of identity from the last 10 minutes. 400 with details.field name for a name that cannot be used, 409 KeyLimitReached with 10 keys, 409 NotAvailable while the entrance is not open."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, description: "1 to 48 characters, no control characters. Need not be unique." }
+      responses:
+        "201":
+          description: Made; it works at once.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiKeyValue" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/api-keys/{keyId}:
+    delete:
+      operationId: deleteApiKey
+      tags: [meridian]
+      summary: Delete an API key
+      description: "Recorded. Wants a proof of identity from the last 10 minutes. Works while the entrance is closed."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: keyId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "204": { description: Deleted; it is refused from now on. }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/api-keys/{keyId}/rotate:
+    post:
+      operationId: rotateApiKey
+      tags: [meridian]
+      summary: Give an API key a new value
+      description: "Recorded. Wants a proof of identity from the last 10 minutes. 409 NotAvailable while the entrance is not open."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: keyId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "200":
+          description: The new value; the old one is refused from now on.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiKeyValue" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/api-keys/{keyId}/reveal:
+    post:
+      operationId: revealApiKey
+      tags: [meridian]
+      summary: Show the value of an API key
+      description: "Recorded. Wants a proof of identity from the last 10 minutes. Refused while read-only."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: keyId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+      responses:
+        "200":
+          description: The key.
+          content: { application/json: { schema: { $ref: "#/components/schemas/ApiKeyValue" } } }
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/actions/{action}:
+    post:
+      operationId: runEnvironmentAction
+      tags: [environments]
+      summary: Start, stop or reset an environment
+      description: Not open to users for now; always 403 ViewOnly for an environment of theirs.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [start, stop, reset] } }
+      requestBody:
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        default: { $ref: "#/components/responses/Error" }
+  /environments/{id}/services:
+    put:
+      operationId: putEnvironmentServices
+      tags: [environments]
+      summary: Replace the open service ports
+      description: Not open to users for now; always 403 ViewOnly for an environment of theirs.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content: { application/json: { schema: { type: object, additionalProperties: true } } }
+      responses:
+        default: { $ref: "#/components/responses/Error" }

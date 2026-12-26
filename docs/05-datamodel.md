@@ -155,7 +155,9 @@
 | `idempotency_key` | text，可空 | |
 | `note` | text | |
 | `software` | jsonb，默认 `[]` | M10 加。这一组选的安装项的名字，按安装的次序。还没调度的组没有声明，重装时也要按它重新取内容，所以单独存一份；内容以调度、`PATCH`、重装时 `software_items` 里的为准（03 第 3.2、4.6 节） |
-| `service_ports` | jsonb，默认 `[]` | M13 加。这一组开放的服务端口（08 第 5.20 条，02 第 4.4 节），按端口从小到大。每项 `{"port", "protocol", "plainHttp", "note"}`，四个键都写。只有端口号写进 `spec`（`gateway.services.ports`），其余三样只在这里。进入待删除时留着，撤销删除后照旧生效；清除时置成 `[]` |
+| `service_ports` | jsonb，默认 `[]` | M13 加。这一组开放的服务端口（08 第 5.20 条，02 第 4.4 节），按端口从小到大。每项 `{"port", "protocol", "plainHttp", "note"}`，四个键都写；M14 起另有三个只在为真时才写的：`meridian`（平台核对密钥）、`frozen`（你停掉了入口）、`held`（恢复或接管之后还没核对，停着）。只有端口号写进 `spec`（`gateway.services.ports`），其余只在这里。进入待删除时留着，撤销删除后照旧生效；清除时置成 `[]` |
+| `owner_user_id` | text，可空 | M14 加。归哪位用户（`users.id`，删用户时置空）。空的只有你看得到 |
+| `power_release` | boolean，默认假 | M14 加。用户点了「开机」，等开起来之后把 `work.power` 改回 `Unmanaged`（12 第 7 节） |
 | `purged_at` | timestamptz，可空 | 已清除（`Deleted` 之后从 agent 删掉）；「未清除的行」指它为空 |
 | `created_at`、`updated_at` | timestamptz | |
 
@@ -264,7 +266,7 @@
 | `request_summary` | jsonb | 去掉密码字段后的请求体 |
 | `result_status` | int | |
 | `error_code` | text，可空 | |
-| `actor` | text，默认空 | M9 加（迁移 10）。`token`（经管理令牌）或 `session:<会话标识>`（`sessions.id`）；之前的行为空 |
+| `actor` | text，默认空 | M9 加（迁移 10）。`token`（经管理令牌）或 `session:<会话标识>`（`sessions.id`）；M14 起另有 `user:<用户标识>`（`users.id`）和 `system`（控制面自己做的）；之前的行为空 |
 | `source` | text，默认空 | 2026-12-18 加（迁移 13）。请求的来源地址，或 `local`（经本机名字来的，03 第 4.9 节「来源地址」）；之前的行为空 |
 
 **`backups`**：`id`、`at`、`path`、`sha256`、`size_bytes`、`result`、`epoch`、`remote_at`、`remote_result`（迁移 9 加的：这一份上传到兼容 S3 的存储的时间和结果，`ok` 或错误的第一行；没上传过为空）。
@@ -288,6 +290,7 @@
 | `expires_at` | timestamptz | 建立时间加最长期限 |
 | `revoked_at` | timestamptz，可空 | 退出或被撤销 |
 | `user_agent` | text | 登录时的浏览器标识，截到 200 个字符。只用于显示，当作不可信内容 |
+| `host` | text，默认空 | M14 加（迁移 16）。密码登录时用的公网名字，小写；`token` 的会话为空。claudam-control 每次启动时，撤销 `auth` 为 `password`、名字不在 `CLAUDAM_PUBLIC_HOSTS` 里的会话（11 第 2.4 节）；之前的行为空，所以也一起撤销 |
 
 撤销满 30 天、最长期限过了满 30 天、空闲期限过了满 30 天的行整批清理，和事件的保留期清理在同一轮定时任务里跑。管理令牌指纹对不上的行不另算：换令牌之后这些会话不会再被用到，到空闲期限过了满 30 天时一样清掉。接管时整张表清空（03 第 3.7 节）。备份的导出不带这张表的数据（`pg_dump --exclude-table-data=sessions`），从备份恢复出来表在、行不在，要重新登录（09 第 8 节；11 第 9 节第 5 项已核）。到期时间用墙上时间，见第 1 节「时间」。
 
@@ -327,6 +330,72 @@
 | 重算账号列表（上面几行里的「重算」） | 先取这台宿主机的接入点锁（`pg_advisory_xact_lock`，键由宿主机名算出；第一次设置、重建、删除接入点也取它），再读这台宿主机的各组，两个同时提交的改动不会互相盖掉对方的账号。锁总在锁住组的那一行之后取，取了它之后不再锁组；接入点的 `min_schema_revision` 记 2（03 第 3.2a 节） |
 | 处理一批状态回报 | 更新 `resource_status`、推进 `tenants.phase` 并写历史、存工作 VM 的主机公钥并重算接入点的账号列表（03 第 3.2a 节）、更新 `agents.status_seq`。游标和状态一起提交，崩溃后不会漏也不会重复 |
 | 接管 | `instance.epoch` 加一与密钥目录文件的写入不在同一个事务里：先写文件再提交数据库。中途崩溃会留下两边不一致，启动时按不一致处理（只读），重新执行一次接管即可；接管把两边都设为较大者的下一个值（03 第 3.7 节），可以重复执行 |
+
+### 2.7 用户端
+
+M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 16 和账号、会话的读写在 M14-04 实现，`portal_settings` 和 `mail_outbox` 在 M14-05、M14-06，申请、归属、公告在 M14-07；`tenant_resets` 和 `power_release` 等开放重装、开关机时再用。 注册和找回的链接、验证码、进行中的 Google 登录只在内存里，不落库（12 第 3.2 节）。
+
+| 表 | 列 |
+|---|---|
+| **`users`** | `id`（主键，`usr_` 加随机串）、`email`、`email_key`（转成小写，唯一）、`password_hash`（可空，PHC 格式）、`disabled_at`、`tenant_limit`（默认 1）、`terms_version`、`terms_at`、`created_at`、`last_login_at` |
+| **`user_identities`** | `provider`（只许 `google`）、`subject`（联合主键）、`user_id`、`created_at`。一个用户至多一个 Google |
+| **`user_sessions`** | `id`（公开的短标识）、`token_sha256`（唯一）、`user_id`、`created_at`、`last_used_at`、`expires_at`、`verified_at`（最近一次验证）、`revoked_at`、`user_agent`（截到 200 个字符，不可信）、`source`。清理同 `sessions` |
+| **`environment_requests`** | `id`、`user_id`、`purpose`（注销时清空，`reason` 同时清空）、`software`、`state`（`Pending`、`Approved`、`Rejected`、`Withdrawn`）、`reason`、`tenant_id`、`created_at`、`decided_at`、`decided_by`。每个用户至多一行 `Pending`（部分唯一索引） |
+| **`tenant_resets`** | `id`、`tenant_id`、`host`、`user_id`、`at`。只追加，用来数用户的重装次数；满 7 天清 |
+| **`announcements`** | `id`、`title`、`body`、`starts_at`、`ends_at`、`created_at`、`updated_at` |
+| **`portal_settings`** | 只有一行。`registration_open`（默认假）；`smtp_host`、`smtp_port`、`smtp_security`、`smtp_username`、`smtp_password_ct`、`smtp_password_nonce`、`smtp_from`、`smtp_from_name`；`smtp_key_id`；`google_client_id`、`google_secret_ct`、`google_secret_nonce`、`google_key_id`；`version`、`updated_at`。两份密文分两次写，各记各的主密钥编号；加密时绑住表名和列名。`version` 每次改动加一，三样设置共用 |
+| **`mail_outbox`** | 等着发的通知：`id`、`user_id`、`kind`、`data`（jsonb，不含链接、验证码、密钥）、`attempts`、`next_at`、`created_at`。发出或放弃后删掉这一行；删用户时一起删 |
+
+`user_sessions`、`mail_outbox` 的内容不进备份（`pg_dump` 的 `--exclude-table-data`，和 `sessions` 一样）：恢复出来不该让撤销过的会话复活，也不该把旧通知再发一遍。本节其余表进备份，密文列用主密钥加密。Meridian 的密钥也不进备份，见第 2.8 节。
+
+| 操作 | 一个事务里做完 |
+|---|---|
+| 建账号 | 插入 `users`、`user_identities`（Google 的）、`user_sessions`，写 `audit_log`。邮箱或 `subject` 已被占时整个回退 |
+| 提交申请 | 先锁用户，检查启用、配额、当前名下有效组数和待批数，插入申请。管理员手动指派和改上限也锁目标用户 |
+| 批准申请 | 按用户、申请的顺序加锁，复读状态。已批准返回原组，不重发通知。其余非待批拒绝。核启用且有效组数加本申请不超过当前上限，按第 2.6 节开组、写归属、改申请、写通知和审计。同一申请只开一组，冲突时不分配资源并保持待批 |
+| 用户重装 | 同时删掉这一组的 Meridian 密钥。先取这台宿主机的重装锁（`pg_advisory_xact_lock`），数 `tenant_resets`；加一行，再做第 2.6 节「重装工作 VM」的那些 |
+| 用户开机 | `work.power` 改成 `Running`（`resources` 版本加一）、`power_release` 记为真、写 `audit_log` |
+| 开起来之后 | 处理状态回报的事务里：版本号对得上、`WorkPower` 为真时，改回 `Unmanaged`、清掉标记。组第一次 `Ready` 时，同一个事务里写交付通知的 `mail_outbox` |
+| 停用 | 锁用户，写停用、作废会话、删掉他名下各组的 Meridian 密钥、写审计。提交后更新这些组的路由表，停用期间 Meridian 入口不在表里。恢复账号后密钥要重新签发 |
+| 注销 | 锁用户，复核有效组、待批申请、未结束交接。删除登录方式、会话、待发通知和用户。历史申请清空用途及理由，申请与重装历史的 `user_id` 为可空外键，删除时置空。审计保留不可复用的用户标识。提交后清内存待办 |
+| 改密码 | 改凭据，作废其他会话并审计。找回密码作废全部会话 |
+
+<a id="meridian-storage"></a>
+
+### 2.8 归属与 Meridian 密钥（M14）
+
+迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。
+
+| 控制面记录 | 数据与约束 |
+|---|---|
+| `tenants` 归属 | `owner_version`（递增）、`ownership_state`（`Unassigned / Assigned / Transferring`）、可空 `next_owner_user_id`、`transfer_started_at`、`transfer_work_incarnation`。现归属见第 2.3 节。交接中只保留原归属供清理和保守计数，用户查询仅认 Assigned |
+| `meridian_keys` | `id`（`mk_` 加随机串，主键）、`tenant_id`（外键，有索引）、`name`、`suffix`（当前值的最后 4 个字符）、`digest`（当前值的 SHA-256，唯一）、`key_ct`、`key_nonce`、`key_id`（用主密钥加密的原文，加密时绑住表名、行和列名）、`created_at`、`rotated_at`、`last_used_at` |
+
+标记和停掉入口记在 `tenants.service_ports` 里（第 2.3 节），端口关掉就跟着没了，不另设字段。订阅不存库，内存里最多留 10 秒（13 第 6 节）。
+
+**归属和交接**（M14-07）：
+
+| 步骤 | 做什么 |
+|---|---|
+| 第一次分配（`Unassigned`） | 一个事务里写归属、归属版本加一、审计。磁盘、登记的公钥、存着的登录私钥、服务端口都不动，随组归这位用户。程序判断不了盘上是谁的东西，由你在确认框里确认是同一个人在用；不是的先重装、换登录密钥 |
+| 开始交接（已有归属，换人或解除） | 一个事务里记目标和现在的工作 VM 代次（还没排上宿主机的组没有 VM，记 0）、归属版本加一、状态改 `Transferring`；同时撤销登记的公钥、删掉存着的登录私钥、清空服务端口（都用现有的那几段）、删掉这一组的 Meridian 密钥、写审计。提交后刷新路由表。原用户在用户端当即看不到这一组。交接中不能登记或生成登录密钥、不能开服务端口（409 `OwnershipPending`），调度时也不给它生成密钥 |
+| 清理 | 你在管理端点「重装工作 VM」，照原来的确认和删除额度。不自动重装 |
+| 完成 | 处理状态回报时、每分钟重算时、改成解除时，锁行复核下面「怎么算清理完」的三项都是 `Done`，目标用户仍启用，状态是当前版本的。都成立才改归属、状态改 `Assigned`（解除的是 `Unassigned`）、写审计（`actor` 是 `system`，方法和路径写发起交接的那个接口）。新用户没有登录密钥，自己在用户端生成 |
+| 怎么算清理完 | **SSH**：库里没有公钥和私钥，接入点按它当前那一版声明核过账号（`AccountsInSync` 的版本号对得上），写不进去的名单里没有这一组；没有接入点的算完。**服务端口**：表和声明里都空了，网关按当前这一版配好了。**数据**：工作 VM 的代次大于记下的那个，并且 agent 在这一代报过 `Ready`（`work_host_key_inc` 等于当前代次） |
+| 目标用户在途中停用或不要了 | 不放行；可以把目标改为解除，清理完成后组没有归属 |
+| 交接中销毁这一组 | 照常销毁。清除时交接结束，清掉目标，归属留在原用户名下，只供查账；`Deleted`、`Purged` 的组不算在他的组数里，也不挡他注销 |
+
+**密钥的改动，各在一个事务里做完**：
+
+| 操作 | 做什么 |
+|---|---|
+| 创建、轮换、查看、删除（用户） | 先锁用户，再锁组；核账号启用、会话还在、组归他且不在交接中；核入口能用（查看、删除不核）；创建时数一下满没满 10 把。写审计。提交后更新路由表，再返回 |
+| 全部作废 | 删掉这一组的所有行。触发的时候：开始交接、重装工作 VM、关掉标成 Meridian 的端口、清除；停用用户时是他名下的每一组；接管时是全部 |
+| 记最近使用 | 核对时只在内存里记下时间，每分钟写一次库；重启时丢掉还没写的那一分钟。只读时不写 |
+
+并发的改动统一先锁用户（多个时按标识排序），再锁申请或组。交接没完成时，原用户和要接收的用户都不能注销。
+
+**备份和恢复**。`meridian_keys` 的内容不进备份（和会话一样用 `--exclude-table-data`）。备份里 `db.sql` 的末尾除了把实例标成只读，另把每个没标成 Meridian 的服务端口写上 `held`；接管的事务里再做一次，并删掉全部密钥。为什么，见 13 第 5 节。
 
 ---
 
@@ -562,3 +631,19 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-21：从外面用工作 VM 里的服务（08 第 5.20 条，M13）：第 2.3 节 `tenants` 加 `service_ports`；第 2.6 节加「改一组的服务端口」。迁移 15 只加这一列。agent 的本地库不用改。还没实现。
 
 2026-12-22：迁移 15 做了（M13-06），和 2026-12-21 写的一样。
+
+2026-12-24：加第 2.7 节用户端的表和事务边界，第 2.3 节 `tenants` 加 `owner_user_id`、`power_release`（M14，迁移 16 起）。agent 的本地库不变。还没实现。
+
+2026-12-25：第 2.7、2.8 节补申请并发、注销、归属交接、绑定、操作和恢复。区分控制面与环境内授权服务的数据。
+
+2026-12-25：第二轮审查。第 2.8 节把归属和交接单列成表，不依赖 Meridian：第一次分配直接生效，交接在开始的事务里就撤销公钥、清空服务端口，重装由负责人点。
+
+2026-12-25：迁移 16 实现（M14-04）。第 2.7 节 `portal_settings` 的 `key_id` 分成 `smtp_key_id`、`google_key_id`；`audit_log` 另加 `(actor, id)` 索引，给用户自己的操作记录用。
+
+2026-12-25：第 2.7 节写明 `portal_settings` 的密文绑住什么、`version` 怎么用（M14-05）。
+
+2026-12-25：M14-07 实现。第 2.8 节「归属和交接」写明没排上的组记的代次、交接中拒收什么、四项清理各怎么算完、完成的审计怎么记、销毁后归属留给谁。
+
+2026-12-25：第 2.5 节 `sessions` 加 `host`（迁移 16，M14-12）：管理界面换名字后，原来名字上的会话全部作废。
+
+2026-12-26：第 2.8 节按 13 的新做法改：绑定、操作记录和连接私钥的表都不要了，换成 `meridian_keys` 一张（迁移 17）；交接的清理去掉 Meridian 一项。第 2.3 节 `service_ports` 每项加 `meridian`、`frozen`、`held`。

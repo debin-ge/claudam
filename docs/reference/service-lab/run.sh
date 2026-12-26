@@ -7,7 +7,7 @@ up)
 	docker rm -f "$N" >/dev/null 2>&1 || true
 	docker run -d --init --network none --name "$N" --privileged -e SVC_PORTS -e CT_MAX -e NEW_RATE -e MODE -e ROUTE_QUIET \
 		-v "$HERE:/lab:ro" -v "$C/dl:/dl:ro" -v "$C/servicelab:/bin/servicelab:ro" -v "$C/caddy:/bin/caddy:ro" -v "$C/claudam-gw:/bin/claudam-gw:ro" -v "$C/sing-box:/bin/sing-box:ro" \
-		-v "$ROOT/cmd/claudam-gw/testdata:/gwtestdata:ro" -v "$ROOT/deploy/host:/hostfiles:ro" -v "$ROOT/web/admin/site.caddy:/site.caddy:ro" \
+		-v "$ROOT/cmd/claudam-gw/testdata:/gwtestdata:ro" -v "$ROOT/deploy/host:/hostfiles:ro" -v "$ROOT/web/site.caddy:/site.caddy:ro" \
 		claudam-svclab sleep infinity >/dev/null
 	docker exec "$N" sh /lab/up.sh ;;
 caddy) docker exec -e LOG -e AUTO_HTTPS -e MEM -e KEEP -e MAXC -e IDLE "$N" sh /lab/caddy.sh "${2:-}" ;;

@@ -7,7 +7,7 @@ import (
 )
 
 func TestDocumentsParse(t *testing.T) {
-	for name, b := range map[string][]byte{"public": Public, "agent": Agent} {
+	for name, b := range map[string][]byte{"public": Public, "agent": Agent, "user": User} {
 		var doc struct {
 			OpenAPI string         `yaml:"openapi"`
 			Paths   map[string]any `yaml:"paths"`

@@ -112,7 +112,7 @@ describe("TenantServices", () => {
     type("第 3 行的端口号", "3000");
     type("第 3 行的备注", "demo");
     expect(effects()).toContain("新开 3000：网址对整个互联网开放");
-    expect(effects()).toContain("MERIDIAN_API_KEY");
+    expect(effects()).toContain("是 Meridian 就勾上");
     expect(effects()).toContain("Updating");
     expect(effects(), "ports were open already").not.toContain("断一次");
     expect(send().disabled).toBe(true);
@@ -176,6 +176,79 @@ describe("TenantServices", () => {
     expect(await screen.findByText("已改，马上生效；网关不用动")).toBeTruthy();
     expect(screen.queryByTestId("follow-generation")).toBeNull();
     expect(writes(sent)).toHaveLength(1);
+  });
+
+  it("a Meridian: how many keys and when, never what they are; marking one needs no other tick", async () => {
+    const sent = serve();
+    show(tenant("sVmErD"));
+    const port = screen.getByTestId("service-3456").textContent;
+    expect(port).toContain("Meridian：平台核对密钥 · 2 把，最近使用");
+    expect(screen.getByTestId("service-8080").textContent).not.toContain("Meridian");
+    fireEvent.click(opener());
+    typeID("sVmErD");
+    expect(check("第 1 行是 Meridian").getAttribute("aria-disabled") ?? check("第 1 行是 Meridian").getAttribute("data-disabled"), "there is no way back").not.toBeNull();
+    fireEvent.click(within(box()).getByRole("button", { name: "去掉第 1 行" }));
+    expect(effects()).toContain("3456 是 Meridian：用户的密钥全部作废");
+    fireEvent.click(check("第 1 行是 Meridian"));
+    expect(effects()).toContain("8080 标成 Meridian：不带平台密钥的请求都会被拒");
+    expect(effects()).toContain("不设 MERIDIAN_API_KEY");
+    expect(effects(), "it has an owner").not.toContain("没有归属");
+    expect(within(box()).queryByRole("checkbox", { name: agree })).toBeNull();
+    fireEvent.click(send());
+    await waitFor(() => expect(writes(sent).map((s) => s.body)).toEqual([{ ports: [{ port: 8080, protocol: "http", plainHttp: false, note: "docs", meridian: true }] }]));
+  });
+
+  it("stopping the Meridian and opening it again: the id typed, the keys stay", async () => {
+    for (const [id, label, frozen, said] of [
+      ["sVmErD", "停掉 Meridian 入口", true, "已停掉，密钥都留着"],
+      ["sVmFrZ", "恢复 Meridian 入口", false, "已恢复，马上能用"],
+    ] as const) {
+      const sent = serve();
+      const { unmount } = show(tenant(id));
+      if (!frozen) expect(screen.getByTestId("service-3456").textContent).toMatch(/入口停掉了.*用户还没有创建密钥/);
+      fireEvent.click(screen.getByRole("button", { name: `${label}…` }));
+      const b = screen.getByRole("form", { name: label });
+      const go = within(b).getByRole("button", { name: label }) as HTMLButtonElement;
+      expect(go.disabled).toBe(true);
+      fireEvent.change(within(b).getByRole("textbox", { name: /确认/ }), { target: { value: id } });
+      fireEvent.click(go);
+      expect(await screen.findByText(said)).toBeTruthy();
+      expect(writes(sent)).toEqual([{ method: "PUT", url: `/api/v1/tenants/${id}/meridian/frozen`, body: { frozen } }]);
+      unmount();
+    }
+    serve();
+    show(tenant("aB3xQ9"));
+    expect(screen.queryByRole("button", { name: /Meridian 入口/ })).toBeNull();
+  });
+
+  it("after a restore: each port is told what it is, or stays closed", async () => {
+    const sent = serve();
+    show(tenant("sVhElD"));
+    expect(screen.getByTestId("services-held").textContent).toContain("恢复或接管之后，3456、8080 先停着");
+    expect(screen.getByTestId("service-3456").textContent).toContain("停着，等你核对");
+    fireEvent.click(opener());
+    typeID("sVhElD");
+    expect(within(box()).getAllByText("没选，接着停着")).toHaveLength(2);
+    expect(send().disabled, "nothing said yet").toBe(true);
+    // One or the other, never both.
+    fireEvent.click(check("第 1 行不是 Meridian，照旧打开"));
+    fireEvent.click(check("第 1 行是 Meridian"));
+    expect(effects()).toContain("3456 标成 Meridian");
+    expect(effects()).toContain("没有归属");
+    expect(effects()).not.toContain("照旧打开 3456");
+    fireEvent.click(check("第 2 行不是 Meridian，照旧打开"));
+    expect(effects()).toContain("照旧打开 8080：谁都能访问");
+    fireEvent.click(send());
+    await waitFor(() =>
+      expect(writes(sent).map((s) => s.body)).toEqual([
+        {
+          ports: [
+            { port: 3456, protocol: "http", plainHttp: false, note: "", meridian: true },
+            { port: 8080, protocol: "http", plainHttp: false, note: "docs", held: false },
+          ],
+        },
+      ]),
+    );
   });
 
   it("a tenant being deleted: the addresses answer 404, nothing to change", () => {

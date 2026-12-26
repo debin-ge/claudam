@@ -1,8 +1,9 @@
 // The overview (11 §5): the seven things of 09 §6 on one screen. On top,
-// four cards with what needs a look; then the lists.
+// four cards with what needs a look, and a line for requests of the user
+// portal that wait (M14); then the lists.
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { AlertTriangleIcon, ChevronRightIcon } from "lucide-react";
+import { AlertTriangleIcon, ChevronRightIcon, InboxIcon } from "lucide-react";
 import { useMeta, useStatus } from "../api/queries";
 import { UNSEEN_CRITICAL, useUnseenCritical } from "../api/secondbatch";
 import type { Meta, Status } from "../api/types";
@@ -87,6 +88,20 @@ function Stats({ s }: { s: Status }) {
   );
 }
 
+/** Requests nobody decided yet; nothing when there are none. */
+function PendingRequests({ n }: { n: number }) {
+  if (n === 0) return null;
+  return (
+    <Card render={<Link to="/requests" />} className="flex-row items-center gap-3 px-5 py-3 text-sm transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring">
+      <InboxIcon className="size-4 shrink-0 text-warning-text" />
+      <span>
+        用户端有 <span className="font-semibold tabular-nums">{n}</span> 条申请等你批
+      </span>
+      <ChevronRightIcon className="ml-auto size-4 opacity-50 transition-opacity group-hover/card:opacity-100" />
+    </Card>
+  );
+}
+
 function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
   const attention = s.tenants?.attention ?? [];
   const total = s.tenants?.attentionTotal ?? attention.length;
@@ -101,6 +116,7 @@ function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
         </p>
       )}
       <Stats s={s} />
+      <PendingRequests n={s.portal?.pendingRequests ?? 0} />
 
       <Section
         title={`需要关注 (${total})`}

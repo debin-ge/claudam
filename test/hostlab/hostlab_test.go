@@ -8,7 +8,8 @@
 // precheck and its failures, install, a second run that changes nothing,
 // the sandbox, a PostgreSQL restart, the emergency entry through ssh -L,
 // the work VM services turned on, kept through upgrades and turned off,
-// upgrade and rollback (also over a migrated database), a package that
+// the web admin's move to a name of its own (with Pebble as the certificate
+// authority), upgrade and rollback (also over a migrated database), a package that
 // does not match SHA256SUMS, fetch-backup, rotate-admin-token, credential,
 // restart and stop, and the move: restore from a real backup of a Compose
 // control plane, failing once at each step on the way.
@@ -121,7 +122,7 @@ func setup(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf, err := pki.IssueLeaf(ca, pki.LeafSpec{CommonName: "github.com", DNSNames: []string{"github.com", "objects.githubusercontent.com"},
+	leaf, err := pki.IssueLeaf(ca, pki.LeafSpec{CommonName: "github.com", DNSNames: []string{"github.com", "objects.githubusercontent.com", "oauth2.googleapis.com", smtpServer},
 		Usage: pki.ServerAuth, Validity: 24 * time.Hour}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -270,8 +271,9 @@ ip -o addr | awk '{print $2, $3, $4}'`)
 }
 
 // testInstall: install, the second run, the sandbox, a PostgreSQL restart,
-// the emergency entry, upgrade and rollback, a tampered package,
-// fetch-backup, rotate-admin-token, credential, restart, stop.
+// the emergency entry, the login, the services, the web admin's move,
+// upgrade and rollback, a tampered package, fetch-backup,
+// rotate-admin-token, the move back, restart, stop.
 func testInstall(t *testing.T, l *lab) {
 	h := l.newHost(t, "install", l.keys)
 	before := h.snapshot(t)
@@ -357,7 +359,18 @@ func testInstall(t *testing.T, l *lab) {
 
 	t.Run("emergency entry", func(t *testing.T) { testEmergency(t, h, token) })
 
+	var password string
+	t.Run("credential", func(t *testing.T) { password = testCredential(t, h, token) })
+
 	t.Run("services on", func(t *testing.T) { testServicesOn(t, h) })
+
+	var mv *move
+	t.Run("the web admin moves", func(t *testing.T) { mv = testMove(t, h, password) })
+	if mv == nil {
+		t.FailNow()
+	}
+
+	t.Run("the user portal opens", func(t *testing.T) { testPortalOn(t, h, mv) })
 
 	t.Run("upgrade and rollback", func(t *testing.T) {
 		// Two older releases, to see the pruning keep three.
@@ -395,7 +408,13 @@ func testInstall(t *testing.T, l *lab) {
 		if h.must(t, "readlink /opt/claudam/current") != "releases/"+v3 || h.brief(t, token).Controller.Version != v3 {
 			t.Error("current did not stay at " + v3)
 		}
+		// Through all of that, the refused rollback included, the web admin
+		// kept its name, and the user portal stayed open with its trial.
+		portalIs(t, h, true, true)
+		mv.pages(t, "status 200", "status 200")
 	})
+
+	t.Run("the user portal closes", func(t *testing.T) { testPortalOff(t, h, mv) })
 
 	t.Run("services off", func(t *testing.T) { testServicesOff(t, h) })
 
@@ -455,7 +474,7 @@ func testInstall(t *testing.T, l *lab) {
 		}
 	})
 
-	t.Run("credential", func(t *testing.T) { testCredential(t, h, token) })
+	t.Run("the web admin moves back", func(t *testing.T) { testMoveBack(t, h, mv) })
 
 	t.Run("restart and stop", func(t *testing.T) {
 		ids := h.must(t, "systemctl show -p InvocationID --value claudam-control claudam-web")
@@ -634,8 +653,8 @@ func testEmergency(t *testing.T, h *host, token string) {
 }
 
 // testCredential: 09 §13.2 through the deployer: the password twice, the
-// link only in the --save file, the code from it.
-func testCredential(t *testing.T, h *host, token string) {
+// link only in the --save file, the code from it. It returns the password.
+func testCredential(t *testing.T, h *host, token string) string {
 	save := filepath.Join(h.dir, "otpauth.txt")
 	pw := randomHex(12)
 	cmd := exec.Command(h.l.deploy, "--config", h.env, "credential", "--save", save)
@@ -702,6 +721,7 @@ func testCredential(t *testing.T, h *host, token string) {
 		map[string]string{"password": pw, "code": credential.Code(secret, step+1)}); err != nil || a.code != 403 {
 		t.Errorf("login on the local name: %v %d %s", err, a.code, a.body)
 	}
+	return pw
 }
 
 // source is a control plane in Compose (deploy/compose.yaml, as on the
@@ -852,7 +872,7 @@ func testRestore(t *testing.T, l *lab) {
 		fault, check string
 	}{
 		// 1. apt-get killed halfway: dpkg is left half done.
-		{"apt", `[ -n "$(dpkg --audit)" ] && [ ! -e /opt/claudam ]`},
+		{"apt", `[ "$(dpkg-query -W -f='${db:Status-Eflag} ${db:Status-Status}' postgresql-17)" = "reinstreq unpacked" ] && [ ! -e /opt/claudam ]`},
 		// 2. claudam-web cannot be created.
 		{"useradd", `id claudam-control >/dev/null && ! id claudam-web >/dev/null 2>&1 && [ ! -e /opt/claudam ]`},
 		// 3. the download breaks off: nothing unpacked, nothing left.

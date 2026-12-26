@@ -18,10 +18,19 @@ import (
 	"claudam/internal/resources"
 )
 
-func ports(nums ...int) []tenants.ServicePort {
-	out := []tenants.ServicePort{}
+func ports(nums ...int) []tenants.PortSetting {
+	out := []tenants.PortSetting{}
 	for _, n := range nums {
-		out = append(out, tenants.ServicePort{Port: n, Protocol: tenants.ProtocolHTTP})
+		out = append(out, tenants.PortSetting{Port: n, Protocol: tenants.ProtocolHTTP})
+	}
+	return out
+}
+
+// again is the list that leaves the open ports as they are.
+func again(list []tenants.ServicePort) []tenants.PortSetting {
+	var out []tenants.PortSetting
+	for _, p := range list {
+		out = append(out, tenants.PortSetting{Port: p.Port, Protocol: p.Protocol, PlainHTTP: p.PlainHTTP, Note: p.Note})
 	}
 	return out
 }
@@ -70,7 +79,7 @@ func TestSetServicePorts(t *testing.T) {
 	egress := netip.MustParsePrefix(e.Spec(id).Gateway.EgressAddress).Addr().String()
 	before, _ := json.Marshal(e.Spec(id))
 
-	g, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.ServicePort{
+	g, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{
 		{Port: 8080, Protocol: tenants.ProtocolH2C, Note: "接口"}, {Port: 3456, Protocol: tenants.ProtocolHTTP}})
 	if err != nil || g != gen+1 {
 		t.Fatalf("%v %d", err, g)
@@ -92,7 +101,7 @@ func TestSetServicePorts(t *testing.T) {
 	n := writes(t, e, id)
 	var at, at2 time.Time
 	_ = e.DB.Pool.QueryRow(e.Ctx, `SELECT updated_at FROM tenants WHERE id = $1`, id).Scan(&at)
-	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, slices.Clone(e.Tenant(id).Services)); err != nil || g != gen+1 {
+	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, again(e.Tenant(id).Services)); err != nil || g != gen+1 {
 		t.Fatalf("%v %d", err, g)
 	}
 	_ = e.DB.Pool.QueryRow(e.Ctx, `SELECT updated_at FROM tenants WHERE id = $1`, id).Scan(&at2)
@@ -101,7 +110,7 @@ func TestSetServicePorts(t *testing.T) {
 	}
 
 	// Settings alone: no generation, in force at once.
-	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, []tenants.ServicePort{{Port: 3456, Protocol: tenants.ProtocolHTTPS, Note: "x"}, {Port: 8080, Protocol: tenants.ProtocolH2C}}); err != nil || g != gen+1 || writes(t, e, id) != n {
+	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{{Port: 3456, Protocol: tenants.ProtocolHTTPS, Note: "x"}, {Port: 8080, Protocol: tenants.ProtocolH2C}}); err != nil || g != gen+1 || writes(t, e, id) != n {
 		t.Fatalf("%v %d", err, g)
 	}
 	if got := open(e, id, 3456); got != egress+":3456/https/false" {
@@ -137,23 +146,23 @@ func TestSetServicePorts(t *testing.T) {
 func TestSetServicePortsInvalid(t *testing.T) {
 	e, id := svcReady(t)
 	gen := e.Gen(id)
-	one := func(p tenants.ServicePort) []tenants.ServicePort {
-		return []tenants.ServicePort{{Port: 3456, Protocol: "http"}, p}
+	one := func(p tenants.PortSetting) []tenants.PortSetting {
+		return []tenants.PortSetting{{Port: 3456, Protocol: "http"}, p}
 	}
 	for name, c := range map[string]struct {
-		list  []tenants.ServicePort
+		list  []tenants.PortSetting
 		field string
 	}{
-		"low":      {one(tenants.ServicePort{Port: 1023, Protocol: "http"}), "ports[1].port"},
-		"high":     {one(tenants.ServicePort{Port: 65536, Protocol: "http"}), "ports[1].port"},
+		"low":      {one(tenants.PortSetting{Port: 1023, Protocol: "http"}), "ports[1].port"},
+		"high":     {one(tenants.PortSetting{Port: 65536, Protocol: "http"}), "ports[1].port"},
 		"zero":     {ports(0), "ports[0].port"},
-		"gateway":  {one(tenants.ServicePort{Port: 7890, Protocol: "http"}), "ports[1].port"},
+		"gateway":  {one(tenants.PortSetting{Port: 7890, Protocol: "http"}), "ports[1].port"},
 		"twice":    {ports(8080, 3456, 8080), "ports[2].port"},
 		"nine":     {ports(3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008, 3009), "ports"},
-		"protocol": {one(tenants.ServicePort{Port: 8080, Protocol: "tcp"}), "ports[1].protocol"},
-		"empty":    {one(tenants.ServicePort{Port: 8080}), "ports[1].protocol"},
-		"long":     {one(tenants.ServicePort{Port: 8080, Protocol: "http", Note: strings.Repeat("长", 101)}), "ports[1].note"},
-		"control":  {one(tenants.ServicePort{Port: 8080, Protocol: "http", Note: "a\nb"}), "ports[1].note"},
+		"protocol": {one(tenants.PortSetting{Port: 8080, Protocol: "tcp"}), "ports[1].protocol"},
+		"empty":    {one(tenants.PortSetting{Port: 8080}), "ports[1].protocol"},
+		"long":     {one(tenants.PortSetting{Port: 8080, Protocol: "http", Note: strings.Repeat("长", 101)}), "ports[1].note"},
+		"control":  {one(tenants.PortSetting{Port: 8080, Protocol: "http", Note: "a\nb"}), "ports[1].note"},
 	} {
 		_, err := e.Tenants.SetServicePorts(e.Ctx, id, c.list)
 		if re := wantCode(t, err, resources.CodeSchemaInvalidValue); re.Details["field"] != c.field {
@@ -163,7 +172,7 @@ func TestSetServicePortsInvalid(t *testing.T) {
 	if e.Gen(id) != gen || len(e.Tenant(id).Services) != 0 {
 		t.Fatal("a refused list changed something")
 	}
-	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.ServicePort{{Port: 65535, Protocol: "http", Note: strings.Repeat("长", 100)}, {Port: 1024, Protocol: "http"}}); err != nil {
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{{Port: 65535, Protocol: "http", Note: strings.Repeat("长", 100)}, {Port: 1024, Protocol: "http"}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -180,7 +189,7 @@ func TestSetServicePortsBlocked(t *testing.T) {
 	id := r.Tenants[0].ID
 	e.SetAgentRevision("metal-a", resources.RevisionServicePorts-1)
 	e.Tenants.ServiceDomain = ""
-	plain := []tenants.ServicePort{{Port: 3456, Protocol: "http", PlainHTTP: true}}
+	plain := []tenants.PortSetting{{Port: 3456, Protocol: "http", PlainHTTP: true}}
 
 	// Everything is wrong at once; each step repairs the reason just seen.
 	want := func(reason, template string) {
@@ -235,7 +244,7 @@ func TestSetServicePortsBlocked(t *testing.T) {
 	openPort80(t, e, "metal-a", false)
 	e.Tenants.ServiceDomain = ""
 	e.SetAgentRevision("metal-a", resources.RevisionServicePorts-1)
-	changed := []tenants.ServicePort{{Port: 3456, Protocol: "h2c", PlainHTTP: true, Note: "n"}, {Port: 8080, Protocol: "http"}}
+	changed := []tenants.PortSetting{{Port: 3456, Protocol: "h2c", PlainHTTP: true, Note: "n"}, {Port: 8080, Protocol: "http"}}
 	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, changed); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +255,7 @@ func TestSetServicePortsBlocked(t *testing.T) {
 	if r, _ := reasonOf(t, mustErr(e.Tenants.SetServicePorts(e.Ctx, id, ports(3456, 9000)))); r != tenants.ReasonServicesDisabled {
 		t.Fatalf("reason %s", r)
 	}
-	for _, l := range [][]tenants.ServicePort{ports(8080), ports()} {
+	for _, l := range [][]tenants.PortSetting{ports(8080), ports()} {
 		if _, err := e.Tenants.SetServicePorts(e.Ctx, id, l); err != nil {
 			t.Fatal(err)
 		}
@@ -467,11 +476,12 @@ func TestRebuildGatewayWithPorts(t *testing.T) {
 }
 
 // A takeover takes the port numbers from the agent's declaration (03 §3.7):
-// known ports keep their settings, new ones get the defaults, ports the
-// declaration does not have go.
+// known ports keep their settings, new ones get the defaults and stay closed
+// until the operator says what they are, ports the declaration does not have
+// go.
 func TestImportServices(t *testing.T) {
 	e, id := svcReady(t)
-	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.ServicePort{{Port: 3456, Protocol: "h2c", Note: "kept"}, {Port: 8080, Protocol: "http"}}); err != nil {
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{{Port: 3456, Protocol: "h2c", Note: "kept"}, {Port: 8080, Protocol: "http"}}); err != nil {
 		t.Fatal(err)
 	}
 	spec := e.Spec(id)
@@ -493,11 +503,11 @@ func TestImportServices(t *testing.T) {
 		}
 	}
 	doImport(3456, 9000)
-	want := []tenants.ServicePort{{Port: 3456, Protocol: "h2c", Note: "kept"}, {Port: 9000, Protocol: "http"}}
+	want := []tenants.ServicePort{{Port: 3456, Protocol: "h2c", Note: "kept"}, {Port: 9000, Protocol: "http", Held: true}}
 	if got := e.Tenant(id).Services; !slices.Equal(got, want) {
 		t.Fatalf("services %+v", got)
 	}
-	if err := e.Routes.Reload(e.Ctx); err != nil || open(e, id, 8080) != "" || !strings.HasSuffix(open(e, id, 9000), ":9000/http/false") {
+	if err := e.Routes.Reload(e.Ctx); err != nil || open(e, id, 8080, 9000) != "" || open(e, id, 3456) == "" {
 		t.Fatalf("%v %q", err, open(e, id, 8080, 9000))
 	}
 	doImport()

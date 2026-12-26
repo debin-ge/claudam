@@ -12,3 +12,8 @@ var Public []byte
 //
 //go:embed agent/openapi.yaml
 var Agent []byte
+
+// User is the user portal's API description (YAML).
+//
+//go:embed user/openapi.yaml
+var User []byte

@@ -25,6 +25,12 @@ const shots: [name: string, scenario: keyof typeof scenarios, path: string][] = 
   ["14-system", "secondBatch", "/system"],
   ["15-read-only", "readOnly", "/"],
   ["16-read-session", "overview", "/tenants/aB3xQ9"],
+  ["21-users", "followUp", "/users"],
+  ["22-user", "followUp", "/users/usr_anna000000000000000000"],
+  ["23-requests", "followUp", "/requests"],
+  ["24-announcements", "followUp", "/announcements"],
+  ["25-tenant-handover", "followUp", "/tenants/oWnEd2"],
+  ["26-portal-off", "portalOff", "/system"],
 ];
 
 test.describe("screenshots", () => {
@@ -48,6 +54,28 @@ test.describe("screenshots", () => {
     await api.use("overview");
     await page.goto("/login");
     await page.screenshot({ path: `${out}/17-login.png`, fullPage: true });
+  });
+
+  test("27-mail-dialog", async ({ page, api }) => {
+    mkdirSync(out, { recursive: true });
+    await api.use("followUp");
+    await api.loggedIn();
+    await page.goto("/system");
+    await page.getByRole("button", { name: "修改邮件…" }).click();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${out}/27-mail-dialog.png` });
+  });
+
+  test("28-owner-dialog", async ({ page, api }) => {
+    mkdirSync(out, { recursive: true });
+    await api.use("followUp");
+    await api.loggedIn();
+    await page.goto("/tenants/oWnEd1");
+    await page.getByRole("button", { name: "转给别的用户…" }).click();
+    await page.getByLabel("找用户").fill("example");
+    await page.getByRole("list", { name: "找到的用户" }).waitFor();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: `${out}/28-owner-dialog.png` });
   });
 
   test("18-confirm-dialog", async ({ page, api }) => {
