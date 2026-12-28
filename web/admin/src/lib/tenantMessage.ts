@@ -11,7 +11,7 @@ export interface TenantAccessLines {
 /** The file name a generated login key is saved as (03 §4.6 fileName). */
 export const loginKeyFile = (id: string) => `claudam-${id}`;
 
-/** The addresses of the open ports and what the tenant has to know about them (08 rule 5.20). */
+/** The addresses of the open ports and what the tenant has to know about them (08 rule 5.20). To a tenant the Meridian is the AI service (08 rule 1.29). */
 function services(ports: TenantServicePort[]): string[] {
   const open = ports.filter((p) => p.url && !p.held);
   const meridian = open.some((p) => p.meridian);
@@ -21,7 +21,7 @@ function services(ports: TenantServicePort[]): string[] {
     "",
     "Services on your VM can be reached from the internet at:",
     ...open.flatMap((p) => [
-      p.meridian ? `   ${p.url}   -> Meridian on port ${p.port} of your VM, API key required` : `   ${p.url}   -> port ${p.port} on your VM`,
+      p.meridian ? `   ${p.url}   -> AI service on port ${p.port} of your VM, API key required` : `   ${p.url}   -> port ${p.port} on your VM`,
       ...(p.plainHttp ? [`   ${p.url!.replace(/^https:/, "http:")}   -> port ${p.port} on your VM, unencrypted`] : []),
     ]),
     "",
@@ -29,17 +29,17 @@ function services(ports: TenantServicePort[]): string[] {
       ? [
           `- ${meridian ? "The other" : "These"} addresses are open to the whole internet. We do not add any login in`,
           "  front of them: your service must require its own password or key.",
-          ...(meridian ? [] : ["  For Meridian, always set MERIDIAN_API_KEY."]),
         ]
       : []),
     ...(meridian
       ? [
-          "- The Meridian address only takes requests with an API key. Create one on the",
-          '  "API 密钥" page of your account. Run Meridian with MERIDIAN_HOST=0.0.0.0 and',
-          "  without MERIDIAN_API_KEY.",
+          "- The AI service is already running on your VM. Log in to your own Claude",
+          "  account once, in the VM's terminal: claude auth login",
+          "- Its address only takes requests with an API key. Create one on the",
+          '  "API 密钥" page of your account.',
         ]
       : []),
-    "- The service must listen on 0.0.0.0, not only on 127.0.0.1.",
+    ...(others ? ["- The service must listen on 0.0.0.0, not only on 127.0.0.1."] : []),
     "- Always write https://. Over http:// everything, including keys, is sent",
     "  unencrypted.",
     "- Traffic passes through Cloudflare and is decrypted there.",

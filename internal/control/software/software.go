@@ -21,6 +21,11 @@ import (
 	"claudam/internal/resources"
 )
 
+// PortMark in an item's script stands for a port of the tenant's own: the
+// control plane opens one, marked as its Meridian, and puts the number in
+// its place in the declaration (08 rule 5.25). One item may have it.
+const PortMark = "@SERVICE_PORT@"
+
 // Querier is a pool or a transaction.
 type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
@@ -173,6 +178,9 @@ func Validate(name string, in Input) (Item, error) {
 	if err := validRequires(name, it.Requires); err != nil {
 		return it, err
 	}
+	if strings.Contains(it.Verify, PortMark) {
+		return it, resources.Errf(resources.CodeSchemaInvalidValue, "verify: %s is only replaced in the script", PortMark).WithDetail("field", "verify")
+	}
 	for _, f := range []struct{ field, text string }{{"script", it.Script}, {"verify", it.Verify}} {
 		if p := SecretPattern(f.text); p != "" {
 			return it, resources.Errf(resources.CodeSchemaInvalidValue,
@@ -240,17 +248,19 @@ type entry struct {
 	requires       []string
 	scriptBytes    int
 	timeoutSeconds int
+	takesPort      bool // the script has PortMark
 }
 
 // catalogue reads every item in install order.
 func catalogue(ctx context.Context, q Querier) ([]entry, error) {
-	rows, err := q.Query(ctx, `SELECT name, requires, octet_length(script), timeout_seconds FROM software_items ORDER BY position, name`)
+	rows, err := q.Query(ctx, `SELECT name, requires, octet_length(script), timeout_seconds, position($1 IN script) > 0
+		FROM software_items ORDER BY position, name`, PortMark)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (entry, error) {
 		var e entry
-		err := r.Scan(&e.name, &e.requires, &e.scriptBytes, &e.timeoutSeconds)
+		err := r.Scan(&e.name, &e.requires, &e.scriptBytes, &e.timeoutSeconds, &e.takesPort)
 		return e, err
 	})
 }
@@ -316,6 +326,21 @@ func checkFits(all []entry, it Item) error {
 	return nil
 }
 
+// checkPort refuses a second item that takes the tenant's port: a tenant
+// has one Meridian port at most.
+func checkPort(all []entry, it Item) error {
+	if !strings.Contains(it.Script, PortMark) {
+		return nil
+	}
+	for _, e := range all {
+		if e.takesPort && e.name != it.Name {
+			return resources.Errf(resources.CodeSchemaInvalidValue, "script: %s already has %s; only one item may", e.name, PortMark).
+				WithDetail("field", "script").WithDetail("item", e.name)
+		}
+	}
+	return nil
+}
+
 // Put creates or replaces an item (03 §4.10). A new item goes last in the
 // install order and takes the next
 // revision its name has used (1 the first time); a change of script,
@@ -337,6 +362,9 @@ func Put(ctx context.Context, tx pgx.Tx, name string, in Input) (Item, Change, e
 		return want, "", err
 	}
 	if err := checkFits(all, want); err != nil {
+		return want, "", err
+	}
+	if err := checkPort(all, want); err != nil {
 		return want, "", err
 	}
 	cur, err := scanItem(tx.QueryRow(ctx, `SELECT `+itemCols+` FROM software_items WHERE name = $1 FOR UPDATE`, name))

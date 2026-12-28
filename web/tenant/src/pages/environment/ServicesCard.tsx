@@ -143,7 +143,7 @@ export function ServicesCard({ env, save }: { env: Environment; save?: (services
   return (
     <Section
       title="服务端口"
-      description={save ? `开着的端口各有一个网址，谁都能访问。最多 ${MAX_PORTS} 个，现在 ${env.services.length} 个。` : `开着的端口各有一个网址，谁都能访问${env.services.some((s) => s.meridian) ? "；Meridian 的那个要带密钥" : ""}。`}
+      description={save ? `开着的端口各有一个网址，谁都能访问。最多 ${MAX_PORTS} 个，现在 ${env.services.length} 个。` : `开着的端口各有一个网址，谁都能访问${env.services.some((s) => s.meridian) ? "；AI服务的那个要带密钥" : ""}。`}
       actions={save && <PortButton env={env} save={save} disabled={!env.canOpenPorts || full} />}
     >
       {save && !env.canOpenPorts && (
@@ -189,7 +189,7 @@ export function ServicesCard({ env, save }: { env: Environment; save?: (services
                   {s.plainHttp && <span className="text-warning-text"> · 也收 http://，不加密</span>}
                   {s.meridian && (
                     <>
-                      {" · "}Meridian，要带{" "}
+                      {" · "}AI服务，要带{" "}
                       <Link to={`/api-keys?env=${env.id}`} className="underline underline-offset-4">
                         API 密钥
                       </Link>

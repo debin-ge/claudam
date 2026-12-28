@@ -293,7 +293,6 @@ Services on your VM can be reached from the internet at:
 
 - These addresses are open to the whole internet. We do not add any login in
   front of them: your service must require its own password or key.
-  For Meridian, always set MERIDIAN_API_KEY.
 - The service must listen on 0.0.0.0, not only on 127.0.0.1.
 - Always write https://. Over http:// everything, including keys, is sent
   unencrypted.
@@ -305,12 +304,13 @@ Services on your VM can be reached from the internet at:
 - To open another port or close one, ask us.
 ```
 
-有标成 Meridian 的端口时（M14）改两处。它那一行的末尾写 `-> Meridian on port <端口> of your VM, API key required`；`For Meridian, always set MERIDIAN_API_KEY.` 换成下面这一条，别的端口都没开时连前面那一条也不要，开着时那一条开头的 These 写成 The other。恢复之后停着的端口不列。
+有标成 Meridian 的端口时改两处，对用户写 AI service（08 第 1.29 条）。它那一行的末尾写 `-> AI service on port <端口> of your VM, API key required`；另加下面这两条，别的端口都没开时不要「These addresses」和「must listen on 0.0.0.0」那两条，开着时前一条开头的 These 写成 The other。恢复之后停着的端口不列。
 
 ```
-- The Meridian address only takes requests with an API key. Create one on the
-  "API 密钥" page of your account. Run Meridian with MERIDIAN_HOST=0.0.0.0 and
-  without MERIDIAN_API_KEY.
+- The AI service is already running on your VM. Log in to your own Claude
+  account once, in the VM's terminal: claude auth login
+- Its address only takes requests with an API key. Create one on the
+  "API 密钥" page of your account.
 ```
 
 不管开没开端口，两版的末尾都再加一条规定（08 第 5.20 条；只写在说明里，平台不检测、不拦截）：
@@ -514,7 +514,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 | 名字 | 装什么 | 沙箱里的实测（直接出网，07 第 2.25 节） | 真机上经代理（07 第 2.26 节） |
 |---|---|---|---|
 | `nodejs` | Node 官方的压缩包解到 `/usr/local`，再把 npm 升到最新。取的都是当时的最新版，不固定版本 | 19 秒；下载 76 MB；占磁盘 266 MB | 20 秒 |
-| `meridian` | `npm install -g @rynfar/meridian @anthropic-ai/claude-code`（带 `--allow-scripts`），然后起一次、确认它听上端口、停掉。「要先装」`nodejs` | 39 秒；下载 267 MB；占磁盘 582 MB | 22 秒 |
+| `meridian` | `npm install -g @rynfar/meridian @anthropic-ai/claude-code`（带 `--allow-scripts`），然后做成系统服务 `meridian.service`，用这一组的端口起来，确认 `/livez` 通。「要先装」`nodejs` | 39 秒；下载 267 MB；占磁盘 582 MB | 22 秒 |
 
 下载走这一组自己的代理，流量算在它头上。真机上第一次经代理装（2026-12-17）：两项一次装成，安装这一步 49 秒，从提交到交付约 3 分钟；带两项的组比不带的多等不到 1 分钟。经代理的流量：工作 VM 开机以来收了约 509 MB，几乎都是这两项下的，比沙箱量的 343 MB 多（没有拆开多在哪，07 第 2.26 节）；连网关自己的在内，这一组那天在代理上下行约 511 MB、上行约 5 MB。两项是第一次升级时插进数据库的，之后改、删都随你，以后的版本不会改回去。
 
@@ -522,8 +522,8 @@ docker compose -f deploy/compose.yaml start claudam-control
 
 装完之后租户要知道的：
 
-- Meridian 没有做成服务，也没有登录任何账号。要用的人在工作 VM 里自己起（`meridian`），自己登录（`meridian profile add <名字> --headless`，打开它打印的网址，把代码贴回终端）。平台不往 VM 里放任何账号和令牌。
-- 它只听 VM 本机的 `127.0.0.1:3456`。经接入点只有终端，端口转发是被拒的，所以从租户自己的电脑上连不到它；用它的客户端要跑在工作 VM 里。M13 起可以从外面用（第 15.4 节给这一组开 3456）：在 VM 里用 `MERIDIAN_HOST=0.0.0.0 MERIDIAN_API_KEY=<自己定的长随机数> meridian` 起它，在外面设 `ANTHROPIC_BASE_URL=https://<编号小写>3456.<服务域名>`、`ANTHROPIC_AUTH_TOKEN=<同一个密钥>`。**`MERIDIAN_API_KEY` 一定要设**：它缺省没有认证（07 第 2.23 节），不设就开出去，找到网址的人都能用租户登录的账号。设了之后，浏览器打开首页以外的页面要先在 `/login` 填一次这个密钥；登录页 1.99.0 起才有，更早的版本点进去只有 401 的 JSON，在 VM 里重跑一次安装命令升级、再用同一个密钥起它就好（07 第 2.36 节）。M14 起给有账号的用户开，把端口标成 Meridian（第 16.6 节）：密钥由平台签发和核对，这时**不**设 `MERIDIAN_API_KEY`。
+- Meridian 交付时已经在跑（`meridian.service`，08 第 5.25 条），开机自启，但没有登录任何账号。用户在工作 VM 里运行 `claude auth login` 登录自己的 Claude 账号，约一分钟内生效，不用重启（07 第 2.42 节）；要接几个订阅的用 `meridian profile add <名字> --headless`。平台不往 VM 里放任何账号和令牌。
+- 它听 `0.0.0.0` 上这一组的端口，不设 `MERIDIAN_API_KEY`：工作 VM 的邻居只有自己的网关，从外面来的都由平台核对密钥（第 16.6 节）。当普通端口开出去的 Meridian（没有标成 Meridian）没有这道核对，**一定要自己设 `MERIDIAN_API_KEY`**：它缺省没有认证（07 第 2.23 节）。
 - `/var/lib/claudam-install/`、`/var/log/claudam-install/` 里是安装用的脚本和日志，可以删。
 
 ### 12.3 加一项、改一项
@@ -585,6 +585,8 @@ docker compose -f deploy/compose.yaml start claudam-control
 原因是 `PostInstallCheckFailed` 时，安装全做完了，但装完后的核对没过：`details` 里写哪一项检查不过，`hostKeyChanged` 是某个安装程序换了 SSH 主机密钥。改掉脚本里的问题之后重装，不要重试：VM 已经被改过了。
 
 原因是 `AgentTooOld`（组停在 `Unschedulable`）：宿主机的 agent 还没升到认识安装项的版本（结构修订号 3），或者升了但升级还没确认（还在试用期里，或者这台控制面正在给它升级）。agent 升级并确认之后，控制面每分钟重新调度一次，它自己过去。对已经开通在旧 agent 上的组改安装项，会被拒（409，`details.reason` 是 `AgentTooOld`），界面上连同中文的原因一起显示；把列表改空不受这个限制。
+
+原因是 `ServicesDisabled` 或 `GatewayTemplateTooOld`（组停在 `Unschedulable`）：有安装项要端口，而现在开不了（08 第 5.25 条）。前一个是没设服务域名，按第 15 节打开；后一个是缺省的网关模板早于配方 4，建一个新的、设成缺省。agent 不到修订号 7 时是 `AgentTooOld`。做完之后下一分钟自己过去。不想要端口的，在「安装项」页改掉写着 `@SERVICE_PORT@` 的那一项。
 
 原因是 `SoftwareInvalid`（组停在 `Unschedulable`）：全部安装项合起来超出一组的上限（最多 16 项、脚本合计 64 KiB、时限合计 3600 秒），或者次序不合「要先装」。存的时候已经挡住，只有升级到自动装之前就存下的安装项会这样。在「安装项」页删掉或改小、排好次序，下一分钟就过去。
 
@@ -968,6 +970,10 @@ Google 的客户端密钥和 SMTP 密码你自己在系统页填，不用发给�
 
 ### 16.6 给一组开 Meridian，和出事怎么办
 
+新开的组不用做这一节：Meridian 已经在跑，端口随机挑好、开好、标好了（08 第 5.25 条）。告诉用户两件事：在工作 VM 里运行一次 `claude auth login`；在用户端「API 密钥」页创建密钥。以前开的组要么重装，要么照下面手工开。换归属时端口全部关掉，照流程重装之后会另挑一个新的。
+
+**换端口**只改了平台这一头，工作 VM 里的 Meridian 还在原来的端口上。要用户自己改 `/etc/systemd/system/meridian.service` 和 `/etc/profile.d/meridian.sh` 里的端口再重启它，或者关掉端口后重装，平台会另挑一个。所以一般不换。
+
 都在管理界面的组详情「服务」里做。
 
 **开。**
@@ -984,7 +990,7 @@ Google 的客户端密钥和 SMTP 密码你自己在系统页填，不用发给�
 | 401，别的话 | 是 Meridian 自己回的：它设了 `MERIDIAN_API_KEY`（去掉它），或者里面的 Claude 账号要重新登录 |
 | 404，`path_not_open` | 这个路径不开放。只有 13 第 3 节列的模型接口能从外面调 |
 | 404，`not_found` | 端口没开、入口停着，或者名字写错 |
-| 503，`upstream_unreachable` | VM 关着，Meridian 没在跑，或者只听了 `127.0.0.1` |
+| 503，`upstream_unreachable` | VM 关着，Meridian 没在跑，或者只听了 `127.0.0.1`，或者端口对不上。请用户在 VM 里看 `systemctl status meridian` |
 | 用户说密钥泄露了 | 让他轮换那一把，当即生效。来不及的话先在组详情停掉入口，处理完再恢复 |
 | 「当前订阅」读不到 | 同 401、503 两行；没登录账号时页面会写没登录 |
 | 从备份恢复或接管之后 | 用户的密钥全部没了，请他们重新创建。没标成 Meridian 的服务端口都停着（回 404）：逐组打开「改服务端口」，是 Meridian 的勾上，不是的选「照旧打开」 |
@@ -1149,3 +1155,5 @@ Google 的客户端密钥和 SMTP 密码你自己在系统页填，不用发给�
 2026-12-27：第 16.3 节第 5 步去掉「要先装」升上去之前的手动核对，真机的控制面已经升级。
 
 2026-12-28：安装项每一组全部自动装、在「安装项」页排次序（08 第 5.24 条）：第 12 节、第 16.3 节第 5 步。
+
+2026-12-28：开组时自动启动 Meridian、自动开端口（08 第 5.25 条）：第 9.3 节的说明改写 AI service，第 12.2、12.4、16.6 节。

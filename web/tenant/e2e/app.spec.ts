@@ -255,7 +255,7 @@ test("from the request to the environment, without touching the page", async ({ 
   await page.getByLabel("用来做什么").fill("  给一个小网站做构建和测试 ");
   // What every environment comes with, in install order: nothing to choose (08 §5.24).
   await expect(page.getByText("会装好这些")).toBeVisible();
-  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "最新版" })).toHaveText([/^nodejs/, /^meridian/]);
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "最新版" })).toHaveText([/^nodejs/, /^AI服务/]);
   await expect(page.getByRole("checkbox")).toHaveCount(0);
   await looksRight(page);
   await page.getByRole("button", { name: "提交申请" }).click();
@@ -270,7 +270,7 @@ test("from the request to the environment, without touching the page", async ({ 
   api.environments = [{ ...queued, state: "Preparing" }];
   await page.clock.runFor(6_000);
   await expect(page.getByRole("heading", { name: "正在准备你的环境" })).toBeVisible();
-  await expect(page.getByText("建虚拟机，再装 nodejs、meridian")).toBeVisible();
+  await expect(page.getByText("建虚拟机，再装 nodejs、AI服务")).toBeVisible();
   api.environments = [environment];
   await page.clock.runFor(6_000);
   await expect(page.getByRole("heading", { name: environment.id })).toBeVisible();
@@ -443,8 +443,8 @@ test("the subscriptions: read, read again, and nothing old when they cannot be",
   await looksRight(page);
   api.subscriptions = null;
   await main.getByRole("button", { name: "刷新" }).click();
-  await expect(main).toContainText("读不到这个环境里的 Meridian");
-  await expect(main).toContainText("MERIDIAN_API_KEY");
+  await expect(main).toContainText("读不到这个环境里的AI服务");
+  await expect(main).toContainText("机器要开着");
   await expect(main).not.toContainText("32%");
   // An entrance that is closed is not asked behind.
   const reads = () => api.asked.filter((a) => a.endsWith("/subscriptions")).length;
@@ -456,7 +456,7 @@ test("the subscriptions: read, read again, and nothing old when they cannot be",
   // Neither is one there is not; the other page is about the same environment.
   await main.getByRole("combobox", { name: "选择环境" }).click();
   await page.getByRole("option", { name: secondEnvironment.id }).click();
-  await expect(main).toContainText("还没开 Meridian 入口");
+  await expect(main).toContainText("还没开AI服务的入口");
   await page.getByRole("link", { name: "API 密钥", exact: true }).click();
   await expect(page).toHaveURL(/\/api-keys\?env=Kp7mN2$/);
   await expect(main).toContainText("开了才能创建密钥");

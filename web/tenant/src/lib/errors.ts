@@ -11,7 +11,7 @@ const reasons: Record<string, string> = {
   IdentityInUse: "这个 Google 账号已经绑给别的账号，或者你的账号已经绑了另一个。",
   KeyLimitReached: "密钥已经有 10 把，删掉不用的才能再建。",
   LastLoginMethod: "先设一个密码再解绑，不然就没法登录了。",
-  MeridianUnavailable: "读不到这个环境里的 Meridian。",
+  MeridianUnavailable: "读不到这个环境里的AI服务。",
   NoStoredKey: "我们这边没有存着的私钥。",
   NotAvailable: "现在做不了，过一会儿再试。",
   OriginMismatch: "页面打开的地址不对。关掉这一页，重新打开网站再试。",

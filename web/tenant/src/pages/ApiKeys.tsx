@@ -13,7 +13,7 @@ import { Spinner } from "../components/ui/spinner";
 import { useCountdown } from "../lib/countdown";
 import type { Tone } from "../lib/labels";
 import { useReauth } from "../lib/reauth";
-import { HowToRun } from "./ForEnvironment";
+import { LogInOnMachine } from "./ForEnvironment";
 
 const SHOWN_SECONDS = 60;
 const MAX_NAME = 48;
@@ -38,7 +38,7 @@ const states: Record<Meridian["state"], { text: string; tone: Tone }> = {
 function Entrance({ meridian: { state, baseUrl }, contact }: { meridian: Meridian; contact: string | null }) {
   const { text, tone } = states[state];
   return (
-    <Section title="接入信息" description="把接入地址和一把密钥填进你的应用，就能用这个环境里的 Meridian。">
+    <Section title="接入信息" description="把接入地址和一把密钥填进你的应用，就能用这个环境里的AI服务。">
       <Fields
         rows={[
           [
@@ -57,7 +57,7 @@ function Entrance({ meridian: { state, baseUrl }, contact }: { meridian: Meridia
       />
       {state === "NotSet" && (
         <p>
-          这个环境还没有开 Meridian 入口，开了才能创建密钥。要开，<WriteToUs contact={contact} />。
+          这个环境还没有开AI服务的入口，开了才能创建密钥。要开，<WriteToUs contact={contact} />。
         </p>
       )}
       {state === "Closed" && (
@@ -75,11 +75,8 @@ function Entrance({ meridian: { state, baseUrl }, contact }: { meridian: Meridia
         </div>
       )}
       <div className="border-t pt-4 text-muted-foreground">
-        <div className="mb-1 font-medium text-foreground">机器里的 Meridian 要这样跑</div>
-        <HowToRun />
-        <p className="mt-2">
-          登录和换订阅，在机器的终端里用 <Mono>meridian profile</Mono> 做。它的管理页面从外面打不开。
-        </p>
+        <div className="mb-1 font-medium text-foreground">第一次用之前，或者要换账号</div>
+        <LogInOnMachine />
       </div>
     </Section>
   );
@@ -103,7 +100,7 @@ function Value({ name, value, onClose }: { name: string; value: string; onClose:
       onClose={onClose}
       icon={KeyRoundIcon}
       title={name}
-      description={`谁拿到它，谁就能用你的 Meridian。${left} 秒后自动关上，以后可以再看。`}
+      description={`谁拿到它，谁就能用你的AI服务。${left} 秒后自动关上，以后可以再看。`}
       footer={
         <>
           <Button variant="outline" type="button" onClick={onClose}>
@@ -190,7 +187,7 @@ export function ApiKeysPage({ meridian, apiKeys, contact, run }: { meridian: Mer
                 <KeyRoundIcon />
               </EmptyMedia>
               <EmptyTitle className="text-base">一把都没有</EmptyTitle>
-              <EmptyDescription>没有密钥，谁都用不了这个 Meridian。</EmptyDescription>
+              <EmptyDescription>没有密钥，谁都用不了这个AI服务。</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -262,7 +259,7 @@ export function ApiKeysPage({ meridian, apiKeys, contact, run }: { meridian: Mer
           {op.kind === "create" && <TextField label="名称" autoComplete="off" placeholder="开发电脑" value={op.name} onValueChange={(name) => setOp({ kind: "create", name })} error={nameLength > MAX_NAME ? `最多 ${MAX_NAME} 个字符` : null} />}
           {op.kind === "rotate" && <p>换一个新值，旧的马上失效。用它的应用要跟着换成新的，才能接着用。</p>}
           {op.kind === "reveal" && <p>会显示 60 秒。先看看旁边有没有别人看着屏幕。</p>}
-          {op.kind === "delete" && <p>用它的应用马上用不了 Meridian，别的密钥不受影响。删了找不回来。</p>}
+          {op.kind === "delete" && <p>用它的应用马上用不了AI服务，别的密钥不受影响。删了找不回来。</p>}
           {error && <BoxError>{error}</BoxError>}
         </Box>
       )}

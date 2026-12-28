@@ -248,7 +248,7 @@ func TestSoftwareCopiedIn(t *testing.T) {
 	id := open("k-sw")
 	sw := e.Spec(id).Work.Software
 	if len(sw) != 2 || sw[0].Name != "nodejs" || sw[1].Name != "meridian" ||
-		sw[0].Revision != 1 || sw[1].TimeoutSeconds != 900 || !strings.Contains(sw[1].Script, "@rynfar/meridian") {
+		sw[0].Revision != 1 || sw[1].TimeoutSeconds != 900 || sw[1].Script != "echo meridian" {
 		t.Fatalf("software %+v", sw)
 	}
 	if got := e.Tenant(id).Software; strings.Join(got, ",") != "nodejs,meridian" {

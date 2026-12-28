@@ -1,17 +1,19 @@
 // What the two pages about a Meridian share (12 §8.1): which environment they
-// are about, and how the Meridian in it has to run.
+// are about, and how to log in on the machine. The pages say AI服务 and never
+// Meridian (08 rule 1.29).
 import { HourglassIcon, SearchXIcon, SquareTerminalIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Environment } from "../api/types";
-import { Mono, PageHeader } from "../components/page";
+import { Command } from "../components/copy";
+import { PageHeader } from "../components/page";
 import { Button, buttonVariants } from "../components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Say } from "./Notices";
 
 const texts = {
-  subscriptions: { title: "当前订阅", description: "这个环境的 Meridian 登录了哪些 Claude 订阅，各用了多少。" },
-  apiKeys: { title: "API 密钥", description: "用来调你自己环境里的 Meridian。和登录机器的密钥、Claude 的登录凭据都不是一回事。" },
+  subscriptions: { title: "当前订阅", description: "这个环境的AI服务登录了哪些 Claude 订阅，各用了多少。" },
+  apiKeys: { title: "API 密钥", description: "用来调你自己环境里的AI服务。和登录机器的密钥、Claude 的登录凭据都不是一回事。" },
 };
 
 /**
@@ -103,17 +105,12 @@ export function ForEnvironment({
   );
 }
 
-/** What else the platform needs of the Meridian; it cannot look for itself (13 §7). */
-export function HowToRun() {
+/** The one thing the user has to do: it runs since the machine was delivered, without an account (08 rule 5.25). */
+export function LogInOnMachine() {
   return (
-    <ul className="list-disc space-y-1 pl-5">
-      <li>Meridian 要一直跑着。</li>
-      <li>
-        要听 <Mono>0.0.0.0</Mono>：启动之前设 <Mono>MERIDIAN_HOST=0.0.0.0</Mono>。只听 <Mono>127.0.0.1</Mono> 时我们连不上。
-      </li>
-      <li>
-        不要设 <Mono>MERIDIAN_API_KEY</Mono>。设了，它会把请求都拒掉。
-      </li>
-    </ul>
+    <div className="space-y-2">
+      <p>在机器的终端里运行下面这条，登录你自己的 Claude 账号。约一分钟后生效，不用重启什么：</p>
+      <Command text="claude auth login" what="登录 Claude 账号的命令" />
+    </div>
   );
 }

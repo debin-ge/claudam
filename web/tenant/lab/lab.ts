@@ -36,7 +36,7 @@ export const lab = {
   seen: () => ask<Seen[]>("/seen"),
   deliver: (id: string) => ask("/deliver", { id }),
   /** What the entrance to a tenant's Meridian says to a key: 200, 401 or, closed, 404. */
-  entrance: (id: string, key: string) => ask<number>("/entrance", { id, port: "3456", key }),
+  entrance: (id: string, port: string, key: string) => ask<number>("/entrance", { id, port, key }),
   gone: (id: string) => ask("/gone", { id }),
   /** An hour passes for the portal's rate limits: all browsers here have one address (12 §5). */
   later: () => ask("/later"),

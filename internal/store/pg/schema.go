@@ -596,6 +596,20 @@ WITH RECURSIVE depths (name, depth) AS (
 UPDATE software_items s SET position = o.n FROM ordered o WHERE o.name = s.name;
 UPDATE tenants SET software = '[]' WHERE phase = 'Unschedulable';
 `,
+
+	// 20: meridian becomes a service on the port the control plane picks for
+	// the tenant (08 rule 5.25): a new revision of the item, only where its
+	// script and verify command are still the ones migration 11 put there.
+	`
+UPDATE software_revisions SET last_revision = last_revision + 1 WHERE name = 'meridian' AND EXISTS (
+  SELECT 1 FROM software_items WHERE name = 'meridian' AND script = $script$` + seedMeridianScript + `$script$
+    AND verify = 'command -v meridian && command -v claude');
+UPDATE software_items s SET script = $script$` + meridianServiceScript + `$script$, verify = '` + meridianServiceVerify + `',
+  description = CASE WHEN description = '` + seedMeridianDescription + `' THEN '` + meridianServiceDescription + `' ELSE description END,
+  revision = r.last_revision, updated_at = now()
+  FROM software_revisions r WHERE r.name = s.name AND s.name = 'meridian' AND s.script = $script$` + seedMeridianScript + `$script$
+    AND s.verify = 'command -v meridian && command -v claude';
+`,
 }
 
 // HoldServicePorts closes every service port that is not marked as a
@@ -665,6 +679,60 @@ echo "meridian came up after ${i}s"
 kill "$pid"
 wait "$pid" 2>/dev/null || true
 rm -rf "$h"
+# The download cache is not needed once both packages are in place.
+npm cache clean --force
+`
+)
+
+// What migration 20 makes of meridian. Part of it: never edit.
+const (
+	meridianServiceDescription = "Meridian 和 Claude Code：npm 全局安装，做成开机自启的服务，端口开组时随机挑；排在 nodejs 后面"
+	meridianServiceVerify      = "command -v meridian && command -v claude && systemctl is-active --quiet meridian.service"
+	meridianServiceScript      = `set -eu
+port=@SERVICE_PORT@
+npm install -g @rynfar/meridian @anthropic-ai/claude-code \
+  --allow-scripts=@rynfar/meridian,@anthropic-ai/claude-code
+meridian --version
+claude --version
+# A service of the work VM: it starts at boot and again when it exits. It
+# runs as root, so it uses the account logged in to in root's terminal. It
+# has no key of its own: the platform checks the keys in front of it.
+cat >/etc/systemd/system/meridian.service <<EOF
+[Unit]
+Description=Meridian
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Environment=HOME=/root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=MERIDIAN_HOST=0.0.0.0
+Environment=MERIDIAN_PORT=$port
+WorkingDirectory=/root
+ExecStart=/usr/local/bin/meridian
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+# The meridian command asks the same port in a login shell.
+echo "export MERIDIAN_PORT=$port" >/etc/profile.d/meridian.sh
+systemctl daemon-reload
+systemctl enable meridian.service
+systemctl restart meridian.service
+i=0
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/livez")" = 200 ]; do
+	i=$((i + 1))
+	if [ "$i" -ge 30 ]; then
+		journalctl -u meridian.service -n 20 --no-pager
+		echo "meridian did not come up"
+		exit 1
+	fi
+	sleep 1
+done
+echo "meridian came up on port $port after ${i}s"
 # The download cache is not needed once both packages are in place.
 npm cache clean --force
 `

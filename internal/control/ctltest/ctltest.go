@@ -75,6 +75,15 @@ func New(t testing.TB, maxSwaps, breaker int) *Env {
 	if _, err := db.InitInstance(ctx, k.Instance.ControllerID, k.Instance.Epoch); err != nil {
 		t.Fatal(err)
 	}
+	// The shipped meridian asks for a port, and with it for a gateway template
+	// that serves ports on every host. Tests that are about that put the port
+	// in themselves (PutSoftware).
+	for _, q := range []string{`UPDATE software_items SET revision = 1, script = 'echo meridian', verify = 'true' WHERE name = 'meridian'`,
+		`UPDATE software_revisions SET last_revision = 1 WHERE name = 'meridian'`} {
+		if _, err := db.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e := &Env{T: t, Ctx: ctx, DB: db, Keys: k, Vault: k.Master, now: time.Now().UTC(), seq: map[string]int64{}, kicks: map[string]int{},
 		APChanged: map[string]int{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -86,7 +95,7 @@ func New(t testing.TB, maxSwaps, breaker int) *Env {
 	e.Status = &status.Deriver{Routes: e.Routes, DB: db, Vault: k.Master, Log: log, Kick: kick, MaxSwaps: maxSwaps, Breaker: breaker, Now: e.Now,
 		AccessPointChanged: func(h string) { e.mu.Lock(); e.APChanged[h]++; e.mu.Unlock() }}
 	e.AccessPoints = &accesspoint.Service{DB: db, Vault: k.Master, Kick: kick}
-	e.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick, Now: e.Now}
+	e.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick, Now: e.Now, ServiceDomain: ServiceDomain}
 	e.Tenants = &tenants.Service{DB: db, Vault: k.Master, Log: log, Kick: kick, Now: e.Now, ServiceDomain: ServiceDomain, Routes: e.Routes}
 	return e
 }

@@ -234,8 +234,9 @@ export const reasonLabels: Record<string, string> = {
   OwnershipPending: "这一组正在交接",
   NotAvailable: "现在不能用",
   // work VM services (02 §7.4)
-  ServicesDisabled: "这个功能没打开",
+  ServicesDisabled: "服务端口的功能没打开",
   GatewayTemplateTooOld: "网关的模板太旧",
+  ServicePortsFull: "端口已经开满，安装项还要一个：先关掉一个",
   PlainHttpUnavailable: "宿主机没放行 80",
   MeridianPort: "这个端口标成了 Meridian，不能改回普通端口",
   NoMeridianPort: "这一组没有标成 Meridian 的端口",

@@ -24,7 +24,7 @@ func TestRequests(t *testing.T) {
 	b, o := x.browser().logIn(alice, password), x.browser().logIn("bob"+"@example.com", password)
 
 	items := b.do("GET", "/software", nil).want(200, "", "").items()
-	if len(items) != 2 || items[0]["name"] != "nodejs" || items[1]["name"] != "meridian" {
+	if len(items) != 2 || items[0]["name"] != "nodejs" || items[1]["name"] != "AI服务" {
 		t.Fatalf("not in install order: %v", items)
 	}
 	for _, i := range items {

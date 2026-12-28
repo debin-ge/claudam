@@ -2536,7 +2536,9 @@ paths:
         15; left out it is empty. 400 with details.field requires for a repeat, the item itself, an item that does not
         exist (details.unknown) or one that is behind this one in the install order (details.behind). Every tenant
         gets all items, so a change that takes them together over the limits of one tenant (16 items, 64 KiB of
-        scripts, 3600 s of timeouts) is 400 with details.field name, script or timeoutSeconds. Tenants already declared keep what was copied. 400
+        scripts, 3600 s of timeouts) is 400 with details.field name, script or timeoutSeconds. @SERVICE_PORT@ in the
+        script stands for a port of the tenant's own (08 rule 5.25); a second item with it, or one with it in verify,
+        is 400 with details.field script or verify. Tenants already declared keep what was copied. 400
         SchemaInvalidValue with details.field for a bad field, and with details.pattern (PEMPrivateKey,
         AnthropicKey, GitHubToken, AWSAccessKeyID, SlackToken) when script or verify looks like it holds a secret;
         the answer never repeats the text. The audit records name, revision, requires and scriptSha256, never the script.
@@ -2614,7 +2616,10 @@ paths:
       description: >-
         Every tenant gets all install items in their order (GET /api/v1/software, 08 rule 5.24), as they are when
         it is scheduled. While there are any, a tenant is placed only on a host whose agent is at schema revision 3
-        with its upgrade confirmed; otherwise it is Unschedulable with AgentTooOld.
+        with its upgrade confirmed; otherwise it is Unschedulable with AgentTooOld. When an item's script has
+        @SERVICE_PORT@ (08 rule 5.25), the tenant also gets a random port, marked as its Meridian, in services; it
+        waits as Unschedulable with ServicesDisabled, AgentTooOld (below revision 7) or GatewayTemplateTooOld while
+        no port can be opened.
         Every tenant scheduled here also gets a login key the platform generates (08 rule 5.18; not when a key
         was registered before scheduling). The answer never holds the private key: it is kept in the idempotency
         table. Read it with GET /api/v1/tenants/{id}/credentials/access-key.
@@ -2707,7 +2712,8 @@ paths:
         only while the install step is not done yet; a reset-work takes all items again. Unknown names (listed in
         details.unknown), repeats, a list over the limits of 02 §4.3 or an item (details.item) without the ones it
         requires in front of it (details.requires) are 400 SchemaInvalidValue; a non-empty list on a host whose agent is below schema
-        revision 3 is 409 Conflict with details.reason AgentTooOld.
+        revision 3 is 409 Conflict with details.reason AgentTooOld. An item that asks for a port is treated as by
+        reset-work.
       requestBody:
         required: true
         content:
@@ -2982,7 +2988,9 @@ paths:
           (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template
           cannot serve them); reset-work {confirm: <id>, template?}
           (all install items as they are now are copied in; when no tenant can have them together it is 400 and
-          nothing changes; with any on an agent below schema revision 3 it is 409 AgentTooOld); undelete none; generate-access-key
+          nothing changes; with any on an agent below schema revision 3 it is 409 AgentTooOld; an item that asks for a port gets the
+          tenant's Meridian port, or a new random one, 409 with details.reason ServicePortsFull, ServicesDisabled,
+          AgentTooOld or GatewayTemplateTooOld when none can be opened); undelete none; generate-access-key
           {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no
           longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or
           Purged).

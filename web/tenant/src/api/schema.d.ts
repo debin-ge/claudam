@@ -365,7 +365,7 @@ export interface paths {
         };
         /**
          * What every new environment comes with
-         * @description Names and descriptions, in install order. Not for the user to choose.
+         * @description Names and descriptions, in install order. Not for the user to choose. The operator's texts say AI服务 where they have Meridian (08 rule 1.29); so do the software of an environment and the notes of its services.
          */
         get: operations["listSoftware"];
         put?: never;

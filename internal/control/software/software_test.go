@@ -599,3 +599,21 @@ func TestTogetherWithinLimits(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// One item may ask for a port, in its script only (08 rule 5.25).
+func TestPortMark(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	e.PutSoftware("meridian", "p=@SERVICE_PORT@", "true")
+	for name, in := range map[string]software.Input{
+		"script": {Script: "x=@SERVICE_PORT@", Verify: "true"},
+		"verify": {Script: "x", Verify: "nc -z 127.0.0.1 @SERVICE_PORT@"},
+	} {
+		re, ok := resources.AsError(tryPut(e, "second", in))
+		if !ok || re.Code != resources.CodeSchemaInvalidValue || re.Details["field"] != name {
+			t.Fatalf("%s: %v", name, re)
+		}
+	}
+	e.PutSoftware("meridian", "p=@SERVICE_PORT@ # again", "true") // its own does not count
+	e.PutSoftware("meridian", "true", "true")
+	e.PutSoftware("second", "x=@SERVICE_PORT@", "true")
+}

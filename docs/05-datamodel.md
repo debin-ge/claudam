@@ -326,7 +326,7 @@
 | 登记、撤销一组的公钥 | 改 `tenants.access_key`（M10-10 起：同时把 `access_key_source` 记为 `registered`，存着的登录私钥置空）、重算接入点的账号列表（有变化时接入点的 `resources` 版本加一、写 `resource_history`；新进账号列表的组补 `platkey-<编号>`、`aphost-<编号>` 两条 `secrets`；还没有主机私钥的组先生成并写进 `tenants`）、写 `audit_log` |
 | 重新生成登录密钥（`generate-access-key`） | 生成新的一对，`access_key`、`access_key_source`、私钥的密文一起换掉，其余同上一行（重算账号列表、写 `audit_log`，审计只记新公钥的指纹） |
 | 删掉存着的登录私钥 | 私钥的两列置空、写 `audit_log`。不动 `access_key`，不重算账号列表 |
-| 组进入待删除、撤销删除、重装工作 VM | 原有的改动，加上重算接入点的账号列表（同上）。重装时另把 `software_items` 的全部按 `position` 重抄进 `spec`、重写 `tenants.software` |
+| 组进入待删除、撤销删除、重装工作 VM | 原有的改动，加上重算接入点的账号列表（同上）。重装时另把 `software_items` 的全部按 `position` 重抄进 `spec`、重写 `tenants.software`；有安装项要端口而这一组没有 Meridian 端口时，挑一个写进 `tenants.service_ports` 和 `spec` |
 | 改一组的安装项（`PATCH` 带 `software`） | 改 `tenants.software`；按当前内容重抄进 `spec`、`resources` 版本加一、`min_schema_revision` 按列表空不空记 1 或 3（开着服务端口的记 7，见下一行）、写 `resource_history`；写 `audit_log` |
 | 改一组的服务端口（`PUT …/services`，M13） | 先锁住这一组的 `tenants` 行，再核 02 第 7.4 节的那张表。改 `tenants.service_ports`；端口的集合变了的，另把端口号写进 `spec`（空的就去掉整个字段）、`resources` 版本加一、`min_schema_revision` 重算（有端口记 7，没有就按安装项记 1 或 3）、写 `resource_history`；写 `audit_log`。只改 `protocol`、`plainHttp`、`note` 的不动 `resources`。提交之后更新内存里的路由表（03 第 4.11 节） |
 | 新建、修改、删除安装项，排次序 | 改 `software_items` 的一行（排次序改全部行的 `position`）、更新 `software_revisions`（排次序不动它）、写 `audit_log`。不动任何组的 `spec` |
@@ -368,7 +368,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 
 ### 2.8 归属与 Meridian 密钥（M14）
 
-迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。迁移 18 不是用户端的表：`software_items` 加 `requires`（第 2.3 节）。迁移 19 也不是：它加 `position`。
+迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。迁移 18 不是用户端的表：`software_items` 加 `requires`（第 2.3 节）。迁移 19 也不是：它加 `position`。迁移 20 不改表：`meridian` 这一项的脚本和核对命令还和当初带的一字不差时，换成做成服务的新脚本，修订号加一；你改过的不动（08 第 5.25 条）。
 
 | 控制面记录 | 数据与约束 |
 |---|---|
@@ -385,7 +385,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 | 开始交接（已有归属，换人或解除） | 一个事务里记目标和现在的工作 VM 代次（还没排上宿主机的组没有 VM，记 0）、归属版本加一、状态改 `Transferring`；同时撤销登记的公钥、删掉存着的登录私钥、清空服务端口（都用现有的那几段）、删掉这一组的 Meridian 密钥、写审计。提交后刷新路由表。原用户在用户端当即看不到这一组。交接中不能登记或生成登录密钥、不能开服务端口（409 `OwnershipPending`），调度时也不给它生成密钥 |
 | 清理 | 你在管理端点「重装工作 VM」，照原来的确认和删除额度。不自动重装 |
 | 完成 | 处理状态回报时、每分钟重算时、改成解除时，锁行复核下面「怎么算清理完」的三项都是 `Done`，目标用户仍启用，状态是当前版本的。都成立才改归属、状态改 `Assigned`（解除的是 `Unassigned`）、写审计（`actor` 是 `system`，方法和路径写发起交接的那个接口）。新用户没有登录密钥，自己在用户端生成 |
-| 怎么算清理完 | **SSH**：库里没有公钥和私钥，接入点按它当前那一版声明核过账号（`AccountsInSync` 的版本号对得上），写不进去的名单里没有这一组；没有接入点的算完。**服务端口**：表和声明里都空了，网关按当前这一版配好了。**数据**：工作 VM 的代次大于记下的那个，并且 agent 在这一代报过 `Ready`（`work_host_key_inc` 等于当前代次） |
+| 怎么算清理完 | **SSH**：库里没有公钥和私钥，接入点按它当前那一版声明核过账号（`AccountsInSync` 的版本号对得上），写不进去的名单里没有这一组；没有接入点的算完。**服务端口**：表和声明里都空了，或者只剩这次重装按安装项新开的 Meridian 端口（08 第 5.25 条；开始交接时端口已全部清空，交接中只有重装能开，这时还没有任何密钥），网关按当前这一版配好了。**数据**：工作 VM 的代次大于记下的那个，并且 agent 在这一代报过 `Ready`（`work_host_key_inc` 等于当前代次） |
 | 目标用户在途中停用或不要了 | 不放行；可以把目标改为解除，清理完成后组没有归属 |
 | 交接中销毁这一组 | 照常销毁。清除时交接结束，清掉目标，归属留在原用户名下，只供查账；`Deleted`、`Purged` 的组不算在他的组数里，也不挡他注销 |
 
@@ -655,3 +655,5 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-27：第 2.3 节 `software_items` 加 `requires`（迁移 18，08 第 5.23 条），改安装项由按名字的锁改成一把锁。
 
 2026-12-28：第 2.3 节 `software_items` 加 `position`（迁移 19，08 第 5.24 条），`tenants.software` 改为调度时写；第 2.6 节跟着改；第 2.7 节 `environment_requests.software` 不再用。
+
+2026-12-28：迁移 20 换 `meridian` 的脚本；第 2.6 节重装时可能新开一个端口，开通的事务里同样写 `service_ports`（08 第 5.25 条）。

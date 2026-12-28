@@ -9,7 +9,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Separator } from "../components/ui/separator";
 import { cn } from "../lib/utils";
-import { HowToRun } from "./ForEnvironment";
+import { LogInOnMachine } from "./ForEnvironment";
 import { Say } from "./Notices";
 
 const percentage = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
@@ -65,7 +65,7 @@ function SubscriptionCard({ item, several }: { item: Subscription; several: bool
             <Quota label="7 天额度" quota={item.sevenDay} />
           </>
         ) : (
-          <p className="text-muted-foreground">Meridian 里没有它的有效登录。在机器的终端里重新登录以后，这里才有额度。</p>
+          <p className="text-muted-foreground">AI服务里没有它的有效登录。在机器的终端里重新登录以后，这里才有额度。</p>
         )}
       </CardContent>
     </Card>
@@ -78,10 +78,10 @@ export function SubscriptionsPage({ current: { entrance, subscriptions }, contac
     return (
       <Say
         icon={CreditCardIcon}
-        title="还没开 Meridian 入口"
+        title="还没开AI服务的入口"
         text={
           <>
-            入口开了以后，这里显示 Meridian 登录了哪些订阅。要开，<WriteToUs contact={contact} />。
+            入口开了以后，这里显示AI服务登录了哪些订阅。要开，<WriteToUs contact={contact} />。
           </>
         }
       />
@@ -124,19 +124,24 @@ export function SubscriptionsPage({ current: { entrance, subscriptions }, contac
         ) : (
           <Alert variant="warning">
             <CircleAlertIcon />
-            <AlertTitle>读不到这个环境里的 Meridian</AlertTitle>
-            <AlertDescription className="space-y-2">
-              <p>你的订阅不受影响。检查这三件事：</p>
-              <HowToRun />
+            <AlertTitle>读不到这个环境里的AI服务</AlertTitle>
+            <AlertDescription>
+              <p>
+                你的订阅不受影响。机器要开着；刚开机的，等一分钟再点「重试」。还是读不到，<WriteToUs contact={contact} />。
+              </p>
             </AlertDescription>
           </Alert>
         )
       ) : items.length === 0 ? (
-        <Say icon={CreditCardIcon} title="没有 Claude 订阅" text="Meridian 里还没有登录 Claude 订阅。只在 Claude Code 里登录的、用接口密钥的，不显示在这里。" />
+        <Say icon={CreditCardIcon} title="没有 Claude 订阅" text="AI服务里还没有登录 Claude 订阅。用接口密钥的不显示在这里。">
+          <div className="w-full text-left text-sm">
+            <LogInOnMachine />
+          </div>
+        </Say>
       ) : (
         items.map((item) => <SubscriptionCard key={item.id} item={item} several={items.length > 1} />)
       )}
-      {items.length > 0 && <p className="text-xs text-muted-foreground">数字来自你机器里的 Meridian。额度重置的时间不是订阅到期的日子。</p>}
+      {items.length > 0 && <p className="text-xs text-muted-foreground">数字来自你机器里的AI服务。额度重置的时间不是订阅到期的日子。</p>}
     </>
   );
 }

@@ -368,7 +368,7 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	a.Routes = &tenants.Routes{DB: db, Log: log}
 	a.Status = &status.Deriver{DB: db, Vault: k.Master, Log: log, Kick: kick, MaxSwaps: cfg.ProxyMaxSwaps, Breaker: cfg.ProxyBreaker,
 		AccessPointChanged: a.Access.Changed, Routes: a.Routes}
-	a.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick}
+	a.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick, ServiceDomain: cfg.ServiceDomain}
 	a.Tenants = &tenants.Service{DB: db, Vault: k.Master, Log: log, Kick: kick, ServiceDomain: cfg.ServiceDomain, Routes: a.Routes}
 	sc := ccsync.Config{DB: db, Keys: k, Log: log, Proxy: cfg.AgentProxy, ReconcileInterval: cfg.ReconcileInterval,
 		LocalConfirm: cfg.ExternalChecksOff,

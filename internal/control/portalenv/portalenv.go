@@ -233,13 +233,18 @@ func (s *Service) view(ctx context.Context, tx pgx.Tx, t tenants.Tenant) (portal
 	}
 	e.PlainHTTPAvailable = v.PlainHTTPAvailable
 	for _, p := range v.Ports {
-		x := portal.EnvironmentService{Port: p.Port, Protocol: p.Protocol, PlainHTTP: p.PlainHTTP, Note: p.Note,
+		x := portal.EnvironmentService{Port: p.Port, Protocol: p.Protocol, PlainHTTP: p.PlainHTTP, Note: portal.UserWords(p.Note),
 			Live: p.Live && !p.Frozen && !p.Held, Meridian: p.Meridian}
 		if p.URL != "" {
 			x.URL = ptr(p.URL)
 		}
 		e.Services = append(e.Services, x)
 	}
+	names := make([]string, len(e.Software))
+	for i, n := range e.Software {
+		names[i] = portal.UserWords(n)
+	}
+	e.Software = names
 	return e, nil
 }
 

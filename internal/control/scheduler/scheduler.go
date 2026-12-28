@@ -38,6 +38,9 @@ type Scheduler struct {
 	Log   *slog.Logger
 	Kick  func(host string)
 	Now   func() time.Time
+	// ServiceDomain is CLAUDAM_SERVICE_DOMAIN: without it no tenant can have
+	// the port an install item asks for.
+	ServiceDomain string
 
 	mu sync.Mutex
 }
@@ -341,8 +344,11 @@ func (s *Scheduler) Reschedule(ctx context.Context) error {
 // over the limits of 02 §4.3 together, or one without what it requires in
 // front of it, are SoftwareInvalid: only items stored before both were
 // checked can be.
+// With an item that asks for a port (08 rule 5.25) it also needs the service
+// domain (ServicesDisabled), an agent at revision 7 and a default gateway
+// template that can serve ports.
 // Of several reasons the first of NoFreeProxy, InsufficientCapacity,
-// AgentTooOld, NoSchedulableHost wins.
+// AgentTooOld, GatewayTemplateTooOld, NoSchedulableHost wins.
 func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, only string) (string, error) {
 	names, items, err := software.All(ctx, tx)
 	if _, invalid := resources.AsError(err); invalid {
@@ -350,6 +356,10 @@ func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, onl
 	}
 	if err != nil {
 		return "", err
+	}
+	needsPort := tenants.NeedsPort(items)
+	if needsPort && s.ServiceDomain == "" {
+		return tenants.ReasonServicesDisabled, nil
 	}
 	hosts, err := s.DB.ListHosts(ctx)
 	if err != nil {
@@ -367,11 +377,23 @@ func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, onl
 		if !hs.Schedulable {
 			continue
 		}
-		if len(items) > 0 && !hs.SoftwareReady() {
-			if reason == tenants.ReasonNoSchedulableHost {
+		if len(items) > 0 && !hs.SoftwareReady() || needsPort && hs.AgentRevision < resources.RevisionServicePorts {
+			if reason != tenants.ReasonInsufficientCapacity {
 				reason = tenants.ReasonAgentTooOld
 			}
 			continue
+		}
+		if needsPort {
+			ok, err := tenants.TemplateServesPorts(ctx, tx, h.Name, hs.GatewayTemplate)
+			if err != nil {
+				return "", err
+			}
+			if !ok {
+				if reason == tenants.ReasonNoSchedulableHost {
+					reason = tenants.ReasonGatewayTemplateTooOld
+				}
+				continue
+			}
 		}
 		if hs.Storage == "" || !hs.Fits {
 			reason = tenants.ReasonInsufficientCapacity
@@ -462,6 +484,9 @@ func (s *Scheduler) declare(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, h
 	spec := tenants.BuildSpec(tenants.SpecParams{ID: t.ID, Storage: hs.Storage, HostNumber: h.HostNumber, Slot: slot,
 		GatewayTemplate: hs.GatewayTemplate, WorkTemplate: hs.WorkTemplate, Proxy: p,
 		ProxySecretVersion: pver, PasswordSecretVersion: wver, PlatformPublicKey: key.PublicLine, Software: items})
+	if err := tenants.GivePort(ctx, tx, t, &spec); err != nil {
+		return "", err
+	}
 	gen, err := tenants.PutSpec(ctx, tx, h.Name, t.ID, spec)
 	if err != nil {
 		return "", fmt.Errorf("declaring tenant %s: %w", t.ID, err)

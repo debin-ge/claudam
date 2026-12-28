@@ -55,10 +55,19 @@ for (let shard = 0; shard < SHARDS; shard++) {
           twice: ids.filter((id, n) => ids.indexOf(id) !== n),
           links: [...document.querySelectorAll<HTMLAnchorElement>("a[href^='#']")].map((a) => a.getAttribute("href") ?? ""),
           words: document.querySelector("#root")?.textContent?.length ?? 0,
+          // The pages say AI服务 (08 rule 1.29): not in a text, a label or a link either. The preview's own bar does.
+          named: [...document.querySelectorAll("body *")]
+            .filter((e) => e.closest("[data-scenes], script, style") === null)
+            .flatMap((e) => [
+              ...[...e.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ""),
+              ...["aria-label", "title", "placeholder", "alt", "href", "value"].map((a) => e.getAttribute(a) ?? ""),
+            ])
+            .filter((text) => /meridian/i.test(text)),
         };
       });
       if (found.wide > 0) problems.push(`${url}: ${found.wide}px too wide`);
       if (found.twice.length > 0) problems.push(`${url}: ids used twice: ${found.twice.join(", ")}`);
+      if (found.named.length > 0) problems.push(`${url}: says Meridian: ${found.named.join(" | ")}`);
       if (found.words < 60) problems.push(`${url}: nearly empty`);
       for (const l of found.links) {
         const path = l.slice(1).split("?")[0]!.replace(/^\/environments\/\w{6}$/, "/environments");
@@ -153,7 +162,7 @@ test("another environment never shows the subscriptions of the one before", asyn
   await expect(main.getByRole("article", { name: "personal" })).toContainText("已用 0%");
   await main.getByRole("combobox", { name: "选择环境" }).click();
   await page.getByRole("option", { name: "Kp7mN2" }).click();
-  await expect(main).toContainText("还没开 Meridian 入口");
+  await expect(main).toContainText("还没开AI服务的入口");
   await expect(main.getByRole("article")).toHaveCount(0);
   await expect(main).not.toContainText("Claude Max");
 });
@@ -168,8 +177,9 @@ test("no numbers, logged out, no subscription and no answer are told apart", asy
   await expect(main.getByRole("progressbar")).toHaveCount(0);
   await open(page, "/subscriptions?s=subscriptions-empty");
   await expect(main).toContainText("没有 Claude 订阅");
+  await expect(main).toContainText("claude auth login");
   await open(page, "/subscriptions?s=subscriptions-failed");
-  await expect(main.getByRole("alert")).toContainText("0.0.0.0");
+  await expect(main.getByRole("alert")).toContainText("机器要开着");
   await main.getByRole("button", { name: "重试" }).click();
   await expect(main).toContainText("Claude Max");
   await expect(main.getByRole("alert")).toHaveCount(0);

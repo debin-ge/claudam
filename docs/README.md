@@ -46,6 +46,7 @@ claudam 在 Proxmox VE 宿主机上为外部租户批量开通隔离的工作环
 | `proposals/user-portal.md` | 用户端页面的方案：开放注册、邮箱和 Google 登录、申请后由负责人批准、后端放在 claudam-control 里、域名怎么分；哪些是负责人定的、哪些是按建议；设计已写进 `12-user-portal.md` 和各文档（M14） | 想知道为什么这么做时 |
 | [用户端设计复审](proposals/user-portal-review.md) | 12 项问题与正式章节、工作包的对应表，另含四项页面改进 | 追踪复审结论及验收范围 |
 | `proposals/meridian-keys.md` | Meridian 密钥的新方案：一把密钥对应一个 Meridian、控制面走内网直连；密钥在哪核对的三种做法和推荐。负责人 2026-12-26 定在平台入口核对、最多 10 把，设计写进 13 | 想知道为什么这么做时 |
+| `proposals/meridian-autostart.md` | 开通后 Meridian 自动跑起来、端口随机并自动开放、用户端改称「AI服务」的方案；负责人 2026-12-28 已定 | 想知道为什么这么做时 |
 | `reference/agent-skeleton/` | 语言选型时做的 agent 最小骨架 | 参考，不是产品代码 |
 
 各文档互相引用时写的是「04 第 6 节」这种形式，指对应编号的文件。
@@ -162,3 +163,5 @@ claudam 在 Proxmox VE 宿主机上为外部租户批量开通隔离的工作环
 2026-12-27：用户端打开了，状态跟着改。
 
 2026-12-27：状态改成正在受限演练。
+
+2026-12-28：文件表加 `proposals/meridian-autostart.md`。

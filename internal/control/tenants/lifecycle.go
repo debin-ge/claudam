@@ -170,13 +170,16 @@ type Patch struct {
 // (01 §10.5). A list of install items is copied in with the items'
 // current content, the same list again included.
 func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) {
-	return s.update(ctx, id, false, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
+	gen, err := s.update(ctx, id, false, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
 		if p.Software != nil {
 			items, err := software.Resolve(ctx, tx, "software", *p.Software)
 			if err != nil {
 				return err
 			}
 			if err := copySoftware(ctx, tx, t, spec, *p.Software, items); err != nil {
+				return err
+			}
+			if err := s.givePort(ctx, tx, t, spec); err != nil {
 				return err
 			}
 		}
@@ -202,6 +205,10 @@ func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) 
 		}
 		return nil
 	})
+	if err == nil && p.Software != nil {
+		s.Routes.Refresh(ctx, id) // an item may have opened a port
+	}
+	return gen, err
 }
 
 // copySoftware replaces t's list with names and puts the items' content
@@ -252,7 +259,7 @@ func (s *Service) RebuildGateway(ctx context.Context, id, template string) (int6
 				return err
 			}
 			if len(t.Services) > 0 {
-				ok, err := templateServesPorts(ctx, tx, t.HostName(), template)
+				ok, err := TemplateServesPorts(ctx, tx, t.HostName(), template)
 				if err != nil {
 					return err
 				}
@@ -281,6 +288,9 @@ func (s *Service) ResetWork(ctx context.Context, id, template string) (int64, er
 			return err
 		}
 		if err := copySoftware(ctx, tx, t, spec, names, items); err != nil {
+			return err
+		}
+		if err := s.givePort(ctx, tx, t, spec); err != nil {
 			return err
 		}
 		if template != "" {

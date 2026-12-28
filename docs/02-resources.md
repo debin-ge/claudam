@@ -358,6 +358,8 @@ status:
 | `verify` | 1 到 512 字节，字符集同上，不能有换行 | 一条命令，脚本成功之后跑，限 60 秒，退出码 0 才算装上了 |
 | `timeoutSeconds` | 60 到 1800 | 脚本的时限。缺省 600 由控制面填，下发的声明里总有值 |
 
+**要端口的安装项**（08 第 5.25 条）。控制面存的脚本里可以写 `@SERVICE_PORT@`，抄进一组的声明时换成这一组 Meridian 端口的号码，所以同一版安装项在各组的声明里脚本不同，`scriptSha256` 也不同。至多一项能写；只在 `script` 里认，`verify` 里写了拒收。agent 不知道这件事，收到的已经是换好的。
+
 一份列表的上限：最多 16 项；各项 `script` 合计不超过 64 KiB；各项 `timeoutSeconds` 合计不超过 3600。
 
 规则：
@@ -618,6 +620,8 @@ claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对
 | `AgentTooOld` | 宿主机的 agent 结构修订号不到 7，或升级还没确认 | 先升级 agent |
 | `GatewayTemplateTooOld` | 这一组的网关克隆自配方 4 以前的模板；`details.template` 写明是哪个 | 先用新模板重建网关 |
 | `PlainHttpUnavailable` | 这次有端口把 `plainHttp` 改成真（或新开就带着它），而宿主机没放行 80 | 先开 80（09 第 15 节），或者改回只收 HTTPS |
+
+有安装项要端口时（第 4.3 节），调度和重装也看上表：调度时缺 `ServicesDisabled`、`AgentTooOld`、`GatewayTemplateTooOld` 里的哪一样，组就停在 `Unschedulable`，原因就是它；`reset-work` 和带 `software` 的 `PATCH` 要新挑端口而开不了时回 409，`details.reason` 同样取这三个，另有 `ServicePortsFull`：已经开满 8 个，先关掉一个。
 
 删除安装项被挡时是 409 `Conflict`，`details.reason` 为 `RequiredByOthers`：别的安装项还写着「要先装」它，名字列在 `details.requiredBy`（03 第 4.10 节）。
 
@@ -1005,3 +1009,5 @@ status:
 2026-12-27：第 4.3 节：安装项之间可以写「要先装」（`requires`，08 第 5.23 条），控制面核列表里有没有、在不在前面；声明的字段不变，agent 不用改。第 7.4 节加 `RequiredByOthers`。
 
 2026-12-28：第 4.3 节：声明里是全部安装项，次序是安装项页上排的（08 第 5.24 条）；字段、上限、摘要都不变，agent 不用改。第 8 节：`CP_TENANT_SOFTWARE_SKIPPED` 不再产生。
+
+2026-12-28：第 4.3 节加要端口的安装项（`@SERVICE_PORT@`），第 7.4 节加 `ServicePortsFull` 和调度时的三个原因（08 第 5.25 条）；声明的格式不变。

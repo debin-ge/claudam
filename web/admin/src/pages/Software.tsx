@@ -488,6 +488,9 @@ function Editor({ f, items, onChange, nameFixed = false }: { f: ItemFields; item
         <Hint bad={p.script}>
           {scriptBytes} / {SCRIPT_MAX} 字节。第一行是 <code className="font-mono">#!</code> 就按它执行，否则用 /bin/sh。只收可打印的 ASCII、制表符、换行：别的字符进 VM 会变样
         </Hint>
+        <p className="text-xs text-muted-foreground">
+          脚本里写 <code className="font-mono">@SERVICE_PORT@</code>，开组时随机挑一个端口填在这里，同时开成这一组的 Meridian 端口。只能有一个安装项这样写
+        </p>
         {chars.total > 0 && (
           <ul className="space-y-0.5 text-xs text-danger-text" data-testid="script-bad-chars">
             {chars.found.map((c) => (

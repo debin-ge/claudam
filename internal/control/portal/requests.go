@@ -46,7 +46,7 @@ func (s *Server) listSoftware(c *call) error {
 	}
 	out := make([]softwareJSON, 0, len(list))
 	for _, x := range list {
-		out = append(out, softwareJSON{Name: x.Name, Description: x.Description})
+		out = append(out, softwareJSON{Name: UserWords(x.Name), Description: UserWords(x.Description)})
 	}
 	return c.ok(map[string]any{"items": out})
 }

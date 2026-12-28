@@ -412,18 +412,19 @@ func TestPruneAndRecentEvents(t *testing.T) {
 	}
 }
 
-// Migration 11 ships nodejs and meridian (03 §4.10): byte for byte the
-// scripts that ran clean in a fresh VM (proposal §14.3), revision 1 in
-// both tables, and each passes the checks an item gets when stored.
+// Migrations 11 and 20 ship nodejs and meridian (03 §4.10): byte for byte
+// the scripts that ran clean in the lab (07 §2.25, §2.42), the same revision
+// in both tables, and each passes the checks an item gets when stored.
 func TestMigration11Items(t *testing.T) {
 	ctx := context.Background()
 	db := open(t)
 	want := map[string]struct {
 		file, verify string
 		timeout      int
+		rev          int64
 	}{
-		"nodejs":   {"nodejs.sh", "node --version && npm --version", 600},
-		"meridian": {"meridian.sh", "command -v meridian && command -v claude", 900},
+		"nodejs":   {"nodejs.sh", "node --version && npm --version", 600, 1},
+		"meridian": {"meridian-service.sh", "command -v meridian && command -v claude && systemctl is-active --quiet meridian.service", 900, 2},
 	}
 	requires := map[string]string{"nodejs": "", "meridian": "nodejs"} // migration 18
 	rows, err := db.Pool.Query(ctx, `SELECT s.name, s.requires, s.revision, s.description, s.script, s.verify, s.timeout_seconds, r.last_revision
@@ -456,7 +457,7 @@ func TestMigration11Items(t *testing.T) {
 		if script != string(b) {
 			t.Errorf("%s: script differs from %s", name, w.file)
 		}
-		if rev != 1 || last != 1 || verify != w.verify || timeout != w.timeout {
+		if rev != w.rev || last != w.rev || verify != w.verify || timeout != w.timeout {
 			t.Errorf("%s: revision %d/%d verify %q timeout %d", name, rev, last, verify, timeout)
 		}
 		if _, err := software.Validate(name, software.Input{Description: desc, Script: script, Verify: verify, TimeoutSeconds: &timeout}); err != nil {
@@ -500,6 +501,7 @@ func TestMigration18Requires(t *testing.T) {
 				`ALTER TABLE software_items DROP COLUMN requires, DROP COLUMN position`,
 				`DELETE FROM schema_migrations WHERE version >= 18`,
 				`INSERT INTO software_items (name, revision, script, verify, timeout_seconds) VALUES ('own', 1, 'npm --version', 'true', 60)`,
+				`UPDATE software_items SET revision = 1`,
 				c.before,
 				`UPDATE software_items SET updated_at = '2026-01-02T03:04:05Z'`,
 			} {
@@ -540,6 +542,7 @@ func TestMigration19Order(t *testing.T) {
 		`DELETE FROM schema_migrations WHERE version >= 19`,
 		`INSERT INTO software_items (name, revision, script, verify, timeout_seconds, requires) VALUES
 			('a-last', 1, 'x', 'true', 60, '["meridian", "own"]'), ('own', 1, 'x', 'true', 60, '[]')`,
+		`UPDATE software_items SET revision = 1`,
 		`UPDATE software_items SET updated_at = '2026-01-02T03:04:05Z'`,
 		`INSERT INTO tenants (id, phase, software) VALUES ('aB3xQ9', 'Unschedulable', '["nodejs"]'), ('aB3xQ8', 'Ready', '["nodejs"]')`,
 	} {
@@ -566,5 +569,61 @@ func TestMigration19Order(t *testing.T) {
 	}
 	if lists != `aB3xQ9 [], aB3xQ8 ["nodejs"]` {
 		t.Fatalf("lists %s", lists)
+	}
+}
+
+// Migration 20 replaces meridian only where it is still the one migration
+// 11 put there; the operator's own description stays.
+func TestMigration20MeridianService(t *testing.T) {
+	ctx := context.Background()
+	old, err := os.ReadFile("../../../docs/reference/install-lab/items/meridian.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const oldVerify = "command -v meridian && command -v claude"
+	for name, c := range map[string]struct {
+		change             string
+		rev, last          int
+		replaced, ownWords bool
+	}{
+		"as shipped":        {`SELECT 1`, 6, 6, true, false},
+		"own description":   {`UPDATE software_items SET description = 'mine' WHERE name = 'meridian'`, 6, 6, true, true},
+		"script changed":    {`UPDATE software_items SET script = script || 'true' WHERE name = 'meridian'`, 3, 5, false, false},
+		"verify changed":    {`UPDATE software_items SET verify = 'true' WHERE name = 'meridian'`, 3, 5, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := pgtest.URL(t)
+			db, err := pg.Open(ctx, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`DELETE FROM schema_migrations WHERE version >= 20`, nil},
+				{`UPDATE software_items SET revision = 3, script = $1, verify = $2 WHERE name = 'meridian'`, []any{string(old), oldVerify}},
+				{`UPDATE software_revisions SET last_revision = 5 WHERE name = 'meridian'`, nil}, // deleted and made again since
+				{c.change, nil},
+			} {
+				if _, err := db.Pool.Exec(ctx, q.sql, q.args...); err != nil {
+					t.Fatalf("%s: %v", q.sql, err)
+				}
+			}
+			db.Close()
+			if db, err = pg.Open(ctx, url); err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var rev, last int
+			var asks, own bool
+			if err := db.Pool.QueryRow(ctx, `SELECT s.revision, r.last_revision, s.script LIKE '%@SERVICE_PORT@%', s.description = 'mine'
+				FROM software_items s JOIN software_revisions r USING (name) WHERE name = 'meridian'`).Scan(&rev, &last, &asks, &own); err != nil {
+				t.Fatal(err)
+			}
+			if rev != c.rev || last != c.last || asks != c.replaced || own != c.ownWords {
+				t.Fatalf("revision %d/%d, asks for a port %v, own description %v", rev, last, asks, own)
+			}
+		})
 	}
 }

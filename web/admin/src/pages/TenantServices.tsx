@@ -456,6 +456,7 @@ function Effects({ change, owned }: { change: Change; owned: boolean }) {
             <>
               <li className="font-medium">{marked.join("、")} 标成 Meridian：不带平台密钥的请求都会被拒</li>
               <li>Meridian 在 VM 里要听 0.0.0.0，不设 MERIDIAN_API_KEY</li>
+              <li>开组时装好的 Meridian 只听当时挑的端口，不会跟着这里换：要换，先关掉旧的再重装</li>
               {!owned && <li className="text-warning-text">这一组还没有归属，没有人能创建密钥</li>}
             </>
           )}

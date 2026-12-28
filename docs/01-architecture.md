@@ -389,7 +389,7 @@ v0.3 的例子写的是「代理变了从 `GatewayConfigured` 重做」，那是
 |---|---|---|
 | — | `Requested` | 你调开通接口（带幂等键，重复提交不会多开） |
 | `Requested` | `Scheduled` | 一个事务里选定宿主机、号位、存储、代理，生成编号 |
-| `Requested` | `Unschedulable` | 没有可调度的宿主机，或代理池不够，或这一组带安装项而宿主机的 agent 结构修订号不到 3 或升级还没确认（`AgentTooOld`，第 7.6 节；03 第 3.2 节），或全部安装项合起来超出上限、次序不合「要先装」（`SoftwareInvalid`，存的时候已经挡住，正常不会出现；03 第 3.2 节） |
+| `Requested` | `Unschedulable` | 没有可调度的宿主机，或代理池不够，或这一组带安装项而宿主机的 agent 结构修订号不到 3 或升级还没确认（`AgentTooOld`，第 7.6 节；03 第 3.2 节），或全部安装项合起来超出上限、次序不合「要先装」（`SoftwareInvalid`，存的时候已经挡住，正常不会出现；03 第 3.2 节），或有安装项要端口而开不了（`ServicesDisabled`、`AgentTooOld`、`GatewayTemplateTooOld`，08 第 5.25 条） |
 | `Scheduled` | `Declared` | 密钥和 `Tenant` 已被 agent 收下 |
 | `Scheduled` | `Failed` | agent 拒收了这份声明（校验或底线不过）；原因是 agent 给的错误码 |
 | `Declared` | `Converging` | 回报的 `observedGeneration` 对上 |
@@ -415,7 +415,7 @@ v0.3 的例子写的是「代理变了从 `GatewayConfigured` 重做」，那是
 
 - **编号在开通请求里生成。** 每一组在请求的事务里就拿到编号（登记进 `id_registry`），调度成功才有宿主机和号位。这样 `Unschedulable` 的组也有编号，可以列出、可以按编号销毁；接口返回的 `tenants` 里包含它们，`unschedulable` 是其中的个数。`Requested` 只存在于这个事务里，不落盘。
 - **何时算「收下」。** `Scheduled`、`ProxySwapping`、`Updating` 在同步器确认 agent 收下当前版本的 `Tenant` 时（下发返回成功）转为 `Declared` 或 `Converging`；被拒收转为 `Failed`。
-- **`phase_reason` 的取值。** 来自 agent 的阶段时，取 `status.blocked.reason`，或者没做完的那一步的原因码（02 第 7.2 节）；`Deleting` 时 agent 报删除用完重试次数（`Failed`），取 `status.failed`，写成 `Delete/<原因>`（如 `Delete/ApplyFailed`），被删除额度挡住（`Blocked`）写成 `Delete/DeleteQuotaExceeded`，阶段都仍是 `Deleting`，这两种情况下这一组算「需要关注」（03 第 4.6 节）；控制面自己的原因：`NoSchedulableHost`、`NoFreeProxy`、`InsufficientCapacity`、`AgentTooOld`、`SoftwareInvalid`（调度时；后两个只出现在带安装项的组上，03 第 3.2 节）、`ProxySwapLimit`（换满）、`ProxySwapSuspended`（熔断）、`Rejected:<错误码>`（拒收）、`WaitingForDelete`（保留期内）。自动换代理时 `ProxySwapping` 的原因是触发它的自检结论（如 `ProxyAuthFailed`）。
+- **`phase_reason` 的取值。** 来自 agent 的阶段时，取 `status.blocked.reason`，或者没做完的那一步的原因码（02 第 7.2 节）；`Deleting` 时 agent 报删除用完重试次数（`Failed`），取 `status.failed`，写成 `Delete/<原因>`（如 `Delete/ApplyFailed`），被删除额度挡住（`Blocked`）写成 `Delete/DeleteQuotaExceeded`，阶段都仍是 `Deleting`，这两种情况下这一组算「需要关注」（03 第 4.6 节）；控制面自己的原因：`NoSchedulableHost`、`NoFreeProxy`、`InsufficientCapacity`、`AgentTooOld`、`SoftwareInvalid`、`ServicesDisabled`、`GatewayTemplateTooOld`（调度时；后四个只出现在带安装项的组上，03 第 3.2 节）、`ProxySwapLimit`（换满）、`ProxySwapSuspended`（熔断）、`Rejected:<错误码>`（拒收）、`WaitingForDelete`（保留期内）。自动换代理时 `ProxySwapping` 的原因是触发它的自检结论（如 `ProxyAuthFailed`）。
 - **熔断的细节。** 每次判定为代理一侧的问题，当前代理标为 `Bad`（换满或熔断时也标），计数加一；计数到 `CLAUDAM_PROXY_BREAKER` 时熔断：这一串代理（包括刚失败、还挂在这组上的那个）都改标 `Suspect`，这组 `Blocked`（`ProxySwapSuspended`）。「有一组通过」指控制面第一次看到某次分配的自检通过（05 第 2.4 节），清零计数。解除熔断后，控制面每分钟重新评估一次，停在 `ProxySwapSuspended` 的组按同样的条件换。
 - **重新评估。** 控制面每分钟对所有未清除的组按镜像里的状态重算一遍阶段，不只在收到回报时算；版本对不上就不动。这让解除熔断、保留期到期、重新调度都走同一条路径。
 
@@ -933,7 +933,7 @@ agent 必须是 root，这是做宿主机设置的前提。它调 PVE 用自己�
 | 全局限速能被别人用来暂时挡住你登录 | 一小时错满 50 次全部暂停 15 分钟 | 走应急入口（09 第 13.3 节） |
 | GitHub 构建的 agent 以 root 装到宿主机上（08 第 2.17 条） | 不核构建来源，只核摘要 | `main` 开分支保护、你的 GitHub 账号开二次验证 |
 | 平台替租户生成的登录私钥（08 第 5.18 条） | 你要把它转给租户 | 控制面里加密存，和平台私钥同一级保护，备份里只有密文；取用要确认、记审计，`read` 会话拿不到。页面清不掉剪贴板，你发给租户的渠道里也会留一份：这两处代码管不到，是接受的风险。交给租户后可以删掉存着的私钥；怀疑泄露时先撤销公钥（断开会话）再重新生成。租户想自己保管，换成他自己的公钥即可 |
-| 开放的服务端口对整个互联网敞开，平台不认证（08 第 5.20 条） | 认证交给服务，负责人定 | 缺省一个都不开，逐个开；开的时候界面写明后果；发给租户的说明里写明服务要自己带认证（Meridian 缺省没有认证：标成 Meridian 端口的由平台核对密钥，当普通端口开的要设 `MERIDIAN_API_KEY`）。工作 VM 被攻破影响限在这一组：它的邻居只有自己的网关 |
+| 开放的服务端口对整个互联网敞开，平台不认证（08 第 5.20 条） | 认证交给服务，负责人定 | 只自动开 Meridian 那一个，要平台的密钥（08 第 5.25 条）；其余的缺省不开，逐个开；开的时候界面写明后果；发给租户的说明里写明服务要自己带认证（Meridian 缺省没有认证：标成 Meridian 端口的由平台核对密钥，当普通端口开的要设 `MERIDIAN_API_KEY`）。工作 VM 被攻破影响限在这一组：它的邻居只有自己的网关 |
 | 租户的页面和管理界面在同一个注册域名下（08 第 5.20 条） | 负责人定用同一个域名 | 读写会话 cookie、冒用登录、嵌入管理界面都挡得住（`__Host-` cookie、接口只认 `Authorization`、不许被嵌入）。挡不住的：仿冒的登录页（密码管理器要设成主机名完全一致才填，界面只从书签打开）；租户的内容被举报牵连整个域名，界面跟着打不开时走应急入口；租户的页面能清掉你的登录、塞大 cookie |
 | Cloudflare 的账号控制整个域名的 DNS（M13） | DNS 必须搬到 Cloudflare | 能把管理界面指到别处并申请到真的证书。账号开二次验证，只有你一个人能登，登录邮箱同样保护好 |
 | Cloudflare 看得到服务网址上的明文（M13） | 负责人接受 | 发给租户的说明里写明；管理界面不经它的代理 |
@@ -1102,7 +1102,7 @@ claudam/
 | 14 | 开通时给工作 VM 装环境：交付之前装，不做进模板；安装项存在控制面；一项失败就挡住交付；交付过的组不补装；安装项不带密钥 | 采用（08 第 5.16 条，负责人定，2026-12-17） |
 | 15 | 安装的执行方式：启动后立即返回，之后每 5 秒查一次进度，不用一条命令等到底（07 第 2.21 节：结果只能取一次，Guest Agent 不管超时也不杀进程） | 采用（沙箱核过，07 第 2.25 节） |
 | 16 | 安装失败时带回这一项日志的最后 1 KiB；同一项连续失败 3 次就停；安装期间不让出开通位；重装时取各项最新的内容 | 采用（负责人没有另作指示，按建议，2026-12-17） |
-| 17 | 仓库里带两个安装项 `nodejs`、`meridian`；Node 用官方压缩包，Node 和 npm 取当时的最新版；Meridian 只装上并试着起一次，不做成服务 | 采用（负责人定前两句，2026-12-17；最后一句按建议） |
+| 17 | 仓库里带两个安装项 `nodejs`、`meridian`；Node 用官方压缩包，Node 和 npm 取当时的最新版；Meridian 做成系统服务，用控制面挑的端口（08 第 5.25 条） | 采用（负责人定，2026-12-17；最后一句 2026-12-28，原来是只装上、不做成服务） |
 | 18 | 从外面用工作 VM 里的服务：域名、名字、协议、认证、开放的端口、Cloudflare 上的设置等 18 个问题（`proposals/work-service-access.md` 第 0 节） | 已定（08 第 5.20 条，2026-12-21） |
 | 19 | 用户端：注册后申请、你批准，不自动开通；每人缺省 1 组 | 采用（08 第 1.19 条，按建议，2026-12-24） |
 | 20 | 用户端：Google 的邮箱和已有账号相同时，先证明是同一个人再绑定 | 采用（08 第 8.12 条，按建议） |
@@ -1234,3 +1234,5 @@ v0.1（2026-12-08）：首版。
 2026-12-27：第 5.6 节：`SoftwareInvalid` 另含「缺了要先装的项」（08 第 5.23 条）。
 
 2026-12-28：安装项改为每一组全部装、不按组选，次序在安装项页上排（08 第 5.24 条）：第 1、5.6 节和讲模板、重装的地方。
+
+2026-12-28：开组时自动启动 Meridian、自动开端口（08 第 5.25 条）：第 5.6 节调度的原因、风险表、第 16 节第 17 项。

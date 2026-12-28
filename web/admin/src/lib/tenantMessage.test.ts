@@ -74,7 +74,7 @@ describe("tenantMessage", () => {
         "",
         "- These addresses are open to the whole internet. We do not add any login in",
         "  front of them: your service must require its own password or key.",
-        "  For Meridian, always set MERIDIAN_API_KEY.",
+        "- The service must listen on 0.0.0.0, not only on 127.0.0.1.",
       ].join("\n"),
     );
     expect(text).toContain("- To open another port or close one, ask us.\n\nRunning tunnels");
@@ -85,12 +85,14 @@ describe("tenantMessage", () => {
       { port: 9000, url: "https://ab3xq99000.claudam.example" },
       { port: 9002, url: "https://ab3xq99002.claudam.example", held: true },
     ])!;
-    expect(withMeridian).toContain("   https://ab3xq93456.claudam.example   -> Meridian on port 3456 of your VM, API key required\n");
+    expect(withMeridian).toContain("   https://ab3xq93456.claudam.example   -> AI service on port 3456 of your VM, API key required\n");
     expect(withMeridian).toContain("- The other addresses are open to the whole internet.");
-    expect(withMeridian).toContain("  without MERIDIAN_API_KEY.\n- The service must listen");
-    expect(withMeridian).not.toContain("always set MERIDIAN_API_KEY");
+    expect(withMeridian).toContain('claude auth login\n- Its address only takes requests with an API key. Create one on the\n  "API 密钥" page of your account.\n- The service must listen');
+    expect(withMeridian).not.toMatch(/meridian/i);
     expect(withMeridian).not.toContain("9002");
-    expect(tenantMessage(a, "aB3xQ9", [{ port: 3456, url: "https://ab3xq93456.claudam.example", meridian: true }])).not.toContain("whole internet");
+    const alone = tenantMessage(a, "aB3xQ9", [{ port: 3456, url: "https://ab3xq93456.claudam.example", meridian: true }]);
+    expect(alone).not.toContain("whole internet");
+    expect(alone).not.toContain("must listen");
     // None open, or none with an address: nothing about services.
     for (const ports of [[], [{ port: 9001, url: "" }]]) expect(tenantMessage(a, "aB3xQ9", ports)).toBe(tenantMessage(a, "aB3xQ9"));
     expect(tenantMessage(a, "aB3xQ9")).not.toContain("Services on your VM");

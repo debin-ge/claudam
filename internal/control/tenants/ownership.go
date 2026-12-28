@@ -231,13 +231,28 @@ func cleanup(ctx context.Context, q Querier, t Tenant) (c Cleanup, current bool,
 	}
 	var st resources.TenantStatus
 	_ = json.Unmarshal(statusB, &st)
-	c.Services = doneIf(len(t.Services) == 0 && spec.Gateway.Services == nil &&
+	inc := spec.Work.Incarnation
+	c.Services = doneIf(portsHandedOver(t, spec, inc) &&
 		trueAt(&st.CommonStatus, gen, resources.CondGatewayFirewalled, resources.CondGatewayConfigured))
 	// The host key is stored when the agent reports Ready for the declared
 	// incarnation: the mark of a new work VM that was Ready once.
-	inc := spec.Work.Incarnation
 	c.Data = doneIf(inc > t.TransferIncarnation && f.WorkHostKeyInc != nil && *f.WorkHostKeyInc == inc)
 	return c, st.ObservedGeneration == gen, nil
+}
+
+// portsHandedOver reports whether none of the old owner's ports is left: they
+// went when the handover began, and since then only the reset opens one, the
+// Meridian port of the new work VM (itemport.go), which has no keys yet.
+func portsHandedOver(t Tenant, spec resources.TenantSpec, inc int64) bool {
+	var declared []int
+	if spec.Gateway.Services != nil {
+		declared = spec.Gateway.Services.Ports
+	}
+	if len(t.Services) == 0 {
+		return len(declared) == 0
+	}
+	return inc > t.TransferIncarnation && slices.Equal(portNumbers(t.Services), declared) &&
+		!slices.ContainsFunc(t.Services, func(p ServicePort) bool { return !p.Meridian })
 }
 
 // accountGone reports whether the host's access point no longer lets the

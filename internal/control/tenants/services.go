@@ -343,16 +343,25 @@ func (s *Service) servicesBlocked(ctx context.Context, q Querier, t Tenant, spec
 	if t.DeliveredAt == nil || t.Host == nil {
 		return &ServicesBlocked{Reason: ReasonNotDelivered, message: "it was not delivered yet"}, nil
 	}
-	ready, err := servicesAgentReady(ctx, q, *t.Host)
+	return s.portsUnavailable(ctx, q, *t.Host, spec)
+}
+
+// portsUnavailable is why a tenant with this spec on host can have no port,
+// delivered or not.
+func (s *Service) portsUnavailable(ctx context.Context, q Querier, host string, spec resources.TenantSpec) (*ServicesBlocked, error) {
+	if s.ServiceDomain == "" {
+		return &ServicesBlocked{Reason: ReasonServicesDisabled, message: "CLAUDAM_SERVICE_DOMAIN is not set"}, nil
+	}
+	ready, err := servicesAgentReady(ctx, q, host)
 	if err != nil {
 		return nil, err
 	}
 	if !ready {
 		return &ServicesBlocked{Reason: ReasonAgentTooOld,
-			message: fmt.Sprintf("the agent on %s needs schema revision %d with its upgrade confirmed", *t.Host, resources.RevisionServicePorts)}, nil
+			message: fmt.Sprintf("the agent on %s needs schema revision %d with its upgrade confirmed", host, resources.RevisionServicePorts)}, nil
 	}
 	tpl := spec.Templates.Gateway
-	ok, err := templateServesPorts(ctx, q, *t.Host, tpl)
+	ok, err := TemplateServesPorts(ctx, q, host, tpl)
 	if err != nil {
 		return nil, err
 	}
@@ -382,9 +391,9 @@ func servicesAgentReady(ctx context.Context, q Querier, host string) (bool, erro
 	return rev >= resources.RevisionServicePorts && hs.Agent.UpgradeConfirmed(), nil
 }
 
-// templateServesPorts reports whether gateways cloned from the template can
+// TemplateServesPorts reports whether gateways cloned from the template can
 // open ports. A template that is not there is taken for one that cannot.
-func templateServesPorts(ctx context.Context, q Querier, host, name string) (bool, error) {
+func TemplateServesPorts(ctx context.Context, q Querier, host, name string) (bool, error) {
 	var b []byte
 	err := q.QueryRow(ctx, `SELECT spec_bytes FROM resources WHERE host = $1 AND kind = 'Template' AND name = $2 AND deleted_at IS NULL`, host, name).Scan(&b)
 	if errors.Is(err, pgx.ErrNoRows) {

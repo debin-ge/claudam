@@ -31,7 +31,8 @@ type Deriver struct {
 	// AccessPointChanged runs after a committed status batch that carried
 	// a host's AccessPoint status (the external check, 03 §3.2a).
 	AccessPointChanged func(host string)
-	// Routes is told when a tenant is purged (03 §4.11).
+	// Routes is told when a tenant is delivered, which may have come with a
+	// port open (08 rule 5.25), and when it is purged (03 §4.11).
 	Routes *tenants.Routes
 
 	mu      sync.Mutex
@@ -67,6 +68,8 @@ type txState struct {
 	accounts map[string]bool
 	// accessPoints are hosts with a new AccessPoint status.
 	accessPoints map[string]bool
+	// delivered are tenants that became Ready for the first time.
+	delivered []string
 }
 
 func newTxState() *txState {
@@ -106,6 +109,9 @@ func (d *Deriver) flush(ctx context.Context, s *txState) {
 		if d.Kick != nil {
 			d.Kick(h)
 		}
+	}
+	for _, id := range s.delivered {
+		d.Routes.Refresh(ctx, id)
 	}
 	for h := range s.accessPoints {
 		if d.AccessPointChanged != nil {
@@ -344,6 +350,7 @@ func (d *Deriver) evaluate(ctx context.Context, tx pgx.Tx, s *txState, id string
 			}
 			t.EverReady = true
 			s.accounts[t.HostName()] = true
+			s.delivered = append(s.delivered, t.ID)
 			if t.Ownership == tenants.Assigned && t.OwnerID != nil {
 				// Delivered (12 §6): the mail is queued in the same step, so
 				// it is neither lost nor sent twice.

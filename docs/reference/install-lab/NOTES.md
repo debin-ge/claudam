@@ -24,6 +24,7 @@
 | `shellgen/` | 调 `internal/guest` 生成正式的两种调用，解析 VM 的回答（M10-04） |
 | `goshell.sh` | 正式的壳经 Guest Agent 的那一轮（M10-04） |
 | `items/nodejs.sh`、`items/meridian.sh` | 两个安装项的脚本（定稿） |
+| `items/meridian-service.sh` | 2026-12-28 起的 `meridian`：做成系统服务，`@SERVICE_PORT@` 由控制面换成端口（迁移 20，07 第 2.42 节） |
 | `items/meridian-install-only.sh` | 只装不启动的那一版，探查用过 |
 | `run-logs/` | 各步的输出，按先后编号 |
 

@@ -49,7 +49,7 @@ const (
 // TermsVersion is the version of the terms and the privacy policy a user
 // agrees to (12 §8.2). web/tenant has the same constant next to the text;
 // a test compares the two.
-const TermsVersion = "draft-2026-12-26"
+const TermsVersion = "draft-2026-12-28"
 
 // Server is the portal's API.
 type Server struct {

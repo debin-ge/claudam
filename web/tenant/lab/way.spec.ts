@@ -16,7 +16,7 @@ test("from registering to leaving", async ({ page }) => {
   await register(page, email);
   await page.getByLabel("用来做什么").fill("给一个小网站做构建和测试");
   // Every environment gets all install items (08 §5.24).
-  await expect(page.getByRole("listitem").filter({ hasText: /^(nodejs|meridian)/ })).toHaveText([/^nodejs/, /^meridian/]);
+  await expect(page.getByRole("listitem").filter({ hasText: /^(nodejs|AI服务)/ })).toHaveText([/^nodejs/, /^AI服务/]);
   await page.getByRole("button", { name: "提交申请" }).click();
   await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
 
@@ -36,7 +36,7 @@ test("from registering to leaving", async ({ page }) => {
   await lab.deliver(id);
   await expect(page.getByRole("heading", { name: id })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("ssh -i").first()).toBeVisible();
-  await expect(main(page)).toContainText("nodejs、meridian");
+  await expect(main(page)).toContainText("nodejs、AI服务");
   const ready = await lab.mail(email, "准备好了");
   expect(ready).toContain(id);
   expect(ready).not.toContain("ssh");
@@ -86,27 +86,19 @@ test("from registering to leaving", async ({ page }) => {
   await expect(main(admin).getByText(email)).toHaveCount(0);
 });
 
-/** The operator opens a Meridian's port; the user makes a key for it, which the entrance knows (docs/13). */
+/** The environment came with its Meridian's port open (08 §5.25); the user makes a key for it, which the entrance knows (docs/13). */
 async function meridian(page: Page, admin: Page, id: string) {
   await page.goto("/api-keys");
   await expect(page).toHaveURL(new RegExp(`/api-keys\\?env=${id}$`));
-  await expect(page.getByText("开了才能创建密钥")).toBeVisible();
+  await expect(page.getByText("能用", { exact: true })).toBeVisible();
+  const address = await page.getByText(new RegExp(`^https://${id.toLowerCase()}2\\d{4}\\.claudam\\.example$`)).innerText();
+  const port = address.slice(`https://${id}`.length, -".claudam.example".length);
+  await expect(page.locator("body")).not.toContainText(/meridian/i);
+  expect(await lab.entrance(id, port, ""), "open, and nobody has a key").toBe(401);
 
   await admin.goto(`/tenants/${id}`);
   const services = section(admin, "服务");
-  await services.getByRole("button", { name: "改服务端口…" }).click();
-  const box = admin.getByRole("form", { name: "改服务端口" });
-  await box.getByRole("button", { name: "加一个端口" }).click();
-  await box.getByRole("textbox", { name: "第 1 行的端口号" }).fill("3456");
-  await box.getByRole("checkbox", { name: "第 1 行是 Meridian" }).click();
-  await box.getByRole("textbox", { name: /确认/ }).fill(id);
-  await box.getByRole("button", { name: "改服务端口", exact: true }).click();
-  await expect(box).toHaveCount(0);
-  await page.goto("/api-keys");
-  await expect(page.getByText("正在打开，要一两分钟")).toBeVisible();
-  await lab.deliver(id);
-  await expect(page.getByText("能用", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(`https://${id.toLowerCase()}3456.claudam.example`, { exact: true })).toBeVisible();
+  const opened = services.getByTestId(`service-${port}`);
 
   // Made, then changed: the entrance follows at once.
   const main = page.getByRole("main");
@@ -115,21 +107,21 @@ async function meridian(page: Page, admin: Page, id: string) {
   await page.getByLabel("名称").fill("笔记本");
   await page.getByRole("alertdialog", { name: "创建 API 密钥" }).getByRole("button", { name: "创建" }).click();
   const first = await value.locator("code").innerText();
-  expect(await lab.entrance(id, first)).toBe(200);
-  expect(await lab.entrance(id, `${first}A`)).toBe(401);
+  expect(await lab.entrance(id, port, first)).toBe(200);
+  expect(await lab.entrance(id, port, `${first}A`)).toBe(401);
   await value.getByRole("button", { name: "关上" }).click();
   const row = main.getByRole("listitem").filter({ hasText: "笔记本" });
   await row.getByRole("button", { name: "轮换" }).click();
   await page.getByRole("alertdialog", { name: "轮换 API 密钥" }).getByRole("button", { name: "轮换" }).click();
   const second = await value.locator("code").innerText();
   expect(second).not.toBe(first);
-  expect(await lab.entrance(id, first)).toBe(401);
-  expect(await lab.entrance(id, second)).toBe(200);
+  expect(await lab.entrance(id, port, first)).toBe(401);
+  expect(await lab.entrance(id, port, second)).toBe(200);
   await value.getByRole("button", { name: "关上" }).click();
 
   // Stopped by the operator, who sees how many keys there are and nothing else of them.
   await admin.reload();
-  await expect(services.getByTestId("service-3456")).toContainText("Meridian：平台核对密钥 · 1 把");
+  await expect(opened).toContainText("Meridian：平台核对密钥 · 1 把");
   await expect(services).not.toContainText("笔记本");
   const freeze = async (label: string) => {
     await services.getByRole("button", { name: `${label}…` }).click();
@@ -139,19 +131,19 @@ async function meridian(page: Page, admin: Page, id: string) {
     await expect(form).toHaveCount(0);
   };
   await freeze("停掉 Meridian 入口");
-  await expect(services.getByTestId("service-3456")).toContainText("入口停掉了");
-  expect(await lab.entrance(id, second)).toBe(404);
+  await expect(opened).toContainText("入口停掉了");
+  expect(await lab.entrance(id, port, second)).toBe(404);
   await page.goto("/api-keys");
   await expect(main.getByText("暂时停着")).toBeVisible();
   await expect(row.getByRole("button", { name: "轮换" })).toBeDisabled();
   await freeze("恢复 Meridian 入口");
-  await expect(services.getByTestId("service-3456")).toContainText("已生效");
-  expect(await lab.entrance(id, second)).toBe(200);
+  await expect(opened).toContainText("已生效");
+  expect(await lab.entrance(id, port, second)).toBe(200);
 
   await row.getByRole("button", { name: "删除" }).click();
   await page.getByRole("alertdialog", { name: "删除 API 密钥" }).getByRole("button", { name: "删除" }).click();
   await expect(main.getByText("一把都没有")).toBeVisible();
-  expect(await lab.entrance(id, second)).toBe(401);
+  expect(await lab.entrance(id, port, second)).toBe(401);
   await page.goto("/activity");
   await expect(main).toContainText("轮换 API 密钥");
 }
