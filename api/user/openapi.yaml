@@ -114,10 +114,11 @@ components:
     SoftwareItem:
       type: object
       additionalProperties: false
-      required: [name, description]
+      required: [name, description, requires]
       properties:
         name: { type: string }
         description: { type: string }
+        requires: { type: array, items: { type: string }, description: Items a request must have in front of this one. }
     EnvironmentRequest:
       type: object
       additionalProperties: false
@@ -676,7 +677,7 @@ paths:
               required: [purpose, software]
               properties:
                 purpose: { type: string, minLength: 1, maxLength: 500, description: What it is for. }
-                software: { type: array, items: { type: string }, description: Names from GET /software in install order; may be empty. }
+                software: { type: array, items: { type: string }, description: "Names from GET /software in install order, each after the ones it requires; may be empty." }
       responses:
         "201":
           description: Submitted.

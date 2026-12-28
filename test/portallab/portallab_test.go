@@ -399,6 +399,10 @@ func (l *lab) deliver(id string) error {
 		return err
 	}
 	line := strings.Join(strings.Fields(key.PublicLine)[:2], " ")
+	installed := []resources.SoftwareProgress{}
+	for _, it := range spec.Work.Software {
+		installed = append(installed, resources.SoftwareProgress{Name: it.Name, Revision: it.Revision, State: resources.SoftwareDone})
+	}
 	steps := []resources.Condition{}
 	for _, c := range []string{resources.CondGatewayFirewalled, resources.CondGatewayConfigured} {
 		steps = append(steps, resources.Condition{Type: c, Class: resources.ClassStep, Status: resources.CondTrue, ObservedGeneration: gen})
@@ -407,7 +411,7 @@ func (l *lab) deliver(id string) error {
 		CommonStatus: resources.CommonStatus{ObservedGeneration: gen, Phase: resources.TenantReady, Conditions: steps},
 		EverReady:    true, EgressIP: "198.51.100.77",
 		Work: &resources.WorkStatus{Incarnation: spec.Work.Incarnation, Power: "running", SSHHostKeys: []string{line},
-			Software: []resources.SoftwareProgress{{Name: "nodejs", State: resources.SoftwareDone}}}})
+			Software: installed}})
 	e.Deliver(host)
 	e.ReportAccessPoint(host, resources.AccessPointStatus{CommonStatus: resources.CommonStatus{Phase: "Ready"},
 		Accounts: []resources.AccessAccountState{{Tenant: id, State: resources.AccountActive}}})

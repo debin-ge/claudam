@@ -172,6 +172,7 @@
 | `name` | text，主键 | |
 | `revision` | int | `script`、`verify`、`timeout_seconds` 有一样变了就加一 |
 | `description` | text | 给人看的，不下发 |
+| `requires` | jsonb，默认 `[]` | 迁移 18 加。「要先装」的安装项的名字（03 第 4.10 节）。不下发，改它不加修订号 |
 | `script` | text | 明文。安装项里不放密钥 |
 | `verify` | text | |
 | `timeout_seconds` | int | |
@@ -179,7 +180,9 @@
 
 删除就是删行；谁在什么时候改了哪一项看审计。**`software_revisions`**：`name`（主键）、`last_revision`，只增不删，记每个名字用到过的最大修订号；删掉再建同名的一项时从它接着加。
 
-加这两张表和 `tenants.software` 的是同一个迁移，只加表、加列；`nodejs`、`meridian` 两行在这个迁移里插入，以后的迁移不再碰它们。
+加这两张表和 `tenants.software` 的是同一个迁移，只加表、加列；`nodejs`、`meridian` 两行在这个迁移里插入，以后的迁移不再改它们的内容。迁移 18 加 `requires` 这一列，两行都还在时给 `meridian` 填上 `["nodejs"]`。
+
+新建、修改、删除都先取同一把事务级的锁，一次一个：「要先装」的项存不存在、有没有绕回来、删的这一项有没有被要着，要看着整张表才能定。
 
 **`tenant_history`**（只追加）：`tenant_id`、`at`、`from_phase`、`to_phase`、`reason`、`generation`。按 `(tenant_id, id)` 建索引（迁移 10），组历史分页用（03 第 4.9 节）。
 
@@ -364,7 +367,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 
 ### 2.8 归属与 Meridian 密钥（M14）
 
-迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。
+迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。迁移 18 不是用户端的表：`software_items` 加 `requires`（第 2.3 节）。
 
 | 控制面记录 | 数据与约束 |
 |---|---|
@@ -647,3 +650,5 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-25：第 2.5 节 `sessions` 加 `host`（迁移 16，M14-12）：管理界面换名字后，原来名字上的会话全部作废。
 
 2026-12-26：第 2.8 节按 13 的新做法改：绑定、操作记录和连接私钥的表都不要了，换成 `meridian_keys` 一张（迁移 17）；交接的清理去掉 Meridian 一项。第 2.3 节 `service_ports` 每项加 `meridian`、`frozen`、`held`。
+
+2026-12-27：第 2.3 节 `software_items` 加 `requires`（迁移 18，08 第 5.23 条），改安装项由按名字的锁改成一把锁。

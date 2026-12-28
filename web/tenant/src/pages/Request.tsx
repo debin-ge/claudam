@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "../components/ui/button";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Textarea } from "../components/ui/textarea";
 import { Spinner } from "../components/ui/spinner";
+import { installOrder } from "../lib/software";
 import { useSubmit } from "../lib/submit";
 import { cn } from "../lib/utils";
 
@@ -31,7 +32,7 @@ export function ApplyPage({ email, software, onSubmit }: { email: string; softwa
             className="space-y-5"
             onSubmit={(e) => {
               e.preventDefault();
-              void run(() => onSubmit(purpose.trim(), chosen));
+              void run(() => onSubmit(purpose.trim(), installOrder(software, chosen)));
             }}
           >
             <Field className="gap-1.5">

@@ -67,7 +67,8 @@ func TestSoftwareRoutes(t *testing.T) {
 		t.Fatalf("list %d %v", r.code, r.body)
 	}
 	first := items[0].(map[string]any)
-	if first["name"] != "meridian" || first["usedBy"] != 0.0 || first["timeoutSeconds"] != 900.0 {
+	if first["name"] != "meridian" || first["usedBy"] != 0.0 || first["timeoutSeconds"] != 900.0 ||
+		!slices.Equal(first["requires"].([]any), []any{"nodejs"}) {
 		t.Fatalf("first %v", first)
 	}
 	if _, has := first["script"]; has {
@@ -272,5 +273,49 @@ func TestTenantSoftwareRoutes(t *testing.T) {
 	view, err := specView(res.SpecBytes)
 	if err != nil || string(view) != string(res.SpecBytes) {
 		t.Fatalf("plain spec changed: %v", err)
+	}
+}
+
+// requires over the API (03 §4.10): stored without a new revision and
+// audited; a bad one is 400; a required item is not deleted; opening
+// tenants says what the list lacks.
+func TestSoftwareRequiresRoutes(t *testing.T) {
+	x := newSessEnv(t)
+	tok := x.e.Keys.Token
+	const items = "/a" + "pi/v1/software/"
+	body := func(requires string) string { return `{"script":"x","verify":"true","requires":` + requires + `}` }
+
+	r := x.do("PUT", items+"tool", tok, `{"script":"x","verify":"true"}`, nil)
+	if got, ok := r.body["requires"].([]any); r.code != 201 || !ok || len(got) != 0 {
+		t.Fatalf("left out %d %v", r.code, r.body)
+	}
+	r = x.do("PUT", items+"tool", tok, body(`["nodejs"]`), nil)
+	if r.code != 200 || r.body["revision"] != 1.0 || !slices.Equal(r.body["requires"].([]any), []any{"nodejs"}) {
+		t.Fatalf("set %d %v", r.code, r.body)
+	}
+	if n := x.count(`SELECT count(*) FROM audit_log WHERE request_summary->>'name' = 'tool' AND request_summary->'requires' = '["nodejs"]'::jsonb`); n != 1 {
+		t.Fatalf("audited %d times", n)
+	}
+	for _, c := range []struct{ name, requires, detail string }{
+		{"tool", `["nope"]`, "unknown"},
+		{"nodejs", `["meridian"]`, "cycle"},
+		{"tool", `["tool"]`, ""},
+		{"tool", `["nodejs","nodejs"]`, ""},
+	} {
+		r := x.do("PUT", items+c.name, tok, body(c.requires), nil)
+		if d := details(r); r.code != 400 || d["field"] != "requires" || (c.detail != "" && d[c.detail] == nil) {
+			t.Errorf("%s %s: %d %v", c.name, c.requires, r.code, r.body)
+		}
+	}
+	r = x.do("DELETE", items+"nodejs?confirm=nodejs", tok, "", nil)
+	if r.code != 409 || r.reason() != software.ReasonRequiredByOthers || !slices.Equal(details(r)["requiredBy"].([]any), []any{"meridian", "tool"}) {
+		t.Fatalf("delete %d %v", r.code, r.body)
+	}
+	r = x.do("POST", strings.TrimSuffix(items, "software/")+"tenants", tok, `{"count":1,"software":["tool","nodejs"]}`, map[string]string{"Idempotency-Key": "k"})
+	if d := details(r); r.code != 400 || d["field"] != "software" || d["item"] != "tool" || !slices.Equal(d["requires"].([]any), []any{"nodejs"}) {
+		t.Fatalf("open %d %v", r.code, r.body)
+	}
+	if n := x.count(`SELECT count(*) FROM tenants`); n != 0 {
+		t.Fatalf("%d tenants", n)
 	}
 }

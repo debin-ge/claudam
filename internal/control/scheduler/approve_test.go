@@ -187,11 +187,17 @@ func TestApproveChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	untouched()
-	b, err := e.Sched.Approve(e.Ctx, scheduler.Approval{Request: "r1", Software: &[]string{"meridian"}, By: "token"})
+	// Nor is one approved without what it requires.
+	_, err = e.Sched.Approve(e.Ctx, scheduler.Approval{Request: "r1", Software: &[]string{"meridian", "nodejs"}, By: "token"})
+	if re, ok := resources.AsError(err); !ok || re.Code != resources.CodeSchemaInvalidValue || re.Details["item"] != "meridian" {
+		t.Fatal(err)
+	}
+	untouched()
+	b, err := e.Sched.Approve(e.Ctx, scheduler.Approval{Request: "r1", Software: &[]string{"nodejs", "meridian"}, By: "token"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := e.Tenant(b.ID).Software; strings.Join(got, ",") != "meridian" {
+	if got := e.Tenant(b.ID).Software; strings.Join(got, ",") != "nodejs,meridian" {
 		t.Fatalf("installs %v", got)
 	}
 	if r := request(t, e, "r1"); strings.Join(r.Software, ",") != "tool,nodejs" {

@@ -31,7 +31,7 @@ export class Backend {
   sessions: Session[] = sessions;
   announcements: Announcement[] = announcements;
   activity: Activity[] = activity;
-  software: SoftwareItem[] = [...software, { name: "golang", description: "Go，最新版" }];
+  software: SoftwareItem[] = [{ name: "golang", description: "Go，最新版", requires: [] }, ...software];
   /** In the first environment; for another one say so with on(). */
   meridian: Meridian = meridian;
   apiKeys: ApiKey[] = apiKeys;

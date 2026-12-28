@@ -1,9 +1,10 @@
 // The limits of 02 §4.3 as the editor checks them while typing.
 import { describe, expect, it } from "vitest";
-import { badChars, checkItem, checkList, type ItemFields, type ListSums } from "./software";
+import { withRequired } from "./requires";
+import { badChars, checkItem, checkList, lacking, leadsTo, type ItemFields, type ListSums } from "./software";
 
 const fakeFree: ListSums = { count: 16, scriptBytes: 1024, timeoutSeconds: 3600 };
-const ok: ItemFields = { name: "node", description: "", script: "#!/bin/sh\necho hi\n", verify: "node --version", timeoutSeconds: "" };
+const ok: ItemFields = { name: "node", description: "", requires: [], script: "#!/bin/sh\necho hi\n", verify: "node --version", timeoutSeconds: "" };
 
 describe("badChars", () => {
   it("finds characters outside printable ASCII, with line and column", () => {
@@ -67,6 +68,40 @@ describe("checkItem", () => {
 
   it("wants a timeout of 60 to 1800 seconds", () => {
     for (const t of ["59", "1801", "abc", "-1", "6e2"]) expect(checkItem({ ...ok, timeoutSeconds: t }).timeoutSeconds, t).toBeDefined();
+  });
+});
+
+describe("items that require others", () => {
+  const items = [
+    { name: "a", requires: ["b", "c"] },
+    { name: "b", requires: ["d"] },
+    { name: "c", requires: ["d", "gone"] },
+    { name: "d", requires: [] },
+    // Never stored like this (03 §4.10); a page must not hang on it.
+    { name: "x", requires: ["y"] },
+    { name: "y", requires: ["x"] },
+  ];
+
+  it("adds each missing one once, in front", () => {
+    expect(withRequired(items, [], "a")).toEqual(["d", "b", "c", "a"]);
+    expect(withRequired(items, ["c"], "a")).toEqual(["c", "d", "b", "a"]);
+    expect(withRequired(items, ["d"], "d")).toEqual(["d"]);
+    expect(withRequired(items, ["d"], "gone")).toEqual(["d"]);
+    expect(withRequired(items, [], "x")).toEqual(["y", "x"]);
+  });
+
+  it("finds the first item that lacks one", () => {
+    expect(lacking(items, ["d", "b"])).toBeNull();
+    expect(lacking(items, ["b", "d", "a"])).toEqual({ name: "b", requires: ["d"] });
+    expect(lacking(items, ["d", "c"])).toEqual({ name: "c", requires: ["gone"] });
+    expect(lacking(items, ["unknown"])).toBeNull();
+  });
+
+  it("knows what leads where", () => {
+    expect(leadsTo(items, "a", "d")).toBe(true);
+    expect(leadsTo(items, "d", "a")).toBe(false);
+    expect(leadsTo(items, "x", "x")).toBe(true);
+    expect(leadsTo(items, "x", "a")).toBe(false);
   });
 });
 

@@ -12,14 +12,16 @@ import { OpBar, OpError, OpOutcome, useOps, useWriteGate, type Ops } from "../co
 import { TextField } from "../components/form";
 import { Fields, Loaded, None, PageHeader, Section, Time } from "../components/status";
 import { Badge } from "../components/ui/badge";
+import { Checkbox } from "../components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
-import { Field, FieldLabel } from "../components/ui/field";
+import { Field, FieldLabel, FieldLegend, FieldSet } from "../components/ui/field";
 import { Spinner } from "../components/ui/spinner";
 import { Textarea } from "../components/ui/textarea";
 import {
   badChars,
   checkItem,
   DESCRIPTION_MAX,
+  leadsTo,
   SCRIPT_MAX,
   size,
   TIMEOUT_DEFAULT,
@@ -41,7 +43,7 @@ export function SoftwarePage() {
         description="开通或重装时选了的组，交付之前在工作 VM 里以 root 按次序执行脚本，再跑核对命令。脚本是明文，不要放密钥；改了不影响已经有声明的组。"
       />
       <Section title="新建">
-        <CreateItem existing={items.map((i) => i.name)} />
+        <CreateItem items={items} />
       </Section>
       <Section title={list.data ? `安装项 (${items.length})` : "安装项"} description="改和删都要输入安装项的名字确认">
         <OpOutcome ops={ops} />
@@ -52,7 +54,7 @@ export function SoftwarePage() {
             ) : (
               <ul className="divide-y">
                 {items.map((it) => (
-                  <Item key={it.name} it={it} ops={ops} />
+                  <Item key={it.name} it={it} items={items} ops={ops} />
                 ))}
               </ul>
             )
@@ -63,7 +65,7 @@ export function SoftwarePage() {
   );
 }
 
-function Item({ it, ops }: { it: SoftwareItem; ops: Ops }) {
+function Item({ it, items, ops }: { it: SoftwareItem; items: SoftwareItem[]; ops: Ops }) {
   const [shown, setShown] = useState(false);
   const full = useSoftwareItem(it.name, shown);
   return (
@@ -80,6 +82,7 @@ function Item({ it, ops }: { it: SoftwareItem; ops: Ops }) {
         {it.description && <div className="break-words">{it.description}</div>}
         <Fields
           rows={[
+            ...(it.requires.length > 0 ? [["要先装", <span className="font-mono">{it.requires.join("、")}</span>] as [string, ReactNode]] : []),
             ["核对命令", <code className="font-mono text-xs break-all">{it.verify}</code>],
             ["时限", `${it.timeoutSeconds} 秒`],
             [
@@ -115,16 +118,17 @@ function Item({ it, ops }: { it: SoftwareItem; ops: Ops }) {
           </CollapsibleContent>
         </Collapsible>
       </div>
-      <ItemOps it={it} ops={ops} />
+      <ItemOps it={it} items={items} ops={ops} />
     </li>
   );
 }
 
-const empty: ItemFields = { name: "", description: "", script: "", verify: "", timeoutSeconds: "" };
+const empty: ItemFields = { name: "", description: "", requires: [], script: "", verify: "", timeoutSeconds: "" };
 
 const fromFull = (f: SoftwareItemFull): ItemFields => ({
   name: f.name,
   description: f.description,
+  requires: f.requires,
   script: f.script,
   verify: f.verify,
   timeoutSeconds: String(f.timeoutSeconds),
@@ -132,6 +136,7 @@ const fromFull = (f: SoftwareItemFull): ItemFields => ({
 
 const body = (f: ItemFields) => ({
   ...(f.description !== "" && { description: f.description }),
+  ...(f.requires.length > 0 && { requires: f.requires }),
   script: f.script,
   verify: f.verify,
   ...(f.timeoutSeconds.trim() !== "" && { timeoutSeconds: Number(f.timeoutSeconds.trim()) }),
@@ -147,11 +152,11 @@ const plaintext = (
   <li className="text-warning-text">脚本是明文：存在控制面，抄进组的声明、备份和工作 VM 里的文件，只读的会话也看得到。不要放密钥（claudam-control 认出常见的密钥写法会拒收）</li>
 );
 
-function CreateItem({ existing }: { existing: string[] }) {
+function CreateItem({ items }: { items: SoftwareItem[] }) {
   const gate = useWriteGate();
   const ops = useOps();
   const [f, setF] = useState<ItemFields>(empty);
-  const taken = existing.includes(f.name) ? `已经有 ${f.name}：要改它，在下面的列表里点「修改安装项」` : null;
+  const taken = items.some((i) => i.name === f.name) ? `已经有 ${f.name}：要改它，在下面的列表里点「修改安装项」` : null;
   return (
     <div>
       <OpBar gate={gate}>
@@ -176,7 +181,7 @@ function CreateItem({ existing }: { existing: string[] }) {
           }
           run={async () => ({ kind: "done", body: <Saved a={await putSoftware(f.name, body(f))} before={null} /> })}
         >
-          <Editor f={f} onChange={setF} />
+          <Editor f={f} items={items} onChange={setF} />
         </ConfirmOp>
       </OpBar>
       <OpOutcome ops={ops} />
@@ -184,10 +189,11 @@ function CreateItem({ existing }: { existing: string[] }) {
   );
 }
 
-function ItemOps({ it, ops }: { it: SoftwareItem; ops: Ops }) {
+function ItemOps({ it, items, ops }: { it: SoftwareItem; items: SoftwareItem[]; ops: Ops }) {
   const gate = useWriteGate();
   const full = useSoftwareItem(it.name, false);
   const [f, setF] = useState<ItemFields | null>(null);
+  const requiredBy = items.filter((i) => i.requires.includes(it.name)).map((i) => i.name);
   return (
     <OpBar gate={gate} inline className="md:max-w-sm">
       <ConfirmOp
@@ -209,18 +215,18 @@ function ItemOps({ it, ops }: { it: SoftwareItem; ops: Ops }) {
         invalid={f === null ? "正在取现在的脚本" : firstProblem(f)}
         consequences={
           <ul className="list-disc pl-5">
-            <li>脚本、核对命令或时限变了，修订号加一（现在第 {it.revision} 版）；只改说明不加</li>
+            <li>脚本、核对命令或时限变了，修订号加一（现在第 {it.revision} 版）；只改说明或要先装的项不加</li>
             <li>
               改了不影响已经有声明的组：它们的声明里是改之前的内容（{it.usedBy} 组选着）。要让一组用新内容，在组详情里改它的安装项（还没装完的组下一次做这一步时用到），或重装它的工作 VM
             </li>
-            <li>还没调度的组，调度时抄进去的是新内容</li>
+            <li>还没调度的组，调度时抄进去的是新内容；加了要先装的项，而那一组没选它的，调度不了，要在组详情里补上</li>
             {plaintext}
           </ul>
         }
         run={async () => ({ kind: "done", body: <Saved a={await putSoftware(it.name, body(f!))} before={it.revision} /> })}
       >
         {f !== null ? (
-          <Editor f={f} onChange={setF} nameFixed />
+          <Editor f={f} items={items} onChange={setF} nameFixed />
         ) : full.isError ? (
           <OpError error={full.error} />
         ) : (
@@ -237,6 +243,8 @@ function ItemOps({ it, ops }: { it: SoftwareItem; ops: Ops }) {
         api="DELETE /api/v1/software/{name}"
         name={it.name}
         what="安装项的名字"
+        disabled={requiredBy.length > 0}
+        title={`${requiredBy.join("、")} 要先装它：先在那里去掉`}
         consequences={
           <ul className="list-disc pl-5">
             <li>已经有声明的组不受影响：它们的声明里有这一项的内容，照样装</li>
@@ -266,7 +274,7 @@ function Saved({ a, before }: { a: SoftwareAnswer; before: number | null }) {
           ? `已存 ${a.name}，第 ${a.revision} 版`
           : a.revision !== before
             ? `已改 ${a.name}，现在第 ${a.revision} 版`
-            : `已存 ${a.name}，修订号没变（第 ${a.revision} 版）：只改了说明，或者内容和原来一样`}
+            : `已存 ${a.name}，修订号没变（第 ${a.revision} 版）：只改了说明或要先装的项，或者内容和原来一样`}
       </p>
       <p className="text-muted-foreground">
         脚本 {size(a.scriptBytes)} · SHA-256 <code className="break-all">{a.scriptSha256}</code> · 时限 {a.timeoutSeconds} 秒 · {a.usedBy} 组选着
@@ -284,10 +292,39 @@ function Hint({ children, bad }: { children: ReactNode; bad?: string }) {
   );
 }
 
+/** The items this one needs in front of it. One that needs this one itself cannot be ticked: the two would wait for each other. */
+function Requires({ f, items, onChange }: { f: ItemFields; items: SoftwareItem[]; onChange: (names: string[]) => void }) {
+  const others = items.filter((i) => i.name !== f.name);
+  if (others.length === 0) return null;
+  return (
+    <FieldSet className="gap-1.5" aria-label="要先装">
+      <FieldLegend variant="label" className="mb-0">
+        要先装（可不选）
+      </FieldLegend>
+      <ul className="space-y-1 text-sm">
+        {others.map((i) => {
+          const on = f.requires.includes(i.name);
+          const back = !on && leadsTo(items, i.name, f.name);
+          return (
+            <li key={i.name} className="flex flex-wrap items-center gap-x-2">
+              <label className="flex items-center gap-2">
+                <Checkbox checked={on} disabled={back} onCheckedChange={() => onChange(on ? f.requires.filter((n) => n !== i.name) : [...f.requires, i.name])} />
+                <span className="font-mono">{i.name}</span>
+              </label>
+              {back && <span className="text-xs text-muted-foreground">它要先装 {f.name}，不能反过来</span>}
+            </li>
+          );
+        })}
+      </ul>
+      <Hint>脚本要用到它们装的东西就勾上。选这一项时一起选上、排在前面；缺了的，claudam-control 不收</Hint>
+    </FieldSet>
+  );
+}
+
 /** The fields of an item; what 02 §4.3 does not take is marked as typed. */
-function Editor({ f, onChange, nameFixed = false }: { f: ItemFields; onChange: (f: ItemFields) => void; nameFixed?: boolean }) {
+function Editor({ f, items, onChange, nameFixed = false }: { f: ItemFields; items: SoftwareItem[]; onChange: (f: ItemFields) => void; nameFixed?: boolean }) {
   const p = checkItem(f);
-  const set = (k: keyof ItemFields) => (v: string) => onChange({ ...f, [k]: v });
+  const set = (k: Exclude<keyof ItemFields, "requires">) => (v: string) => onChange({ ...f, [k]: v });
   const chars = badChars(f.script, true);
   const scriptBytes = utf8Bytes(f.script);
   const scriptId = useId();
@@ -317,6 +354,7 @@ function Editor({ f, onChange, nameFixed = false }: { f: ItemFields; onChange: (
           </Hint>
         }
       />
+      <Requires f={f} items={items} onChange={(requires) => onChange({ ...f, requires })} />
       <Field className="gap-1.5">
         <FieldLabel htmlFor={scriptId}>脚本</FieldLabel>
         <Textarea

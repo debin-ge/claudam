@@ -365,7 +365,7 @@ status:
 - **没有安装项时不写这个字段。** 控制面不发空列表，agent 收到空列表按 `SchemaInvalidValue` 拒收。这样不带安装项的组，声明的字节和加这个字段之前完全一样，旧版本的 agent 照收。它是第 1.2 节「下发的 `spec` 里每个字段都有值」的一处例外，缺省的含义是不装。
 - **仅创建时**，和密码哈希、平台公钥一样：改了被采纳，不触发任何动作，不让任何一步重做。`WorkSoftwareInstalled` 还没做完的组，下一次做的时候用新值；做完了的，下一次代次加一才用到。
 - **它不是任何步骤的输入**（第 5 节）。写成输入的话，改列表会让交付过的组重做这一步，那就要进交付过的 VM。
-- 安装的先后就是列表里的次序，不做依赖解析。
+- 安装的先后就是列表里的次序。一项依赖别的项时，在安装项上写「要先装」（`requires`，03 第 4.10 节）；它只存在控制面，不下发，不算进修订号。控制面收下一份列表时核对：每一项「要先装」的项都在列表里、都排在它前面，不对就拒收，**不替你补、不替你改次序**（补和排是页面做的）。agent 不知道有这回事，只按次序装（08 第 5.23 条）。
 - 校验写在 `internal/resources`，控制面和 agent 用同一份。带这个字段的 `Tenant` 要求 agent 的结构修订号不低于 3（01 第 7.6 节）。
 - **脚本不是密钥**：它在声明、历史、备份和 VM 里的文件里都是明文，所以安装项里不能放密钥（08 第 5.16 条）。agent 的日志、事件、审计只记名字、修订号和脚本的 SHA-256，不记内容。控制面收下安装项时按几种常见的密钥写法拒收（03 第 4.10 节），那只是提醒。
 
@@ -618,6 +618,8 @@ claudam-control 对你的接口另有三个错误码：`ReadOnly`（代际号对
 | `AgentTooOld` | 宿主机的 agent 结构修订号不到 7，或升级还没确认 | 先升级 agent |
 | `GatewayTemplateTooOld` | 这一组的网关克隆自配方 4 以前的模板；`details.template` 写明是哪个 | 先用新模板重建网关 |
 | `PlainHttpUnavailable` | 这次有端口把 `plainHttp` 改成真（或新开就带着它），而宿主机没放行 80 | 先开 80（09 第 15 节），或者改回只收 HTTPS |
+
+删除安装项被挡时是 409 `Conflict`，`details.reason` 为 `RequiredByOthers`：别的安装项还写着「要先装」它，名字列在 `details.requiredBy`（03 第 4.10 节）。
 
 Meridian 端口另有两个（M14，03 第 4.6 节）：`MeridianPort`，想把标了的端口改回普通端口；`NoMeridianPort`，这一组没有标成 Meridian 的端口，停不了也恢复不了。
 
@@ -999,3 +1001,5 @@ status:
 2026-12-25：第 8 节写明 `CP_MAIL_FAILED`、`CP_MAIL_LIMIT_REACHED` 的 `details`（M14-05）。
 
 2026-12-26：第 7.4 节按 13 的新做法改 Meridian 的原因码：加 `KeyLimitReached`、`MeridianPort`、`NoMeridianPort`，去掉 `SubscriptionUnavailable`、`OperationPending` 和密钥版本的 412、422；第 9 节改时间参数。
+
+2026-12-27：第 4.3 节：安装项之间可以写「要先装」（`requires`，08 第 5.23 条），控制面核列表里有没有、在不在前面；声明的字段不变，agent 不用改。第 7.4 节加 `RequiredByOthers`。

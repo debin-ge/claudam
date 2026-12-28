@@ -253,12 +253,22 @@ test("from the request to the environment, without touching the page", async ({ 
   });
   await page.goto("/environments");
   await page.getByLabel("用来做什么").fill("  给一个小网站做构建和测试 ");
-  await page.getByRole("checkbox", { name: /golang/ }).click();
-  await page.getByRole("checkbox", { name: /nodejs/ }).click();
+  await page.getByRole("checkbox", { name: /^meridian/ }).click();
+  // What it needs comes along and stays while it is wanted.
+  const nodejs = page.getByRole("checkbox", { name: /^nodejs/ });
+  await expect(nodejs).toBeChecked();
+  await expect(nodejs).toBeDisabled();
+  await expect(page.getByText("meridian 要用它，会一起装")).toBeVisible();
+  await looksRight(page);
+  await page.getByRole("checkbox", { name: /^meridian/ }).click();
+  await expect(nodejs).not.toBeChecked();
+  await expect(nodejs).toBeEnabled();
+  await page.getByRole("checkbox", { name: /^meridian/ }).click();
+  await page.getByRole("checkbox", { name: /^golang/ }).click();
   await page.getByRole("button", { name: "提交申请" }).click();
   await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
-  // In the order of the list, not of the clicks.
-  expect(api.changes).toEqual(['POST /requests {"purpose":"给一个小网站做构建和测试","software":["nodejs","golang"]}']);
+  // In the order of the list, not of the clicks, but nodejs in front of the meridian that needs it.
+  expect(api.changes).toEqual(['POST /requests {"purpose":"给一个小网站做构建和测试","software":["golang","nodejs","meridian"]}']);
   await looksRight(page);
 
   api.requests = [approved];

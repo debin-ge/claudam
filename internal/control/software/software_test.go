@@ -112,6 +112,10 @@ func TestValidate(t *testing.T) {
 		{"tool", software.Input{Description: strings.Repeat("中", 67), Script: "x", Verify: "true"}, "description"},
 		{"tool", software.Input{Description: "a\nb", Script: "x", Verify: "true"}, "description"},
 		{"tool", software.Input{Description: "\xff", Script: "x", Verify: "true"}, "description"},
+		{"tool", software.Input{Requires: []string{"Node"}, Script: "x", Verify: "true"}, "requires"},
+		{"tool", software.Input{Requires: []string{"tool"}, Script: "x", Verify: "true"}, "requires"},
+		{"tool", software.Input{Requires: []string{"a", "b", "a"}, Script: "x", Verify: "true"}, "requires"},
+		{"tool", software.Input{Requires: strings.Split("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p", ","), Script: "x", Verify: "true"}, "requires"},
 	}
 	for i, c := range cases {
 		_, err := software.Validate(c.name, c.in)
@@ -231,10 +235,17 @@ func TestConcurrentCreate(t *testing.T) {
 // list as a whole with the items' current content; an empty list is nil.
 func TestResolve(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
-	got, err := software.Resolve(e.Ctx, e.DB.Pool, "software", []string{"meridian", "nodejs"})
-	if err != nil || len(got) != 2 || got[0].Name != "meridian" || got[1].Name != "nodejs" || got[1].TimeoutSeconds != 600 ||
-		got[0].TimeoutSeconds != 900 || got[1].Revision != 1 || !strings.HasPrefix(got[1].Script, "set -eu\n") {
+	got, err := software.Resolve(e.Ctx, e.DB.Pool, "software", []string{"nodejs", "meridian"})
+	if err != nil || len(got) != 2 || got[0].Name != "nodejs" || got[1].Name != "meridian" || got[0].TimeoutSeconds != 600 ||
+		got[1].TimeoutSeconds != 900 || got[0].Revision != 1 || !strings.HasPrefix(got[0].Script, "set -eu\n") {
 		t.Fatalf("%v %+v", err, got)
+	}
+	put(t, e, "alone", software.Input{Script: "x", Verify: "true"})
+	if got, err := software.Resolve(e.Ctx, e.DB.Pool, "software", []string{"nodejs", "alone", "meridian"}); err != nil || got[1].Name != "alone" {
+		t.Fatalf("not next to each other: %v %+v", err, got)
+	}
+	if got, err := software.Resolve(e.Ctx, e.DB.Pool, "software", []string{"nodejs", "alone"}); err != nil || got[1].Name != "alone" {
+		t.Fatalf("the other way round than by name: %v %+v", err, got)
 	}
 	if got, err := software.Resolve(e.Ctx, e.DB.Pool, "software", []string{}); err != nil || got != nil {
 		t.Fatalf("empty %v %v", err, got)
@@ -292,5 +303,158 @@ func TestUsedBy(t *testing.T) {
 	it, n, err := software.Get(e.Ctx, e.DB.Pool, "nodejs")
 	if err != nil || n != 2 || it.View(n, true).Script == nil {
 		t.Fatalf("%v %d", err, n)
+	}
+}
+
+func tryPut(e *ctltest.Env, name string, in software.Input) error {
+	return e.DB.Tx(context.Background(), func(tx pgx.Tx) error {
+		_, _, err := software.Put(context.Background(), tx, name, in)
+		return err
+	})
+}
+
+func tryDelete(e *ctltest.Env, name string) error {
+	return e.DB.Tx(e.Ctx, func(tx pgx.Tx) error {
+		_, _, err := software.Delete(e.Ctx, tx, name)
+		return err
+	})
+}
+
+// An item that requires others is taken only after all of them, wherever
+// they are; the refusal names the item and what is missing in front of it.
+func TestResolveRequires(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	in := func(requires ...string) software.Input {
+		return software.Input{Requires: requires, Script: "x", Verify: "true"}
+	}
+	put(t, e, "a", in())
+	put(t, e, "b", in("a"))
+	put(t, e, "c", in("nodejs", "b"))
+	for _, c := range []struct{ list, item, late string }{
+		{"meridian", "meridian", "nodejs"},
+		{"meridian,nodejs", "meridian", "nodejs"},
+		{"nodejs,meridian", "", ""},
+		{"c", "c", "nodejs,b"},
+		{"b,nodejs,c", "b", "a"},
+		{"a,b,c", "c", "nodejs"},
+		{"nodejs,c,a,b", "c", "b"},
+		{"a,nodejs,b,meridian,c", "", ""},
+		{"a", "", ""},
+	} {
+		got, err := software.Resolve(e.Ctx, e.DB.Pool, "software", strings.Split(c.list, ","))
+		if c.item == "" {
+			if err != nil || len(got) != strings.Count(c.list, ",")+1 {
+				t.Errorf("%s: %v %v", c.list, err, got)
+			}
+			continue
+		}
+		f, d := field(t, err)
+		if late, _ := d["requires"].([]string); f != "software" || d["item"] != c.item || strings.Join(late, ",") != c.late {
+			t.Errorf("%s: %v %v", c.list, err, d)
+		}
+	}
+	// A deleted item is the first thing said about a list.
+	_, err := software.Resolve(e.Ctx, e.DB.Pool, "software", []string{"meridian", "gone"})
+	if _, d := field(t, err); d["unknown"] == nil || d["item"] != nil {
+		t.Errorf("%v %v", err, d)
+	}
+}
+
+// What an item requires: kept as given and without a new revision, only
+// items there are, never in a circle; an item others require is not deleted.
+func TestRequires(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	in := func(requires ...string) software.Input {
+		return software.Input{Requires: requires, Script: "x", Verify: "true"}
+	}
+	if it, ch := put(t, e, "a", in()); ch != software.Created || it.Requires == nil || len(it.Requires) != 0 {
+		t.Fatalf("%s %+v", ch, it)
+	}
+	put(t, e, "b", in("a"))
+	it, ch := put(t, e, "c", in("nodejs", "b"))
+	if ch != software.Created || strings.Join(it.Requires, ",") != "nodejs,b" {
+		t.Fatalf("%s %+v", ch, it)
+	}
+	if it, ch = put(t, e, "c", in("nodejs", "b")); ch != software.Unchanged || it.Revision != 1 {
+		t.Fatalf("same: %s %+v", ch, it)
+	}
+	if it, ch = put(t, e, "c", in("b")); ch != software.Described || it.Revision != 1 || strings.Join(it.Requires, ",") != "b" {
+		t.Fatalf("requires alone: %s %+v", ch, it)
+	}
+	changed := in("b", "nodejs")
+	changed.Script = "y"
+	if it, ch = put(t, e, "c", changed); ch != software.Revised || it.Revision != 2 || strings.Join(it.Requires, ",") != "b,nodejs" {
+		t.Fatalf("with a new script: %s %+v", ch, it)
+	}
+	if got, _, err := software.Get(e.Ctx, e.DB.Pool, "c"); err != nil || strings.Join(got.View(0, false).Requires, ",") != "b,nodejs" {
+		t.Fatalf("%v %+v", err, got)
+	}
+
+	f, d := field(t, tryPut(e, "d", in("a", "nope", "gone")))
+	if f != "requires" || strings.Join(d["unknown"].([]string), ",") != "nope,gone" {
+		t.Fatalf("unknown: %s %v", f, d)
+	}
+	for name, c := range map[string]struct{ requires, cycle string }{
+		"a":      {"c", "a,c,b,a"},
+		"b":      {"nodejs,c", "b,c,b"},
+		"nodejs": {"c", "nodejs,c,nodejs"},
+	} {
+		f, d := field(t, tryPut(e, name, in(strings.Split(c.requires, ",")...)))
+		if cycle, _ := d["cycle"].([]string); f != "requires" || strings.Join(cycle, ",") != c.cycle {
+			t.Errorf("%s: %s %v", name, f, d)
+		}
+	}
+	if got, _, err := software.Get(e.Ctx, e.DB.Pool, "a"); err != nil || len(got.Requires) != 0 {
+		t.Fatalf("a refused change was kept: %v %+v", err, got)
+	}
+
+	put(t, e, "b2", in("a"))
+	err := tryDelete(e, "a")
+	re, ok := resources.AsError(err)
+	if !ok || re.Code != resources.CodeConflict || re.Details["reason"] != software.ReasonRequiredByOthers ||
+		strings.Join(re.Details["requiredBy"].([]string), ",") != "b,b2" {
+		t.Fatalf("delete a required item: %v", err)
+	}
+	for _, name := range []string{"c", "b", "b2", "a", "never-there"} {
+		if err := tryDelete(e, name); err != nil {
+			t.Fatalf("delete %s: %v", name, err)
+		}
+	}
+}
+
+// Two changes that together make a circle, or that delete an item while
+// another comes to require it: one of them is refused.
+func TestConcurrentRequires(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	in := func(requires ...string) software.Input {
+		return software.Input{Requires: requires, Script: "x", Verify: "true"}
+	}
+	for i := range 10 {
+		put(t, e, "a", in())
+		put(t, e, "b", in())
+		race := []func() error{
+			func() error { return tryPut(e, "a", in("b")) },
+			func() error { return tryPut(e, "b", in("a")) },
+		}
+		if i%2 == 1 {
+			race[1] = func() error { return tryDelete(e, "b") }
+		}
+		errc := make(chan error, 2)
+		for _, f := range race {
+			go func() { errc <- f() }()
+		}
+		refused := 0
+		for range race {
+			if err := <-errc; err != nil {
+				if _, ok := resources.AsError(err); !ok {
+					t.Fatal(err)
+				}
+				refused++
+			}
+		}
+		if refused != 1 {
+			t.Fatalf("round %d: %d refused", i, refused)
+		}
+		put(t, e, "a", in())
 	}
 }

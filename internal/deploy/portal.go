@@ -81,7 +81,8 @@ var errNotInstalled = errors.New("nothing is installed on the host (/opt/claudam
 
 // PortalOn opens the user portal on the main domain (09 §16.3 step 2), or
 // changes the address its pages show. When it does not come up, the main
-// domain goes back to "not open", unless it was open before this run.
+// domain goes back to "not open", unless it was open before this run. A
+// closed portal is not opened while registration is open to everybody.
 func (d *Deployer) PortalOn(ctx context.Context) error {
 	version := d.currentVersion()
 	if version == "" {
@@ -102,6 +103,18 @@ func (d *Deployer) PortalOn(ctx context.Context) error {
 		return err
 	}
 	d.printf("  = %s\n", orNone(before.site))
+	if !before.open() {
+		// The switch can be on while the portal is closed. Opening it then
+		// would let everybody in before the restricted trial.
+		reg, err := api.registration(ctx)
+		if err != nil {
+			return err
+		}
+		if reg.Open {
+			return errors.New("registration is open to everybody: pause it in the web admin first; nothing was changed (09 §16.3)")
+		}
+		d.printf("  = registration: %s\n", reg)
+	}
 
 	since := time.Now()
 	err = func() error {

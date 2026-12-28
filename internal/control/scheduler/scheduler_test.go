@@ -274,8 +274,8 @@ func TestSoftwareCopiedIn(t *testing.T) {
 	}
 }
 
-// Unknown names, repeats and malformed names are refused before anything
-// is written.
+// Unknown names, repeats, malformed names and an item without the one it
+// requires in front of it are refused before anything is written.
 func TestSoftwareRequestChecked(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	e.AddHost("metal-a", 1, big)
@@ -285,7 +285,7 @@ func TestSoftwareRequestChecked(t *testing.T) {
 	if !ok || re.Code != resources.CodeSchemaInvalidValue || strings.Join(re.Details["unknown"].([]string), ",") != "nope" {
 		t.Fatalf("%v", err)
 	}
-	for _, list := range [][]string{{"nodejs", "nodejs"}, {"Node"}} {
+	for _, list := range [][]string{{"nodejs", "nodejs"}, {"Node"}, {"meridian"}, {"meridian", "nodejs"}} {
 		if _, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-bad2", Count: 1, Software: list}); err == nil {
 			t.Fatalf("%v accepted", list)
 		}
@@ -534,4 +534,54 @@ func TestSoftwareOverLimitWhileWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.WantPhase(id, tenants.Scheduled, "")
+}
+
+// While a tenant waits, an item it chose comes to require another one that
+// is not in its list: SoftwareInvalid until the list is put right; nothing
+// is added to it (03 §3.2).
+func TestSoftwareRequiresWhileWaiting(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	put := func(name string, requires ...string) {
+		t.Helper()
+		if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error {
+			_, _, err := software.Put(e.Ctx, tx, name, software.Input{Requires: requires, Script: "true\n", Verify: "true"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("a1")
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-q", Count: 1, Software: []string{"a1"}})
+	if err != nil || r.Unschedulable != 1 {
+		t.Fatalf("%v %+v", err, r)
+	}
+	id := r.Tenants[0].ID
+	put("a1", "nodejs")
+	e.AddHost("metal-a", 1, big)
+	e.AddProxies(10, 2)
+	if err := e.Sched.Reschedule(e.Ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.WantPhase(id, tenants.Unschedulable, tenants.ReasonSoftwareInvalid)
+	if got := e.Tenant(id).Software; strings.Join(got, ",") != "a1" {
+		t.Fatalf("list changed %v", got)
+	}
+	if _, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: &[]string{"nodejs", "a1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Sched.Reschedule(e.Ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.WantPhase(id, tenants.Scheduled, "")
+	if sw := e.Spec(id).Work.Software; len(sw) != 2 || sw[0].Name != "nodejs" || sw[1].Name != "a1" || sw[1].Revision != 1 {
+		t.Fatalf("declared %+v", sw)
+	}
+	// What an item requires is the control plane's: not in the declaration.
+	var raw []byte
+	if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT spec_bytes FROM resources WHERE kind = 'Tenant' AND name = $1`, id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "requires") {
+		t.Fatalf("the declaration says what an item requires: %s", raw)
+	}
 }

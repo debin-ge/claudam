@@ -61,11 +61,12 @@ describe("OpenTenants with install items", () => {
     expect(posts(sent)[0]!.body).toEqual({ count: 1 });
   });
 
-  it("sends the chosen items in the order set", async () => {
+  it("sends the chosen items in their order, with what they require in front", async () => {
     const sent = serve("followUp");
     form();
     fireEvent.click(await screen.findByRole("checkbox", { name: "meridian" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "node" }));
+    fireEvent.click(screen.getByRole("button", { name: "node 往后" }));
+    expect(open()).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("button", { name: "node 往前" }));
     fireEvent.click(open());
     await waitFor(() => expect(posts(sent)).toHaveLength(1));

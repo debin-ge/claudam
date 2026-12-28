@@ -15,7 +15,9 @@ test("from registering to leaving", async ({ page }) => {
   const email = address("someone");
   await register(page, email);
   await page.getByLabel("用来做什么").fill("给一个小网站做构建和测试");
-  await page.getByRole("checkbox", { name: /^nodejs/ }).click();
+  // Ticked alone; nodejs comes with it (08 §5.23).
+  await page.getByRole("checkbox", { name: /^meridian/ }).click();
+  await expect(page.getByRole("checkbox", { name: /^nodejs/ })).toBeChecked();
   await page.getByRole("button", { name: "提交申请" }).click();
   await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
 
@@ -35,6 +37,7 @@ test("from registering to leaving", async ({ page }) => {
   await lab.deliver(id);
   await expect(page.getByRole("heading", { name: id })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("ssh -i").first()).toBeVisible();
+  await expect(main(page)).toContainText("nodejs、meridian");
   const ready = await lab.mail(email, "准备好了");
   expect(ready).toContain(id);
   expect(ready).not.toContain("ssh");

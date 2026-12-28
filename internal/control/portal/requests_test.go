@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,15 @@ func TestRequests(t *testing.T) {
 	if len(items) == 0 || !slices.ContainsFunc(items, func(i map[string]any) bool { return i["name"] == "nodejs" && i["description"] != "" }) {
 		t.Fatalf("%v", items)
 	}
+	for _, i := range items {
+		want := "[]"
+		if i["name"] == "meridian" {
+			want = "[nodejs]"
+		}
+		if got := fmt.Sprint(i["requires"]); got != want || len(i) != 3 {
+			t.Fatalf("%v", i)
+		}
+	}
 
 	for name, c := range map[string]struct {
 		body  map[string]any
@@ -39,6 +49,8 @@ func TestRequests(t *testing.T) {
 		"no software":     {map[string]any{"purpose": "p"}, "software"},
 		"unknown item":    {map[string]any{"purpose": "p", "software": []string{"nope"}}, "software"},
 		"item twice":      {map[string]any{"purpose": "p", "software": []string{"nodejs", "nodejs"}}, "software"},
+		"item alone":      {map[string]any{"purpose": "p", "software": []string{"meridian"}}, "software"},
+		"wrong way round": {map[string]any{"purpose": "p", "software": []string{"meridian", "nodejs"}}, "software"},
 		"something else":  {map[string]any{"purpose": "p", "software": []string{}, "user": other.ID}, "user"},
 		"not a text":      {map[string]any{"purpose": 7, "software": []string{}}, "purpose"},
 		"items as a text": {map[string]any{"purpose": "p", "software": "nodejs"}, "software"},
@@ -91,7 +103,7 @@ func TestRequests(t *testing.T) {
 	if n := x.count(`SELECT count(*) FROM events WHERE code = 'CP_ENVIRONMENT_REQUESTED' AND details->>'user' = $1`, u.ID); n != 2 {
 		t.Fatalf("%d events", n)
 	}
-	for result, want := range map[string]int{"submitted": 2, "refused": 3, "withdrawn": 1, "invalid": 10} {
+	for result, want := range map[string]int{"submitted": 2, "refused": 3, "withdrawn": 1, "invalid": 12} {
 		if n := x.count(`SELECT count(*) FROM audit_log WHERE actor = $1 AND request_summary->>'result' = $2`, pg.Actor(u.ID), result); n != want {
 			t.Errorf("%d audit records %q, want %d", n, result, want)
 		}

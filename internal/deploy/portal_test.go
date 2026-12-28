@@ -86,6 +86,8 @@ func TestPortalOnOffPilot(t *testing.T) {
 		starts    int
 	}{
 		{name: "opens", host: portalHost{site: "closed"}, run: on, site: "portal", starts: 1},
+		{name: "registration is open to everybody", host: portalHost{site: "closed", dbOpen: true}, run: on, err: "pause it", site: "closed"},
+		{name: "open already, and so is registration", host: portalHost{site: "portal", dbOpen: true}, run: on, site: "portal", starts: 1},
 		{name: "no contact address", host: portalHost{site: "closed"}, noContact: true, run: on, err: "USER_CONTACT", site: "closed"},
 		{name: "refused on the host", host: portalHost{site: "closed", refuse: true}, run: on, err: "exit", site: "closed"},
 		{name: "does not come up", host: portalHost{site: "closed", notUp: true}, run: on, err: `says "not open" again`, site: "closed", starts: 2},

@@ -814,6 +814,8 @@ export interface components {
         SoftwareItem: {
             name: string;
             description: string;
+            /** @description Items a request must have in front of this one. */
+            requires: string[];
         };
         EnvironmentRequest: {
             id: string;
@@ -1580,7 +1582,7 @@ export interface operations {
                 "application/json": {
                     /** @description What it is for. */
                     purpose: string;
-                    /** @description Names from GET /software in install order; may be empty. */
+                    /** @description Names from GET /software in install order, each after the ones it requires; may be empty. */
                     software: string[];
                 };
             };

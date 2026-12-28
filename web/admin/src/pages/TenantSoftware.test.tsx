@@ -85,15 +85,18 @@ describe("TenantSoftware", () => {
     expect(container.querySelector("script, img")).toBeNull();
   });
 
-  it("a delivered tenant: the new list waits for the next reset, and is sent in its order", async () => {
+  it("a delivered tenant: the new list waits for the next reset, and is sent only with what its items require", async () => {
     const sent = serve();
     show(tenant("aB3xQ9"));
     fireEvent.click(screen.getByRole("button", { name: "改安装项" }));
     expect(screen.getByText(/要到下次重装工作 VM 才用到/)).toBeTruthy();
     await screen.findByTestId("software-sums");
     fireEvent.click(screen.getByRole("button", { name: "node 往后" }));
+    expect(screen.getByText("meridian 要先装 node：选上，排到它前面")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "存安装项" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "meridian" }));
     fireEvent.click(screen.getByRole("button", { name: "存安装项" }));
-    await waitFor(() => expect(writes(sent)).toEqual([{ method: "PATCH", url: "/api/v1/tenants/aB3xQ9", body: { software: ["meridian", "node"] } }]));
+    await waitFor(() => expect(writes(sent)).toEqual([{ method: "PATCH", url: "/api/v1/tenants/aB3xQ9", body: { software: ["node"] } }]));
     expect(await screen.findByTestId("follow-generation")).toBeTruthy();
   });
 

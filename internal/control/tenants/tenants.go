@@ -59,8 +59,9 @@ const (
 	// ReasonAgentTooOld: a tenant with install items found no host whose
 	// agent is at schema revision 3 with its upgrade confirmed (03 §3.2).
 	ReasonAgentTooOld = "AgentTooOld"
-	// ReasonSoftwareInvalid: an item the tenant chose was deleted, or the
-	// list is now over the limits of 02 §4.3, while it waited (03 §3.2).
+	// ReasonSoftwareInvalid: while the tenant waited, its list went over the
+	// limits of 02 §4.3 or came to lack an item another one requires in
+	// front of it (03 §3.2).
 	ReasonSoftwareInvalid    = "SoftwareInvalid"
 	ReasonProxySwapLimit     = "ProxySwapLimit"
 	ReasonProxySwapSuspended = "ProxySwapSuspended"

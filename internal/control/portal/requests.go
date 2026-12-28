@@ -34,12 +34,13 @@ const (
 )
 
 type softwareJSON struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Requires    []string `json:"requires"`
 }
 
-// listSoftware shows names and descriptions only: scripts are the
-// operator's.
+// listSoftware shows names, descriptions and what has to come first; the
+// scripts are the operator's.
 func (s *Server) listSoftware(c *call) error {
 	list, err := software.List(c.ctx(), s.DB.Pool)
 	if err != nil {
@@ -47,7 +48,7 @@ func (s *Server) listSoftware(c *call) error {
 	}
 	out := make([]softwareJSON, 0, len(list))
 	for _, x := range list {
-		out = append(out, softwareJSON{Name: x.Name, Description: x.Description})
+		out = append(out, softwareJSON{Name: x.Name, Description: x.Description, Requires: x.Requires})
 	}
 	return c.ok(map[string]any{"items": out})
 }
@@ -107,7 +108,7 @@ func (s *Server) submitRequest(c *call) error {
 	}
 	if _, err := software.Resolve(c.ctx(), s.DB.Pool, "software", req.Software); err != nil {
 		if _, bad := resources.AsError(err); bad {
-			return invalid("software", "software must name items of the catalogue, each once")
+			return invalid("software", "software must name items of the catalogue, each once and after the ones it requires")
 		}
 		return err
 	}

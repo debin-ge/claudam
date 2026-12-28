@@ -57,6 +57,8 @@ describe("SoftwarePage", () => {
     expect(node.textContent).toContain("node --version && npm --version");
     expect(node.textContent).toMatch(/SHA-256 [0-9a-f]{64}/);
     expect((await item("meridian")).textContent).toContain(hostile);
+    expect((await item("meridian")).textContent).toContain("要先装node");
+    expect(node.textContent).not.toContain("要先装");
     expect(container.querySelector("script, img")).toBeNull();
     expect(sent.some((s) => s.url === "/api/v1/software/node")).toBe(false);
 
@@ -120,6 +122,40 @@ describe("SoftwarePage", () => {
     expect(put.url).toBe("/api/v1/software/node");
     expect(put.body).toMatchObject({ verify: "node -v", timeoutSeconds: 600, description: "Node.js 和 npm，官方压缩包的最新版" });
     expect((put.body as { script: string }).script).toBe(script.value);
+  });
+
+  it("what an item requires: ticked from the others, sent with it, never in a circle", async () => {
+    const sent = serve();
+    page();
+    const node = await item("node");
+    fireEvent.click(screen.getByRole("button", { name: "新建安装项…" }));
+    const b = box("新建安装项");
+    fireEvent.change(within(b).getByRole("textbox", { name: "名字" }), { target: { value: "uv" } });
+    fireEvent.change(within(b).getByRole("textbox", { name: "脚本" }), { target: { value: "x" } });
+    fireEvent.change(within(b).getByRole("textbox", { name: "核对命令" }), { target: { value: "true" } });
+    fireEvent.click(within(b).getByRole("checkbox", { name: "meridian" }));
+    fireEvent.click(within(b).getByRole("checkbox", { name: "node" }));
+    fireEvent.click(within(b).getByRole("checkbox", { name: "meridian" }));
+    fireEvent.change(confirmField(b), { target: { value: "uv" } });
+    fireEvent.click(send(b, "新建安装项"));
+    await screen.findByText("已存 uv，第 1 版");
+    expect(writes(sent)).toEqual([{ method: "PUT", url: expect.stringMatching(/\/software\/uv$/) as string, body: { requires: ["node"], script: "x", verify: "true" } }]);
+
+    // meridian requires node: node cannot require meridian.
+    fireEvent.click(within(node).getByRole("button", { name: "修改安装项…" }));
+    const edit = box("修改安装项");
+    await within(edit).findByRole("textbox", { name: "脚本" });
+    expect(within(edit).queryByRole("checkbox", { name: "node" })).toBeNull();
+    expect(within(edit).getByRole("checkbox", { name: "meridian" }).getAttribute("aria-disabled")).toBe("true");
+    expect(edit.textContent).toContain("它要先装 node，不能反过来");
+  });
+
+  it("does not delete an item another one requires, and says which", async () => {
+    serve();
+    page();
+    const del = within(await item("node")).getByRole("button", { name: "删除安装项…" }) as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    expect(del.title).toBe("meridian 要先装它：先在那里去掉");
   });
 
   it("deletes behind the typed name, saying who still chooses it", async () => {

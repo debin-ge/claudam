@@ -62,6 +62,8 @@ export const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 export interface ItemFields {
   name: string;
   description: string;
+  /** Items that must be in a list in front of this one. */
+  requires: string[];
   script: string;
   verify: string;
   /** As typed; empty takes the default. */
@@ -96,6 +98,27 @@ export function checkItem(f: ItemFields): Partial<Record<Field, string>> {
   const t = f.timeoutSeconds.trim();
   if (t !== "" && (!/^\d+$/.test(t) || Number(t) < TIMEOUT_MIN || Number(t) > TIMEOUT_MAX)) out.timeoutSeconds = `时限填 ${TIMEOUT_MIN} 到 ${TIMEOUT_MAX} 秒，空着是 ${TIMEOUT_DEFAULT}`;
   return out;
+}
+
+interface Requiring {
+  name: string;
+  requires: string[];
+}
+
+/** The first item of a list without everything it requires in front of it, and what it lacks there; null when there is none. */
+export function lacking(items: Requiring[], list: string[]): Requiring | null {
+  for (const [i, name] of list.entries()) {
+    const late = (items.find((it) => it.name === name)?.requires ?? []).filter((r) => !list.slice(0, i).includes(r));
+    if (late.length > 0) return { name, requires: late };
+  }
+  return null;
+}
+
+/** Whether an item requires another one, directly or through others. */
+export function leadsTo(items: Requiring[], from: string, to: string, above: string[] = []): boolean {
+  if (above.includes(from)) return false;
+  const requires = items.find((it) => it.name === from)?.requires ?? [];
+  return requires.includes(to) || requires.some((r) => leadsTo(items, r, to, [...above, from]));
 }
 
 /** The sums of a tenant's list, from the items as listed now. */

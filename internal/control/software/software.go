@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -30,6 +31,7 @@ type Item struct {
 	Name           string
 	Revision       int64
 	Description    string
+	Requires       []string // items that must come before it in a list; never nil
 	Script         string
 	Verify         string
 	TimeoutSeconds int
@@ -43,6 +45,7 @@ type View struct {
 	Name           string    `json:"name"`
 	Revision       int64     `json:"revision"`
 	Description    string    `json:"description"`
+	Requires       []string  `json:"requires"`
 	Verify         string    `json:"verify"`
 	TimeoutSeconds int       `json:"timeoutSeconds"`
 	ScriptSHA256   string    `json:"scriptSha256"`
@@ -54,7 +57,7 @@ type View struct {
 
 // View renders it with usedBy; withScript adds the script.
 func (it Item) View(usedBy int, withScript bool) View {
-	v := View{Name: it.Name, Revision: it.Revision, Description: it.Description, Verify: it.Verify,
+	v := View{Name: it.Name, Revision: it.Revision, Description: it.Description, Requires: it.Requires, Verify: it.Verify,
 		TimeoutSeconds: it.TimeoutSeconds, ScriptSHA256: resources.SoftwareScriptSHA256(it.Script),
 		ScriptBytes: len(it.Script), UsedBy: usedBy, UpdatedAt: it.UpdatedAt}
 	if withScript {
@@ -70,12 +73,17 @@ func (it Item) Declared() resources.SoftwareItem {
 		TimeoutSeconds: it.TimeoutSeconds}
 }
 
-const itemCols = `name, revision, description, script, verify, timeout_seconds, created_at, updated_at`
+const itemCols = `name, revision, description, requires, script, verify, timeout_seconds, created_at, updated_at`
 
 func scanItem(r pgx.Row) (Item, error) {
 	var it Item
-	err := r.Scan(&it.Name, &it.Revision, &it.Description, &it.Script, &it.Verify, &it.TimeoutSeconds, &it.CreatedAt, &it.UpdatedAt)
+	err := r.Scan(it.dest()...)
 	return it, err
+}
+
+// dest is where the columns of itemCols go, in their order.
+func (it *Item) dest() []any {
+	return []any{&it.Name, &it.Revision, &it.Description, &it.Requires, &it.Script, &it.Verify, &it.TimeoutSeconds, &it.CreatedAt, &it.UpdatedAt}
 }
 
 // usedBy counts the tenants not purged that chose the item.
@@ -92,8 +100,7 @@ func List(ctx context.Context, q Querier) ([]View, error) {
 	for rows.Next() {
 		var it Item
 		var n int
-		if err := rows.Scan(&it.Name, &it.Revision, &it.Description, &it.Script, &it.Verify, &it.TimeoutSeconds,
-			&it.CreatedAt, &it.UpdatedAt, &n); err != nil {
+		if err := rows.Scan(append(it.dest(), &n)...); err != nil {
 			return nil, err
 		}
 		out = append(out, it.View(n, false))
@@ -109,7 +116,7 @@ func Get(ctx context.Context, q Querier, name string) (Item, int, error) {
 	var it Item
 	var n int
 	err := q.QueryRow(ctx, `SELECT `+prefixed("s.", itemCols)+`, `+usedBy+` FROM software_items s WHERE s.name = $1`, name).
-		Scan(&it.Name, &it.Revision, &it.Description, &it.Script, &it.Verify, &it.TimeoutSeconds, &it.CreatedAt, &it.UpdatedAt, &n)
+		Scan(append(it.dest(), &n)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return it, 0, ErrNotFound
 	}
@@ -125,9 +132,11 @@ func prefixed(p, cols string) string {
 }
 
 // Input is PUT /api/v1/software/{name}. A nil TimeoutSeconds is the
-// default; the description is replaced like everything else.
+// default; the description and the required items are replaced like
+// everything else.
 type Input struct {
 	Description    string
+	Requires       []string
 	Script         string
 	Verify         string
 	TimeoutSeconds *int
@@ -140,16 +149,17 @@ type Change string
 const (
 	Created   Change = "Created"
 	Revised   Change = "Revised"   // script, verify or timeout changed: a new revision
-	Described Change = "Described" // only the description changed
+	Described Change = "Described" // only the description or the required items changed
 	Unchanged Change = "Unchanged" // nothing to do
 )
 
 // Validate checks an item before it is stored: the name, the fields of
-// 02 §4.3, the description, and the secret patterns (03 §4.10). The error
-// is SchemaInvalidValue with details.field and never repeats the text.
+// 02 §4.3, the description, the names it requires, and the secret patterns
+// (03 §4.10). The error is SchemaInvalidValue with details.field and never
+// repeats the text. Whether the required items exist is for Put.
 func Validate(name string, in Input) (Item, error) {
-	it := Item{Name: name, Revision: 1, Description: in.Description, Script: in.Script, Verify: in.Verify,
-		TimeoutSeconds: resources.SoftwareTimeoutDefaultSeconds}
+	it := Item{Name: name, Revision: 1, Description: in.Description, Requires: append([]string{}, in.Requires...),
+		Script: in.Script, Verify: in.Verify, TimeoutSeconds: resources.SoftwareTimeoutDefaultSeconds}
 	if in.TimeoutSeconds != nil {
 		it.TimeoutSeconds = *in.TimeoutSeconds
 	}
@@ -157,6 +167,9 @@ func Validate(name string, in Input) (Item, error) {
 		return it, err
 	}
 	if err := validDescription(it.Description); err != nil {
+		return it, err
+	}
+	if err := validRequires(name, it.Requires); err != nil {
 		return it, err
 	}
 	for _, f := range []struct{ field, text string }{{"script", it.Script}, {"verify", it.Verify}} {
@@ -187,16 +200,111 @@ func validDescription(s string) error {
 	return nil
 }
 
+func badRequires(format string, args ...any) *resources.Error {
+	return resources.Errf(resources.CodeSchemaInvalidValue, "requires: "+format, args...).WithDetail("field", "requires")
+}
+
+// validRequires checks the required names on their own: well formed, no
+// repeats, not the item itself, few enough to fit in a list with it.
+func validRequires(name string, names []string) error {
+	if len(names) >= resources.SoftwareMaxItems {
+		return badRequires("must have at most %d items, got %d", resources.SoftwareMaxItems-1, len(names))
+	}
+	seen := map[string]bool{}
+	for _, n := range names {
+		switch {
+		case !resources.ValidSoftwareName(n):
+			return badRequires("every name must be 1 to %d lowercase letters, digits or hyphens, starting with a letter", resources.SoftwareNameMaxLen)
+		case n == name:
+			return badRequires("%q must not require itself", n)
+		case seen[n]:
+			return badRequires("%q appears more than once", n)
+		}
+		seen[n] = true
+	}
+	return nil
+}
+
+// lockItems lets one transaction at a time change the items: whether a
+// required item exists and whether the requirements run in a circle
+// depends on all of them (05 §2.3).
+func lockItems(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('software_items'))`)
+	return err
+}
+
+// requirements reads what every item requires.
+func requirements(ctx context.Context, q Querier) (map[string][]string, error) {
+	rows, err := q.Query(ctx, `SELECT name, requires FROM software_items ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	var name string
+	var requires []string
+	_, err = pgx.ForEachRow(rows, []any{&name, &requires}, func() error {
+		out[name] = slices.Clone(requires)
+		return nil
+	})
+	return out, err
+}
+
+// checkRequires checks what an item requires against the other items: they
+// exist, and none of them comes back to it.
+func checkRequires(all map[string][]string, name string, names []string) error {
+	unknown := []string{}
+	for _, n := range names {
+		if _, ok := all[n]; !ok {
+			unknown = append(unknown, n)
+		}
+	}
+	if len(unknown) > 0 {
+		return badRequires("no install item named %s", strings.Join(unknown, ", ")).WithDetail("unknown", unknown)
+	}
+	seen := map[string]bool{}
+	// back finds a way from n to the item, n first.
+	var back func(n string) []string
+	back = func(n string) []string {
+		if n == name {
+			return []string{n}
+		}
+		if seen[n] {
+			return nil
+		}
+		seen[n] = true
+		for _, next := range all[n] {
+			if way := back(next); way != nil {
+				return append([]string{n}, way...)
+			}
+		}
+		return nil
+	}
+	for _, n := range names {
+		if way := back(n); way != nil {
+			cycle := append([]string{name}, way...)
+			return badRequires("the items require each other: %s", strings.Join(cycle, " -> ")).WithDetail("cycle", cycle)
+		}
+	}
+	return nil
+}
+
 // Put creates or replaces an item (03 §4.10). A new item takes the next
 // revision its name has used (1 the first time); a change of script,
-// verify or timeout takes the next one; a description alone keeps it.
-// Writers of one name are serialized for the transaction.
+// verify or timeout takes the next one; the description and the required
+// items alone keep it: neither is in a declaration.
 func Put(ctx context.Context, tx pgx.Tx, name string, in Input) (Item, Change, error) {
 	want, err := Validate(name, in)
 	if err != nil {
 		return want, "", err
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('software_items/' || $1))`, name); err != nil {
+	if err := lockItems(ctx, tx); err != nil {
+		return want, "", err
+	}
+	all, err := requirements(ctx, tx)
+	if err != nil {
+		return want, "", err
+	}
+	if err := checkRequires(all, name, want.Requires); err != nil {
 		return want, "", err
 	}
 	cur, err := scanItem(tx.QueryRow(ctx, `SELECT `+itemCols+` FROM software_items WHERE name = $1 FOR UPDATE`, name))
@@ -205,11 +313,11 @@ func Put(ctx context.Context, tx pgx.Tx, name string, in Input) (Item, Change, e
 		return want, "", err
 	}
 	if exists && cur.Script == want.Script && cur.Verify == want.Verify && cur.TimeoutSeconds == want.TimeoutSeconds {
-		if cur.Description == want.Description {
+		if cur.Description == want.Description && slices.Equal(cur.Requires, want.Requires) {
 			return cur, Unchanged, nil
 		}
-		out, err := scanItem(tx.QueryRow(ctx, `UPDATE software_items SET description = $2, updated_at = now() WHERE name = $1
-			RETURNING `+itemCols, name, want.Description))
+		out, err := scanItem(tx.QueryRow(ctx, `UPDATE software_items SET description = $2, requires = $3, updated_at = now() WHERE name = $1
+			RETURNING `+itemCols, name, want.Description, want.Requires))
 		return out, Described, err
 	}
 	// The next revision of this name, kept across deletes.
@@ -220,20 +328,43 @@ func Put(ctx context.Context, tx pgx.Tx, name string, in Input) (Item, Change, e
 		return want, "", err
 	}
 	if exists {
-		out, err := scanItem(tx.QueryRow(ctx, `UPDATE software_items SET revision = $2, description = $3, script = $4, verify = $5,
-			timeout_seconds = $6, updated_at = now() WHERE name = $1 RETURNING `+itemCols,
-			name, rev, want.Description, want.Script, want.Verify, want.TimeoutSeconds))
+		out, err := scanItem(tx.QueryRow(ctx, `UPDATE software_items SET revision = $2, description = $3, requires = $4, script = $5, verify = $6,
+			timeout_seconds = $7, updated_at = now() WHERE name = $1 RETURNING `+itemCols,
+			name, rev, want.Description, want.Requires, want.Script, want.Verify, want.TimeoutSeconds))
 		return out, Revised, err
 	}
-	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO software_items (name, revision, description, script, verify, timeout_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+itemCols,
-		name, rev, want.Description, want.Script, want.Verify, want.TimeoutSeconds))
+	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO software_items (name, revision, description, requires, script, verify, timeout_seconds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+itemCols,
+		name, rev, want.Description, want.Requires, want.Script, want.Verify, want.TimeoutSeconds))
 	return out, Created, err
 }
 
+// ReasonRequiredByOthers is details.reason when an item is not deleted
+// because others require it (02 §7.4).
+const ReasonRequiredByOthers = "RequiredByOthers"
+
 // Delete removes an item; its revision count stays. It reports the
-// deleted row (false if there was none).
+// deleted row (false if there was none). An item others require stays:
+// Conflict with their names in details.requiredBy.
 func Delete(ctx context.Context, tx pgx.Tx, name string) (Item, bool, error) {
+	if err := lockItems(ctx, tx); err != nil {
+		return Item{}, false, err
+	}
+	all, err := requirements(ctx, tx)
+	if err != nil {
+		return Item{}, false, err
+	}
+	by := []string{}
+	for n, requires := range all {
+		if slices.Contains(requires, name) {
+			by = append(by, n)
+		}
+	}
+	if len(by) > 0 {
+		slices.Sort(by)
+		return Item{}, false, resources.Errf(resources.CodeConflict, "%s is required by %s; change them first", name, strings.Join(by, ", ")).
+			WithDetail("reason", ReasonRequiredByOthers).WithDetail("requiredBy", by)
+	}
 	it, err := scanItem(tx.QueryRow(ctx, `DELETE FROM software_items WHERE name = $1 RETURNING `+itemCols, name))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return it, false, nil
@@ -292,9 +423,11 @@ func Existing(ctx context.Context, q Querier, names []string) (kept, deleted []s
 }
 
 // Resolve reads the current content of names, in their order, and checks
-// the list as a declaration will carry it (02 §4.3). Names without an
-// item are listed in details.unknown. An empty list resolves to nil: a
-// declaration without install items leaves the field out.
+// the list as a declaration will carry it (02 §4.3), every item after the
+// ones it requires. Names without an item are listed in details.unknown; an
+// item whose required items are missing or behind it is details.item, with
+// their names in details.requires (03 §4.10). An empty list resolves to
+// nil: a declaration without install items leaves the field out.
 func Resolve(ctx context.Context, q Querier, field string, names []string) ([]resources.SoftwareItem, error) {
 	if err := CheckNames(field, names); err != nil {
 		return nil, err
@@ -327,6 +460,18 @@ func Resolve(ctx context.Context, q Querier, field string, names []string) ([]re
 	if len(unknown) > 0 {
 		return nil, resources.Errf(resources.CodeSchemaInvalidValue, "%s: no install item named %s", field, strings.Join(unknown, ", ")).
 			WithDetail("field", field).WithDetail("unknown", unknown)
+	}
+	for i, n := range names {
+		late := []string{}
+		for _, first := range byName[n].Requires {
+			if !slices.Contains(names[:i], first) {
+				late = append(late, first)
+			}
+		}
+		if len(late) > 0 {
+			return nil, resources.Errf(resources.CodeSchemaInvalidValue, "%s: %s needs %s in front of it", field, n, strings.Join(late, ", ")).
+				WithDetail("field", field).WithDetail("item", n).WithDetail("requires", late)
+		}
 	}
 	if err := resources.ValidateSoftware(field, out); err != nil {
 		return nil, err

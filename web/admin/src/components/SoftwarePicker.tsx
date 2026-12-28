@@ -2,9 +2,12 @@
 // form, the tenant's own list and the reset box. The order is the install
 // order (02 §4.3). A chosen name that no longer exists stays in the list,
 // marked, until taken out: claudam-control refuses it (400, details.unknown).
+// Ticking an item brings what it requires along, in front of it; a list
+// that lacks it afterwards says so and is not sent (03 §4.10).
 import type { SoftwareItem } from "../api/types";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { checkList, size } from "../lib/software";
+import { withRequired } from "../lib/requires";
+import { checkList, lacking, size } from "../lib/software";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -16,6 +19,8 @@ export function listProblem(items: SoftwareItem[] | undefined, chosen: string[])
   const byName = new Map(items.map((i) => [i.name, i]));
   const unknown = chosen.filter((n) => !byName.has(n));
   if (unknown.length > 0) return `已经没有这几项：${unknown.join("、")}。去掉它们，或者先在安装项页建回来`;
+  const lack = lacking(items, chosen);
+  if (lack) return `${lack.name} 要先装 ${lack.requires.join("、")}：选上，排到它前面`;
   const picked = chosen.map((n) => byName.get(n)!);
   return checkList({
     count: picked.length,
@@ -50,7 +55,7 @@ export function SoftwarePicker({ items, value, onChange }: { items: SoftwareItem
     <FieldSet className="gap-2 text-sm" aria-label="安装项">
       <FieldLegend variant="label" className="mb-0">
         安装项
-        <span className="ml-1.5 font-normal text-muted-foreground">交付之前在工作 VM 里按这个次序装；勾上就加到最后</span>
+        <span className="ml-1.5 font-normal text-muted-foreground">交付之前在工作 VM 里按这个次序装；勾上就加到最后，要先装的排在它前面</span>
       </FieldLegend>
       <div className="overflow-hidden rounded-lg border">
         {value.length > 0 && (
@@ -98,10 +103,12 @@ export function SoftwarePicker({ items, value, onChange }: { items: SoftwareItem
               <li key={it.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                 <span className="w-5" />
                 <label className="flex items-center gap-2">
-                  <Checkbox checked={false} onCheckedChange={() => onChange([...value, it.name])} />
+                  <Checkbox checked={false} onCheckedChange={() => onChange(withRequired(items, value, it.name))} />
                   <span className="font-mono">{it.name}</span>
                 </label>
-                <span className="min-w-0 flex-1 break-words text-muted-foreground">{it.description}</span>
+                <span className="min-w-0 flex-1 break-words text-muted-foreground">
+                  {[it.description, it.requires.length > 0 && `要先装 ${it.requires.join("、")}`].filter(Boolean).join(" · ")}
+                </span>
               </li>
             ))}
           </ul>

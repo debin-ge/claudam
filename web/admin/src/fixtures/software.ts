@@ -23,20 +23,21 @@ const scripts: Record<string, string> = {
   ].join("\n"),
 };
 
-function softwareItem(name: string, revision: number, description: string, usedBy: number, updatedAt: string): SoftwareItemFull {
+function softwareItem(name: string, revision: number, description: string, usedBy: number, updatedAt: string, requires: string[] = []): SoftwareItemFull {
   const script = scripts[name]!;
-  return { name, revision, description, ...softwareCatalog[name]!, scriptSha256: fakeSha(name, revision), scriptBytes: script.length, usedBy, updatedAt, script };
+  return { name, revision, description, requires, ...softwareCatalog[name]!, scriptSha256: fakeSha(name, revision), scriptBytes: script.length, usedBy, updatedAt, script };
 }
 
-/** node at revision 3; meridian's description is untrusted text (11 §4.1). */
+/** node at revision 3; meridian requires it, and its description is untrusted text (11 §4.1). */
 export const softwareFull: SoftwareItemFull[] = [
   softwareItem("node", 3, "Node.js 和 npm，官方压缩包的最新版", 3, ago(3 * 60)),
-  softwareItem("meridian", 1, `Meridian 和 Claude Code ${hostile}`, 3, ago(2 * 24 * 60)),
+  softwareItem("meridian", 1, `Meridian 和 Claude Code ${hostile}`, 3, ago(2 * 24 * 60), ["node"]),
 ];
 export const withoutScript = (f: SoftwareItemFull): SoftwareItem => ({
   name: f.name,
   revision: f.revision,
   description: f.description,
+  requires: f.requires,
   verify: f.verify,
   timeoutSeconds: f.timeoutSeconds,
   scriptSha256: f.scriptSha256,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -424,7 +425,8 @@ func TestMigration11Items(t *testing.T) {
 		"nodejs":   {"nodejs.sh", "node --version && npm --version", 600},
 		"meridian": {"meridian.sh", "command -v meridian && command -v claude", 900},
 	}
-	rows, err := db.Pool.Query(ctx, `SELECT s.name, s.revision, s.description, s.script, s.verify, s.timeout_seconds, r.last_revision
+	requires := map[string]string{"nodejs": "", "meridian": "nodejs"} // migration 18
+	rows, err := db.Pool.Query(ctx, `SELECT s.name, s.requires, s.revision, s.description, s.script, s.verify, s.timeout_seconds, r.last_revision
 		FROM software_items s JOIN software_revisions r ON r.name = s.name ORDER BY s.name`)
 	if err != nil {
 		t.Fatal(err)
@@ -433,15 +435,19 @@ func TestMigration11Items(t *testing.T) {
 	n := 0
 	for rows.Next() {
 		var name, desc, script, verify string
+		var needs []string
 		var rev, last int64
 		var timeout int
-		if err := rows.Scan(&name, &rev, &desc, &script, &verify, &timeout, &last); err != nil {
+		if err := rows.Scan(&name, &needs, &rev, &desc, &script, &verify, &timeout, &last); err != nil {
 			t.Fatal(err)
 		}
 		n++
 		w, ok := want[name]
 		if !ok {
 			t.Fatalf("unexpected item %s", name)
+		}
+		if needs == nil || strings.Join(needs, ",") != requires[name] {
+			t.Errorf("%s requires %v", name, needs)
 		}
 		b, err := os.ReadFile("../../../docs/reference/install-lab/items/" + w.file)
 		if err != nil {
@@ -471,5 +477,50 @@ func TestMigration11Items(t *testing.T) {
 	nodejs, meridian := want["nodejs"], want["meridian"]
 	if nodejs.timeout+meridian.timeout > resources.SoftwareTimeoutsMaxSeconds {
 		t.Fatal("timeouts too long together")
+	}
+}
+
+// Migration 18 on a database that has run for a while: meridian comes to
+// require nodejs only where both are still there; the operator's own items
+// and everything else about the two stay as they are.
+func TestMigration18Requires(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct{ before, want string }{
+		"both, changed":    {`UPDATE software_items SET revision = 4, script = 'echo mine' WHERE name = 'meridian'`, `meridian 4 ["nodejs"], nodejs 1 [], own 1 []`},
+		"without nodejs":   {`DELETE FROM software_items WHERE name = 'nodejs'`, `meridian 1 [], own 1 []`},
+		"without meridian": {`DELETE FROM software_items WHERE name = 'meridian'`, `nodejs 1 [], own 1 []`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := pgtest.URL(t)
+			db, err := pg.Open(ctx, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{
+				`ALTER TABLE software_items DROP COLUMN requires`,
+				`DELETE FROM schema_migrations WHERE version >= 18`,
+				`INSERT INTO software_items (name, revision, script, verify, timeout_seconds) VALUES ('own', 1, 'npm --version', 'true', 60)`,
+				c.before,
+				`UPDATE software_items SET updated_at = '2026-01-02T03:04:05Z'`,
+			} {
+				if _, err := db.Pool.Exec(ctx, q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
+			db.Close()
+			if db, err = pg.Open(ctx, url); err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var got string
+			var touched int
+			if err := db.Pool.QueryRow(ctx, `SELECT string_agg(name || ' ' || revision || ' ' || requires::text, ', ' ORDER BY name),
+				count(*) FILTER (WHERE updated_at <> '2026-01-02T03:04:05Z') FROM software_items`).Scan(&got, &touched); err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want || touched != 0 {
+				t.Fatalf("got %s, %d touched, want %s", got, touched, c.want)
+			}
+		})
 	}
 }

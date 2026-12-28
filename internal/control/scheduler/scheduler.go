@@ -363,9 +363,10 @@ func (s *Scheduler) Reschedule(ctx context.Context) error {
 // their current content and needs a host whose agent is at revision 3
 // with its upgrade confirmed (03 §3.2). Items deleted while it waited are
 // skipped: once it is placed they leave its list and an event names them
-// (the owner's rule of 2026-12-17); a list over the limits of 02 §4.3 is
-// SoftwareInvalid. Of several reasons the first of NoFreeProxy,
-// InsufficientCapacity, AgentTooOld, NoSchedulableHost wins.
+// (the owner's rule of 2026-12-17); a list over the limits of 02 §4.3, or
+// without an item another one requires in front of it, is SoftwareInvalid.
+// Of several reasons the first of NoFreeProxy, InsufficientCapacity,
+// AgentTooOld, NoSchedulableHost wins.
 func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, only string) (string, error) {
 	names, deleted, err := software.Existing(ctx, tx, t.Software)
 	if err != nil {

@@ -63,13 +63,14 @@ test("安装项页: create with non-ASCII marked as typed, change, delete, each 
   await b.getByRole("textbox", { name: "脚本" }).fill("#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho “done”\n");
   await b.getByRole("textbox", { name: "核对命令" }).fill("uv --version");
   await expect(b.getByTestId("script-bad-chars")).toContainText("第 3 行第 6 列");
+  await b.getByRole("checkbox", { name: "node" }).check();
   await typeName(b, "uv");
   await expect(b.getByRole("button", { name: "新建安装项", exact: true })).toBeDisabled();
   await b.getByRole("textbox", { name: "脚本" }).fill('#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho "done"\n');
   await expect(b.getByTestId("script-bad-chars")).toHaveCount(0);
   const put = bodyOf(page, "PUT", "/api/v1/software/uv");
   await b.getByRole("button", { name: "新建安装项", exact: true }).click();
-  expect(await put).toEqual({ script: '#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho "done"\n', verify: "uv --version" });
+  expect(await put).toEqual({ requires: ["node"], script: '#!/bin/sh\ncurl -LsSf https://astral.sh/uv/install.sh | sh\necho "done"\n', verify: "uv --version" });
   await expect(section(page, "新建").getByTestId("op-outcome")).toContainText("已存 uv，第 1 版");
 
   const node = main(page).getByRole("listitem", { name: "node" });
@@ -77,12 +78,14 @@ test("安装项页: create with non-ASCII marked as typed, change, delete, each 
   const edit = box(page, "修改安装项");
   await expect(edit.getByRole("textbox", { name: "脚本" })).toHaveValue(/nodejs\.org\/dist\/latest/);
   await expect(edit.getByTestId("consequences")).toContainText("改了不影响已经有声明的组");
+  await expect(edit.getByRole("checkbox", { name: "meridian" })).toBeDisabled();
   await edit.getByRole("textbox", { name: "核对命令" }).fill("node -v");
   await typeName(edit, "node");
   const change = bodyOf(page, "PUT", "/api/v1/software/node");
   await edit.getByRole("button", { name: "修改安装项", exact: true }).click();
   expect(await change).toMatchObject({ verify: "node -v", timeoutSeconds: 600 });
   await expect(section(page, "安装项").getByTestId("op-outcome")).toContainText("已改 node，现在第 4 版");
+  await expect(node.getByRole("button", { name: "删除安装项…" })).toBeDisabled();
 
   const meridian = main(page).getByRole("listitem", { name: "meridian" });
   await meridian.getByRole("button", { name: "删除安装项…" }).click();
@@ -109,15 +112,14 @@ test("安装项页: a refusal for a secret pattern shows as it came", async ({ p
   await expect(alert).toContainText("AnthropicKey");
 });
 
-test("开通表单: items picked and ordered go with the request", async ({ page, api }) => {
+test("开通表单: a picked item brings what it requires, and both go with the request", async ({ page, api }) => {
   await api.use("followUp");
   await page.goto("/tenants");
   const form = page.getByRole("form", { name: "开通" });
   const field = form.getByRole("group", { name: "安装项" });
   await expect(field).toContainText("Node.js 和 npm，官方压缩包的最新版");
   await field.getByRole("checkbox", { name: "meridian" }).check();
-  await field.getByRole("checkbox", { name: "node" }).check();
-  await field.getByRole("button", { name: "node 往前" }).click();
+  await expect(field.getByRole("checkbox", { name: "node" })).toBeChecked();
   await expect(field.getByTestId("software-sums")).toContainText("选了 2 项");
   const body = bodyOf(page, "POST", "/api/v1/tenants");
   await form.getByRole("button", { name: "开通", exact: true }).click();
@@ -157,9 +159,12 @@ test("组详情: the list changed in the first tier, and at reset in the confirm
   await s.getByRole("button", { name: "改安装项" }).click();
   await expect(s).toContainText("要到下次重装工作 VM 才用到");
   await s.getByRole("button", { name: "node 往后" }).click();
+  await expect(s).toContainText("meridian 要先装 node：选上，排到它前面");
+  await expect(s.getByRole("button", { name: "存安装项" })).toBeDisabled();
+  await s.getByRole("checkbox", { name: "meridian" }).uncheck();
   const patch = bodyOf(page, "PATCH", "/api/v1/tenants/aB3xQ9");
   await s.getByRole("button", { name: "存安装项" }).click();
-  expect(await patch).toEqual({ software: ["meridian", "node"] });
+  expect(await patch).toEqual({ software: ["node"] });
   await expect(s.getByTestId("follow-generation")).toBeVisible();
 
   const tier2 = section(page, "危险操作");

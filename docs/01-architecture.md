@@ -389,7 +389,7 @@ v0.3 的例子写的是「代理变了从 `GatewayConfigured` 重做」，那是
 |---|---|---|
 | — | `Requested` | 你调开通接口（带幂等键，重复提交不会多开） |
 | `Requested` | `Scheduled` | 一个事务里选定宿主机、号位、存储、代理，生成编号 |
-| `Requested` | `Unschedulable` | 没有可调度的宿主机，或代理池不够，或这一组带安装项而宿主机的 agent 结构修订号不到 3 或升级还没确认（`AgentTooOld`，第 7.6 节；03 第 3.2 节），或这一组选的安装项在等的时候改大、整份超出上限（`SoftwareInvalid`）。选的项在等的时候被删了不算：调度时跳过它（03 第 3.2 节） |
+| `Requested` | `Unschedulable` | 没有可调度的宿主机，或代理池不够，或这一组带安装项而宿主机的 agent 结构修订号不到 3 或升级还没确认（`AgentTooOld`，第 7.6 节；03 第 3.2 节），或这一组选的安装项在等的时候改大、整份超出上限，或者缺了某一项「要先装」的项（`SoftwareInvalid`）。选的项在等的时候被删了不算：调度时跳过它（03 第 3.2 节） |
 | `Scheduled` | `Declared` | 密钥和 `Tenant` 已被 agent 收下 |
 | `Scheduled` | `Failed` | agent 拒收了这份声明（校验或底线不过）；原因是 agent 给的错误码 |
 | `Declared` | `Converging` | 回报的 `observedGeneration` 对上 |
@@ -1230,3 +1230,5 @@ v0.1（2026-12-08）：首版。
 2026-12-25：第 5 节 Meridian 一段标明待重写（08 第 1.24、8.16 条）。
 
 2026-12-26：第 1、3、8、11、14 节的 Meridian 按 13 的新做法改：密钥在平台入口核对，不用配对和双向 TLS。
+
+2026-12-27：第 5.6 节：`SoftwareInvalid` 另含「缺了要先装的项」（08 第 5.23 条）。

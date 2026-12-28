@@ -366,7 +366,8 @@ CREATE INDEX tenant_history_tenant_idx ON tenant_history (tenant_id, id);
 	// 11: M10 install items (05 §2.3, 03 §4.10): the items, the highest
 	// revision each name has used (it survives a delete), each tenant's
 	// chosen names, and the two items shipped with the repository. Later
-	// migrations never touch those two rows again.
+	// migrations never change what those two rows install; migration 18
+	// says what meridian requires.
 	`
 CREATE TABLE software_items (
   name            text PRIMARY KEY,
@@ -566,6 +567,15 @@ DO $$ BEGIN
     ` + HoldServicePorts + `
   END IF;
 END $$;
+`,
+
+	// 18: the items an install item requires in front of it (05 §2.3, 03
+	// §4.10). The meridian shipped with the repository installs with the npm
+	// that nodejs brings; it says so where the operator still has both.
+	`
+ALTER TABLE software_items ADD COLUMN requires jsonb NOT NULL DEFAULT '[]';
+UPDATE software_items SET requires = '["nodejs"]' WHERE name = 'meridian'
+  AND EXISTS (SELECT 1 FROM software_items WHERE name = 'nodejs');
 `,
 }
 

@@ -76,6 +76,12 @@ func TestPatchSoftware(t *testing.T) {
 	if strings.Join(re.Details["unknown"].([]string), ",") != "nope" || e.Gen(id) != g4 {
 		t.Fatalf("unknown %v gen %d", re.Details, e.Gen(id))
 	}
+	// Without the item another one requires, or with it behind: the same.
+	lacks(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("meridian")})), "meridian", "nodejs")
+	lacks(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("meridian", "nodejs")})), "meridian", "nodejs")
+	if e.Gen(id) != g4 || len(e.Tenant(id).Software) != 0 {
+		t.Fatalf("a refused list was kept: %v gen %d", e.Tenant(id).Software, e.Gen(id))
+	}
 
 	// An old agent: 409 for a non-empty list, an empty one still goes.
 	e.SetAgentRevision("metal-a", resources.RevisionAccessPoint)
@@ -90,25 +96,37 @@ func TestPatchSoftware(t *testing.T) {
 
 func mustErr(_ int64, err error) error { return err }
 
+// lacks checks the refusal of a list where item is without late in front of
+// it (03 §4.10).
+func lacks(t *testing.T, err error, item, late string) {
+	t.Helper()
+	re := wantCode(t, err, resources.CodeSchemaInvalidValue)
+	if got, _ := re.Details["requires"].([]string); re.Details["field"] != "software" || re.Details["item"] != item || strings.Join(got, ",") != late {
+		t.Fatalf("%v %v", err, re.Details)
+	}
+}
+
 // A tenant not scheduled yet only has its list replaced; other changes
 // still need a declaration.
 func TestPatchSoftwareUnscheduled(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
+	e.PutSoftware("tool", "true\n", "true")
 	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-u", Count: 1, Software: []string{"nodejs"}})
 	if err != nil || r.Unschedulable != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	id := r.Tenants[0].ID
-	if g, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("meridian", "nodejs")}); err != nil || g != 0 {
+	if g, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("tool", "nodejs")}); err != nil || g != 0 {
 		t.Fatalf("%v %d", err, g)
 	}
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "meridian,nodejs" {
+	if got := e.Tenant(id).Software; strings.Join(got, ",") != "tool,nodejs" {
 		t.Fatalf("names %v", got)
 	}
 	wantCode(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("gone")})), resources.CodeSchemaInvalidValue)
+	lacks(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("meridian", "nodejs")})), "meridian", "nodejs")
 	power := resources.PowerStopped
 	wantCode(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list(), WorkPower: &power})), resources.CodeConflict)
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "meridian,nodejs" {
+	if got := e.Tenant(id).Software; strings.Join(got, ",") != "tool,nodejs" {
 		t.Fatalf("names after refusals %v", got)
 	}
 	// Once a host is there it goes out with the list chosen last.
@@ -118,7 +136,7 @@ func TestPatchSoftwareUnscheduled(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.WantPhase(id, tenants.Scheduled, "")
-	if got := names(e.Spec(id).Work.Software); got != "meridian,nodejs" {
+	if got := names(e.Spec(id).Work.Software); got != "tool,nodejs" {
 		t.Fatalf("declared %s", got)
 	}
 }
@@ -135,6 +153,11 @@ func TestResetWorkSoftware(t *testing.T) {
 	id := r.Tenants[0].ID
 	inc := e.Spec(id).Work.Incarnation
 
+	// A list that lacks what one of its items requires.
+	lacks(t, mustErr(e.Tenants.ResetWork(e.Ctx, id, "", list("meridian"))), "meridian", "nodejs")
+	if e.Spec(id).Work.Incarnation != inc || strings.Join(e.Tenant(id).Software, ",") != "nodejs,meridian" {
+		t.Fatalf("a refused reset changed %+v", e.Tenant(id))
+	}
 	// Kept list, new content.
 	e.PutSoftware("meridian", "echo fixed\n", "command -v meridian")
 	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", nil); err != nil {

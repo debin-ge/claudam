@@ -17,7 +17,10 @@ export const me: Me = {
   verifiedUntil: "2026-12-24T14:12:00Z",
 };
 
-export const software: SoftwareItem[] = [{ name: "nodejs", description: "Node.js 和 npm，最新版" }];
+export const software: SoftwareItem[] = [
+  { name: "meridian", description: "Meridian 和 Claude Code，最新版", requires: ["nodejs"] },
+  { name: "nodejs", description: "Node.js 和 npm，最新版", requires: [] },
+];
 
 export const environment: Environment = {
   id: "aB3xQ9",

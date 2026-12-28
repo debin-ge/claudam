@@ -1867,7 +1867,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a request and open its tenant
-         * @description The tenant, its owner and the end of the request come in one transaction. Approving it again answers with the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. An install item that is no longer in the catalogue is 400 with the names in details.unknown; approve with software then.
+         * @description The tenant, its owner and the end of the request come in one transaction. Approving it again answers with the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. An install item that is no longer in the catalogue is 400 with the names in details.unknown, one without the items it requires in front of it is 400 with details.item and details.requires; approve with software then.
          */
         post: {
             parameters: {
@@ -3574,7 +3574,7 @@ export interface paths {
         };
         /**
          * Create or replace an install item
-         * @description Fields as 02 §4.3: script 1 byte to 16 KiB and verify 1 to 512 bytes of printable ASCII and tabs (script also newlines), timeoutSeconds 60 to 1800 (default 600). A new item takes revision 1, or the next one when the name was used before; a change of script, verify or timeoutSeconds takes the next revision; a description alone keeps it; the same content changes nothing. Tenants already declared keep what was copied. 400 SchemaInvalidValue with details.field for a bad field, and with details.pattern (PEMPrivateKey, AnthropicKey, GitHubToken, AWSAccessKeyID, SlackToken) when script or verify looks like it holds a secret; the answer never repeats the text. The audit records name, revision and scriptSha256, never the script.
+         * @description Fields as 02 §4.3: script 1 byte to 16 KiB and verify 1 to 512 bytes of printable ASCII and tabs (script also newlines), timeoutSeconds 60 to 1800 (default 600). A new item takes revision 1, or the next one when the name was used before; a change of script, verify or timeoutSeconds takes the next revision; the description and requires alone keep it; the same content changes nothing. requires names other items, at most 15; left out it is empty. 400 with details.field requires for a repeat, the item itself, an item that does not exist (details.unknown) or items that require each other (details.cycle). Tenants already declared keep what was copied. 400 SchemaInvalidValue with details.field for a bad field, and with details.pattern (PEMPrivateKey, AnthropicKey, GitHubToken, AWSAccessKeyID, SlackToken) when script or verify looks like it holds a secret; the answer never repeats the text. The audit records name, revision, requires and scriptSha256, never the script.
          */
         put: {
             parameters: {
@@ -3589,6 +3589,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         description?: string;
+                        /** @default [] */
+                        requires?: string[];
                         script: string;
                         verify: string;
                         /** @default 600 */
@@ -3621,7 +3623,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an install item
-         * @description Declarations it was copied into keep it. A scheduled tenant that still chooses it gets 400 (details.unknown) at its next PATCH with software or reset-work; one not scheduled yet goes ahead without it when it is scheduled, the name is taken out of its list and CP_TENANT_SOFTWARE_SKIPPED records it.
+         * @description Declarations it was copied into keep it. A scheduled tenant that still chooses it gets 400 (details.unknown) at its next PATCH with software or reset-work; one not scheduled yet goes ahead without it when it is scheduled, the name is taken out of its list and CP_TENANT_SOFTWARE_SKIPPED records it. 409 Conflict, details.reason RequiredByOthers, while other items require it; details.requiredBy names them.
          */
         delete: {
             parameters: {
@@ -3645,6 +3647,7 @@ export interface paths {
                     content?: never;
                 };
                 400: components["responses"]["Error"];
+                409: components["responses"]["Error"];
             };
         };
         options?: never;
@@ -3733,7 +3736,7 @@ export interface paths {
                         host?: string;
                         /** @description At most 200 characters, no control characters (as PATCH) */
                         note?: string;
-                        /** @description Install items for every tenant of the batch, in install order; empty or left out installs nothing. Unknown names (listed in details.unknown), repeats or a list over the limits of 02 §4.3 are 400 SchemaInvalidValue. Part of the idempotency comparison. A tenant with items is placed only on a host whose agent is at schema revision 3 with its upgrade confirmed; otherwise it is Unschedulable with AgentTooOld */
+                        /** @description Install items for every tenant of the batch, in install order; empty or left out installs nothing. Unknown names (listed in details.unknown), repeats, a list over the limits of 02 §4.3 or an item (details.item) without the ones it requires in front of it (details.requires) are 400 SchemaInvalidValue. Part of the idempotency comparison. A tenant with items is placed only on a host whose agent is at schema revision 3 with its upgrade confirmed; otherwise it is Unschedulable with AgentTooOld */
                         software?: string[];
                     };
                 };
@@ -4395,7 +4398,7 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            /** @description verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota} (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template cannot serve them); reset-work {confirm: <id>, template?, software?: [name…]} (software left out keeps the tenant's list, given replaces it; either way the items' current content is copied in; a kept list naming a deleted item is 400 with details.unknown and nothing changes; a non-empty list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or Purged). */
+            /** @description verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota} (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template cannot serve them); reset-work {confirm: <id>, template?, software?: [name…]} (software left out keeps the tenant's list, given replaces it; either way the items' current content is copied in; a kept list is checked too: 400, for a deleted item with details.unknown, and nothing changes; a non-empty list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or Purged). */
             requestBody?: {
                 content: {
                     "application/json": Record<string, unknown>;
@@ -5035,6 +5038,8 @@ export interface components {
             revision: number;
             /** @description At most 200 bytes of UTF-8, no control characters; never sent to an agent */
             description: string;
+            /** @description Items that must be in a list in front of this one; never sent to an agent */
+            requires: string[];
             verify: string;
             timeoutSeconds: number;
             /** @description Lowercase hex */

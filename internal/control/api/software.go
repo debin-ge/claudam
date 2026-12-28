@@ -43,15 +43,16 @@ func (s *Server) getSoftware(w http.ResponseWriter, r *http.Request) error {
 }
 
 type putSoftwareReq struct {
-	Description    string `json:"description" claudam:"optional"`
-	Script         string `json:"script"`
-	Verify         string `json:"verify"`
-	TimeoutSeconds *int   `json:"timeoutSeconds" claudam:"optional"`
+	Description    string   `json:"description" claudam:"optional"`
+	Requires       []string `json:"requires" claudam:"optional"`
+	Script         string   `json:"script"`
+	Verify         string   `json:"verify"`
+	TimeoutSeconds *int     `json:"timeoutSeconds" claudam:"optional"`
 }
 
 // auditItem is what the audit log keeps of an item.
 func auditItem(it software.Item) map[string]any {
-	return map[string]any{"name": it.Name, "revision": it.Revision, "scriptSha256": resources.SoftwareScriptSHA256(it.Script)}
+	return map[string]any{"name": it.Name, "revision": it.Revision, "requires": it.Requires, "scriptSha256": resources.SoftwareScriptSHA256(it.Script)}
 }
 
 // putSoftware creates or replaces an item: 201 when created, 200
@@ -68,8 +69,8 @@ func (s *Server) putSoftware(w http.ResponseWriter, r *http.Request) error {
 	var ch software.Change
 	err := s.DB.Tx(r.Context(), func(tx pgx.Tx) error {
 		var err error
-		it, ch, err = software.Put(r.Context(), tx, name, software.Input{Description: req.Description, Script: req.Script,
-			Verify: req.Verify, TimeoutSeconds: req.TimeoutSeconds})
+		it, ch, err = software.Put(r.Context(), tx, name, software.Input{Description: req.Description, Requires: req.Requires,
+			Script: req.Script, Verify: req.Verify, TimeoutSeconds: req.TimeoutSeconds})
 		return err
 	})
 	if err != nil {
@@ -88,8 +89,9 @@ func (s *Server) putSoftware(w http.ResponseWriter, r *http.Request) error {
 	return OK(w, it.View(n, false))
 }
 
-// deleteSoftware removes an item; 204 whether or not it existed.
-// Declarations it was copied into keep it (03 §4.10).
+// deleteSoftware removes an item; 204 whether or not it existed, 409 while
+// another item requires it. Declarations it was copied into keep it
+// (03 §4.10).
 func (s *Server) deleteSoftware(w http.ResponseWriter, r *http.Request) error {
 	name := r.PathValue("name")
 	Target(r, "Software", name)

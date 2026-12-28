@@ -209,10 +209,9 @@ function ApplyForm() {
         <ApplyPage
           email={me.email}
           software={items}
-          onSubmit={(purpose, chosen) =>
+          onSubmit={(purpose, install) =>
             attempt(async () => {
-              // In the order of the list: the order they are installed in.
-              await change("POST", "/requests", { purpose, software: items.map((s) => s.name).filter((name) => chosen.includes(name)) });
+              await change("POST", "/requests", { purpose, software: install });
               await refresh();
               void navigate("/environments", { replace: true });
             })

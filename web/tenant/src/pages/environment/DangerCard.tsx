@@ -6,6 +6,7 @@ import { SoftwareChecks } from "../../components/form";
 import { Row, Rows, Section, Time } from "../../components/page";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { useReauth } from "../../lib/reauth";
+import { installOrder } from "../../lib/software";
 
 export function DangerCard({ env, software, reset }: { env: Environment; software: SoftwareItem[]; reset: (software: string[]) => Promise<Result> }) {
   const reauth = useReauth();
@@ -42,7 +43,7 @@ export function DangerCard({ env, software, reset }: { env: Environment; softwar
               confirmLabel="清空并重装"
               typeToConfirm={{ what: "编号", value: env.id }}
               onOpen={() => setChosen(env.software)}
-              run={async () => ((await reauth()) ? reset(chosen) : "没有确认是你本人，什么都没改")}
+              run={async () => ((await reauth()) ? reset(installOrder(software, chosen)) : "没有确认是你本人，什么都没改")}
             >
               <Alert variant="danger">
                 <AlertDescription className="text-foreground">
