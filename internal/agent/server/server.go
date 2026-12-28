@@ -40,6 +40,8 @@ type Backend interface {
 	Info(ctx context.Context) (any, error)
 	Facts(ctx context.Context) (any, error)
 	Inventory(ctx context.Context) (any, error)
+	// WorkMetrics is the work VM history of one tenant (03 §2.1, read-only).
+	WorkMetrics(ctx context.Context, name, rng string) (any, error)
 
 	PutResource(ctx context.Context, kind, name, digest string, body []byte) (any, error)
 	GetResource(ctx context.Context, kind, name string) (any, error)
@@ -257,6 +259,13 @@ func (s *Server) routes() {
 	})
 	s.handle("GET /v1/inventory", false, false, func(w http.ResponseWriter, r *http.Request) error {
 		v, err := b.Inventory(r.Context())
+		if err != nil {
+			return err
+		}
+		return ok(w, v)
+	})
+	s.handle("GET /v1/metrics/tenants/{name}/work", false, false, func(w http.ResponseWriter, r *http.Request) error {
+		v, err := b.WorkMetrics(r.Context(), r.PathValue("name"), r.URL.Query().Get("range"))
 		if err != nil {
 			return err
 		}

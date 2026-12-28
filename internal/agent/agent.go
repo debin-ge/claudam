@@ -95,6 +95,8 @@ type Agent struct {
 	checksMu sync.Mutex
 	checks   map[string]Checker
 
+	metrics metricsCache // work VM monitoring answers (03 §2.1)
+
 	rejectedMu sync.Mutex
 	rejected   map[string]bool // controller id and epoch already reported (02 §8)
 

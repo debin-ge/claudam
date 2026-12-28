@@ -407,6 +407,7 @@ M13-04、M13-06、M13-07 各自改不同的包，可以并行。M13-10 不依赖
 | M14-16 | **做完**（2026-12-27，单元测试和 PostgreSQL 容器、`make web-check`、`make web-e2e`、`make tenant-check`、`make tenant-e2e`、`make portallab`；真机的控制面当天升到 `49cb292`，07 第 2.41 节，只勾 `meridian` 的申请还没在真机上走过）。安装项的「要先装」：`meridian` 选上时一起带上 `nodejs`、排在前面，缺了或次序反了控制面拒收。迁移 18，两份 OpenAPI，管理端选安装项的五处和安装项页，用户端的申请页。agent 不用升级 | `internal/control/software`、`store/pg`、`api`、`portal`、`web/admin`、`web/tenant` | 02 第 4.3 节，03 第 4.10 节，08 第 5.23 条 | M14-07、10、11 | 小 |
 | M14-17 | **做完**（2026-12-28，单元测试和 PostgreSQL 容器、`web-check`、`tenant-check` 的各项、两边的浏览器测试、`make portallab`；真机的控制面当天升到 `3f97f55`，07 第 2.41 节，负责人按新方式开了一个测试组，两项都装上并交付）。安装项每一组全部自动装、不按组选，在安装项页上排次序。迁移 19，两份 OpenAPI，管理端的安装项页、开通、重装、批准，用户端的申请页。agent 不用升级 | `internal/control/software`、`scheduler`、`tenants`、`store/pg`、`api`、`portal`、`web/admin`、`web/tenant` | 03 第 4.10 节，08 第 5.24 条 | M14-16 | 中 |
 | M14-18 | **代码做完，没上真机**（2026-12-28，单元测试和 PostgreSQL 容器、`web-check`、`tenant-check` 的各项、两边的浏览器测试、`make portallab`）。开组时自动启动 Meridian，端口随机、自动开放，用户端写「AI服务」（08 第 5.25、1.29 条，方案在 `proposals/meridian-autostart.md`）。迁移 20，调度、重装，两边的页面。agent、网关、宿主机不改 |
+| M14-19 | **代码做完，没上真机**（2026-12-28，单元测试和 fakepve、PostgreSQL 容器、`web-check`、`web-e2e`；真机上只读取了一台工作 VM 的历史数据，经 `make metricslab` 回放过整条路，07 第 2.43 节的待核已核；真机的 agent、控制面还没升级）。管理界面看每组工作 VM 的监控：最近 30 分钟到 7 天的 CPU、内存、网络、磁盘读写、压力，数据取自 PVE 的 RRD，经 agent 现读（08 第 5.26 条，方案在 `proposals/work-vm-metrics.md`）。agent 加只读接口，要升级 agent；控制面转发；组详情加「监控」，图用自己画的 SVG，不加前端依赖。不改声明、数据库、VM 配置 | `internal/agent`、`agent/executors/pve`、`agent/server`、`test/fakepve`、`internal/control/api`、`agentclient`、`web/admin` | 03 第 2.1、4.6 节，07 第 2.43 节，11 第 5 节 | 无 | 小 |
 
 **并行与发布范围**。M14-03 和 12 可同时开始。M14-04、05 依次做，05 完成后 06、07 并行。基础门户的最长一条是 03 → 04 → 05 → 07 → 08 → 10。Meridian 的三包依次做：08A → 08C，08B 在 08A 之后随时能做。
 
@@ -771,3 +772,7 @@ R10 之后宿主机就满足上线门槛第 3 项。R12 之后对照 06 第 6 �
 2026-12-28：M14-17 写明真机上的测试组装成并交付。
 
 2026-12-28：加 M14-18，开组时自动启动 Meridian、用户端写「AI服务」。
+
+2026-12-28：加 M14-19，管理界面看工作 VM 的监控。
+
+2026-12-28：M14-19 写明真机数据回放过（`make metricslab`）。

@@ -520,3 +520,20 @@ func (c *Client) ConfirmRelease(ctx context.Context, version, sha string) error 
 	_, err := c.sendJSON(ctx, http.MethodPost, "/v1/agent/release/confirm", map[string]any{"version": version, "sha256": sha}, nil)
 	return err
 }
+
+// IsUnknownRoute reports an agent that does not have the endpoint at all:
+// Go's mux answers 404 or 405 without the JSON error body every handled
+// request carries (03 §1.3). It tells an older agent from a NotFound
+// answer about an object.
+func IsUnknownRoute(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == "" && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed)
+}
+
+// WorkMetrics reads the work VM history of a tenant (03 §2.1); the body
+// goes to the admin UI unchanged.
+func (c *Client) WorkMetrics(ctx context.Context, name, rng string) (json.RawMessage, error) {
+	var v json.RawMessage
+	err := c.getJSON(ctx, "/v1/metrics/tenants/"+url.PathEscape(name)+"/work?range="+url.QueryEscape(rng), &v)
+	return v, err
+}

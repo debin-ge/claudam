@@ -176,6 +176,10 @@ func (s *Server) routeQemu(q req, p []string) (any, error) {
 		return s.routeFirewall(q, "vm:"+strconv.Itoa(vmid), rest[1:])
 	case "pending":
 		return s.getConfig(vmid)
+	case "rrddata":
+		if q.method == http.MethodGet {
+			return s.rrdData(q, vmid)
+		}
 	}
 	return nil, errf(501, "not implemented: %s", q.path)
 }

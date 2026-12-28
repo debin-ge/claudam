@@ -58,6 +58,9 @@ type Server struct {
 	execs      map[int]map[int]*execState
 	agentCalls map[int]int // Guest Agent requests per VM, answered or not
 	execSeq    int
+	rrd        map[int]RRDFunc
+	rrdNow     time.Time
+	rrdReplay  map[int]map[string][]map[string]any
 	macSeq     int
 
 	// Permissions is what GET /access/permissions answers for the token

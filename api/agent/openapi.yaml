@@ -187,6 +187,33 @@ components:
         sha256: {type: string}
         signature: {type: string, description: base64 ed25519 signature over the sha256 hex string}
         force: {type: boolean}
+    WorkMetrics:
+      type: object
+      required: [vmid, range, stepSeconds, collectedAt, points]
+      properties:
+        vmid: {type: integer}
+        range: {type: string, enum: ["30m", "1h", "24h", "3d", "7d"]}
+        stepSeconds: {type: integer}
+        collectedAt: {type: string, format: date-time}
+        points:
+          type: array
+          items: {$ref: "#/components/schemas/MetricPoint"}
+    MetricPoint:
+      type: object
+      description: One time bucket. cpu and cpuMax are fractions of the allotted cores; mem is bytes (the host-side use, 07 §2.43); net and disk are bytes per second; psi are the "some" pressures in percent. Missing values are null.
+      required: [t, cpu, cpuMax, mem, netIn, netOut, diskRead, diskWrite, psiCpu, psiIo, psiMem]
+      properties:
+        t: {type: integer, description: Bucket start, Unix seconds}
+        cpu: {type: [number, "null"]}
+        cpuMax: {type: [number, "null"]}
+        mem: {type: [number, "null"]}
+        netIn: {type: [number, "null"]}
+        netOut: {type: [number, "null"]}
+        diskRead: {type: [number, "null"]}
+        diskWrite: {type: [number, "null"]}
+        psiCpu: {type: [number, "null"]}
+        psiIo: {type: [number, "null"]}
+        psiMem: {type: [number, "null"]}
   responses:
     Error:
       description: Error
@@ -239,6 +266,21 @@ paths:
       parameters: [{$ref: "#/components/parameters/Controller"}]
       responses:
         "200": {description: OK, content: {application/json: {schema: {type: object}}}}
+  /v1/metrics/tenants/{name}/work:
+    get:
+      summary: History of a tenant's work VM, read from PVE's RRD (03 §2.1, read-only)
+      parameters:
+        - {$ref: "#/components/parameters/Controller"}
+        - {$ref: "#/components/parameters/Name"}
+        - {name: range, in: query, required: true, schema: {type: string, enum: ["30m", "1h", "24h", "3d", "7d"]}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkMetrics"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /v1/resources:
     get:
       summary: List resources

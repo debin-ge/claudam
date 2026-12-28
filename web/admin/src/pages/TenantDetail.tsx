@@ -2,7 +2,7 @@
 // waits on, proxy and egress, the way in, the services reachable from
 // outside, whose it is (TenantOwner), history, its events, and the raw spec and status; the first tier
 // in the 操作 card and the second in the 危险操作 card at the foot
-// (TenantOps).
+// (TenantOps); the work VM's monitoring in a tab of 记录 (TenantMetrics).
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { BanIcon, XIcon } from "lucide-react";
@@ -16,6 +16,7 @@ import { Button } from "../components/ui/button";
 import { Table, TableBody, TableCell, TableRow } from "../components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { AccessOps, TenantActions, TenantLimits, TenantTier2 } from "./TenantOps";
+import { TenantMetrics } from "./TenantMetrics";
 import { TenantNote } from "./TenantNote";
 import { TenantOwner } from "./TenantOwner";
 import { TenantServices } from "./TenantServices";
@@ -194,6 +195,7 @@ function Tenant({ t, meta }: { t: TenantDetail; meta: Meta | undefined }) {
             <TabsTrigger value="events">事件</TabsTrigger>
             <TabsTrigger value="actions">动作记录</TabsTrigger>
             <TabsTrigger value="raw">原文（spec、status）</TabsTrigger>
+            <TabsTrigger value="metrics">工作 VM 监控</TabsTrigger>
           </TabsList>
           {/* Kept mounted: each tab fetches and refreshes as the parts did. */}
           <TabsContent value="history" keepMounted className="pt-2">
@@ -208,6 +210,10 @@ function Tenant({ t, meta }: { t: TenantDetail; meta: Meta | undefined }) {
           <TabsContent value="raw" keepMounted className="space-y-2 pt-2">
             <RawJSON label="spec" value={t.spec} />
             <RawJSON label="status" value={t.status} />
+          </TabsContent>
+          {/* Not kept mounted: the agent reads PVE only while this tab is open. */}
+          <TabsContent value="metrics" className="pt-2">
+            <TenantMetrics t={t} />
           </TabsContent>
         </Tabs>
       </Section>

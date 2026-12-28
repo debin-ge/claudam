@@ -377,7 +377,7 @@ v0.3 让各段严格串行，前一段不为真就不看后一段。这在第一
 
 v0.3 的例子写的是「代理变了从 `GatewayConfigured` 重做」，那是错的：网关的出站防火墙规则按代理的地址放行，不先改防火墙，新代理一定不通。
 
-**交付之后不再进工作 VM。** `WorkVerified` 和 `WorkSoftwareInstalled` 都是在交付之前做的，那时 VM 里还没有租户的东西。安装只在交付之前；交付过的组，安装这一步直接算完成，不进 VM（08 第 5.16 条）。`everReady` 为真之后，agent 默认不再对工作 VM 调用 Guest Agent：租户有 root，可以让 Guest Agent 返回任意内容或者干脆不返回，没有理由让宿主机上的 root 进程去解析它。之后对工作 VM 只看 PVE 自己知道的电源状态。`Verify` 动作可以显式要求再探测一次，带硬超时和输出上限，结果只当参考。
+**交付之后不再进工作 VM。** `WorkVerified` 和 `WorkSoftwareInstalled` 都是在交付之前做的，那时 VM 里还没有租户的东西。安装只在交付之前；交付过的组，安装这一步直接算完成，不进 VM（08 第 5.16 条）。`everReady` 为真之后，agent 默认不再对工作 VM 调用 Guest Agent：租户有 root，可以让 Guest Agent 返回任意内容或者干脆不返回，没有理由让宿主机上的 root 进程去解析它。之后对工作 VM 只看 PVE 自己知道的电源状态。`Verify` 动作可以显式要求再探测一次，带硬超时和输出上限，结果只当参考。管理界面看的工作 VM 监控只读 PVE 自己记的历史数据（RRD），由 agent 现读、控制面转发，不进状态和事件，也不经 Guest Agent（08 第 5.26 条，03 第 2.1 节）。
 
 `Blocked` 的原因：`ProxyCheckFailed`（等控制面换代理）、`InsufficientCapacity`（每 5 分钟自己重新评估，够了自动继续）、`DeleteQuotaExceeded`（等 `Retry` 或额度）、`OwnershipConflict`（目标 VMID 上有不属于这组的东西）、`PendingNetworkChanges`、`ForeignPendingSDNChanges`（宿主机上有别人没应用的网络改动或 SDN 改动，见第 6.8 节）。
 
@@ -1236,3 +1236,5 @@ v0.1（2026-12-08）：首版。
 2026-12-28：安装项改为每一组全部装、不按组选，次序在安装项页上排（08 第 5.24 条）：第 1、5.6 节和讲模板、重装的地方。
 
 2026-12-28：开组时自动启动 Meridian、自动开端口（08 第 5.25 条）：第 5.6 节调度的原因、风险表、第 16 节第 17 项。
+
+2026-12-28：第 5.5 节「交付之后不再进工作 VM」后加一句：工作 VM 的监控只读 PVE 的 RRD（M14-19，08 第 5.26 条）。

@@ -138,7 +138,7 @@ LimitNOFILE=65536
 | `SDN.Audit`、`SDN.Use` | 读 SDN；把 VM 网卡接到 VNet | 已核（网桥访问检查） |
 | `VM.Allocate` | 建、删 VM | 已核 |
 | `VM.Clone` | 克隆 | 待核 |
-| `VM.Audit` | 读 VM 配置与状态 | 待核 |
+| `VM.Audit` | 读 VM 配置与状态；读 VM 的历史数据 `rrddata`（工作 VM 的监控，03 第 2.1 节；07 第 2.43 节对照源码核过要这一项） | 待核 |
 | `VM.PowerMgmt` | 开机、关机、停止 | 待核 |
 | `VM.Config.CPU`、`VM.Config.Memory`、`VM.Config.Disk`、`VM.Config.Network`、`VM.Config.Options`、`VM.Config.HWType`、`VM.Config.CDROM`、`VM.Config.Cloudinit` | 克隆后的各项配置；VM 级防火墙规则用的是 `VM.Config.Network`（已核） | 其余待核 |
 | `VM.GuestAgent.Audit` | Guest Agent 的 `ping`、`info` | 已核 |
@@ -931,6 +931,8 @@ agent 的日志里这一步只记名字、修订号、脚本的 SHA-256、状态
 **交付记在 PVE 上。** 「这一代的工作 VM 交付过」原来只记在 agent 的本地库里，本地库丢了，重新播种后会重做 `WorkBooted`、`WorkVerified`，又对交付过的工作 VM 调用 Guest Agent。所以交付时还要写到 PVE 上：一组第一次到 `Ready`（这一代），agent 先在本地库记下交付，再把工作 VM 的归属标记改为带 `delivered=<代次>`（`PUT …/config` 只改 `description`，操作名 `tenant.work.mark`，不重启、不进 VM）。写失败下一轮再写；升级前就交付过的组也走这一步补上。核对基线时，带不带 `delivered` 都算对得上。
 
 本地库里没有这一组的交付记录时，agent 在这个进程里第一次处理它就读一次工作 VM 的配置：编号、角色、代次都对，`delivered` 就是当前代次，就按交付过的认领，在本地库里补上交付记录和 `everReady`，并把声明里的密码版本记为已写入（`cipassword` 读不回；它是「仅创建时」可改的字段，同一代里不会变）。之后 `WorkBooted`、`WorkVerified`、`WorkSoftwareInstalled` 直接算完成，不调用 Guest Agent。本地库里只有本地才知道的几项补不回来：工作 VM 的 SSH 主机密钥、验收探测的结果、各安装项的进度（`status.work.software`）、两个模板名，`status` 里这几项在下次重装之前是空的。`Verify` 动作带 `includeWork` 参数时才再跑一次第 7.3 节的脚本，沿用同样的超时和上限，输出当作不可信数据解析（只认上面结构里的字段，字符串限长），结果只写进动作的结果，不改任何条件。
+
+**监控**（08 第 5.26 条）。管理界面看的工作 VM 监控是 agent 应控制面的请求现读 PVE 的 `GET /nodes/{node}/qemu/{vmid}/rrddata`（03 第 2.1 节），只读、不进执行队列、不调 Guest Agent、不改 VM 配置，交付前后一样。PVE 对 VM 不记磁盘使用，内存是宿主机这边的占用（07 第 2.43 节）。
 
 重装（工作 VM 代次加一）会得到全新的磁盘、新的主机密钥、新的密码哈希版本，然后重走第 7.2、7.3、7.3a 节。
 
@@ -2026,3 +2028,5 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags sdnrehearse -o sdnrehearse 
 2026-12-22：按 M13 的沙箱核对改（07 第 2.35 节）：第 6.1 节服务端口改成 nftables 重定向到 sing-box 的一个入站 7892（原来每个端口一个入站，高位端口会撞上自己用过的本地端口）；新建速率 50 改 500、超过的回 RST；配方 4 加大连接跟踪表、缩短 `TIME_WAIT`；第 6.2 节什么时候重启 sing-box；第 6.3、6.5 节 `listeners` 只加 7892；第 13 节第 33 项、第 15.3 节跟着改。
 
 2026-12-22：M13 的 `claudam-gw`、配方 4 和 agent 写完，第 15.3 节跟着改；2026-12-21 那一条的「还没实现」作废。第 13 节第 31 到 34 项仍等真机（R15）。
+
+2026-12-28：第 3.2 节 `VM.Audit` 加读 `rrddata`；第 7.4 节加「监控」：只读 PVE 的历史数据（M14-19，08 第 5.26 条）。

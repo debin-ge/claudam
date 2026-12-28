@@ -1210,6 +1210,35 @@ Meridian 1.101.0，Claude Code 2.1.358，arm64 的容器，直接出网。没有
 
 没核的：用真账号登录、真的调用一次、x86-64 的工作 VM 上经代理装。
 
+### 2.43 VM 的历史数据（RRD，对照源码，2026-12-28）
+
+读的是 git.proxmox.com 上 `pve-cluster`、`pve-manager`、`qemu-server` 的主干（核对时比真机的 9.3.1 新）。真机上待核的两项在表后。为 08 第 5.26 条核的。
+
+| 事实 | 内容 | 出处 |
+|---|---|---|
+| 接口 | `GET /nodes/{node}/qemu/{vmid}/rrddata?timeframe=hour|day|week|month|year|decade&cf=AVERAGE|MAX`，要 `/vms/{vmid}` 上的 `VM.Audit`。返回数组，每个元素是一个时间桶：`time`（桶起点，Unix 秒）加各字段；没有数据的字段不出现 | qemu-server `API2/Qemu.pm`；pve-cluster `PVE/RRD.pm` |
+| 存储格式 | PVE 9 新建的 VM 记在 `pve-vm-9.0/<vmid>`：平均值和最大值各四档，每分钟 1 点存 1440 点、30 分钟 1 点存 1440 点、6 小时存 1440 点、1 周存 570 点 | pve-cluster `pmxcfs/status.c` 的 `rrd_def_vm_pve9_0` |
+| 各 `timeframe` 取回的点 | `hour`：60 秒 × 60；`day`：60 秒 × 1440；`week`：1800 秒 × 336；`month`：1800 秒 × 1440；`year`：6 小时 × 1440。起点是「当前时刻按分辨率取整，再往前数这么多个」，终点是取整后的前一秒；最后一桶只剩 `time` 时去掉 | `PVE/RRD.pm` 的 `create_rrd_data` |
+| 旧格式 | 从 PVE 8 升上来的 VM 还有 `pve2-vm/<vmid>`，取的范围起点落在旧文件里时先从旧文件按旧的分辨率取。真机装的就是 9，工作 VM 都是之后建的 | 同上 |
+| 字段 | `maxcpu`、`cpu`（占分配核数的比例，0 到 1）、`maxmem`、`mem`、`maxdisk`、`disk`、`netin`、`netout`、`diskread`、`diskwrite`、`memhost`、`pressurecpusome`、`pressurecpufull`、`pressureiosome`、`pressureiofull`、`pressurememorysome`、`pressurememoryfull`。`netin`、`netout`、`diskread`、`diskwrite` 是 DERIVE，取回的是每秒字节数；压力是 cgroup 的 `avg10`（百分比） | `rrd_def_vm_pve9_0`；pve-manager `Service/pvestatd.pm` 的 `update_qemu_status` |
+| `disk` | 对 VM 一律是 0（源码注释「no info available」）；`maxdisk` 是引导盘的大小 | qemu-server `QemuServer.pm` 的 `vmstatus` |
+| `mem` | 先取 VM 的 cgroup 内存占用（就是 `memhost`），有气球设备、VM 里报了 `total_mem` 和 `free_mem` 才改成两者之差。工作 VM 是 `balloon=0`（04 第 5.2 节），所以 `mem` 等于 `memhost`：宿主机为它实际占用的内存，VM 里用过就算进来，释放后基本不回落 | 同上 |
+| `netin`、`netout` | 按 VM 的 tap 网卡算，`netin` 是 tap 的发送，也就是 VM 收到的 | 同上 |
+| 采样 | pvestatd 大约每 10 秒更新一次，RRD 按 60 秒一桶平均；VM 停着时不写，那一段是空的 | pve-manager `pvestatd.pm` |
+
+**真机上核过**（2026-12-28，负责人同意后由我经 SSH 只读执行 `qm list` 和 `pvesh get /nodes/<节点>/qemu/11001/rrddata --timeframe hour|day|week --cf AVERAGE|MAX --output-format json`，结果存在负责人电脑的 `.local/rrd/`，不进仓库；SSH 主机密钥按 `deploy.env` 里固定的 ECDSA 指纹核对后才连）。对象是一台交付过、在跑的工作 VM（11001，4 核、4096 MiB）：
+
+| 项 | 实测 |
+|---|---|
+| 分辨率和点数 | `hour` 60 个、间隔都是 60 秒；`day` 1440 个、间隔都是 60 秒；`week` 336 个、间隔都是 1800 秒。和源码一致，是 `pve-vm-9.0` 格式 |
+| 字段 | 每个桶都有上表那 17 个字段加 `time`，没有别的；这台 VM 一直开着，没有只剩 `time` 的桶 |
+| `MAX` | `hour`、`day` 的 `MAX` 和 `AVERAGE` 逐字节相同（1 分钟那一档一个桶只有一个采样点）；`week` 的不同，CPU 最大值到过 23%，平均值不到 3%。所以界面只在 3 天、7 天画最大值是对的 |
+| `mem` | 一天里都在 4.30e9 字节左右，比分配的 4096 MiB（4.29e9）还多一点（含 QEMU 自己的开销）；7 天里有一次从约 3.5 GiB 跳到 4 GiB，之后不再回落。和上表「`mem` 等于 `memhost`」一致：这张图基本是一条贴着上限的直线 |
+| 压力 | CPU、内存的 `some` 一周里都是 0，IO 最高 0.001% |
+| 数值写法 | `pvesh` 的 JSON 里都是数字，没有字符串 |
+
+再经本机的模拟 PVE 原样回放、经 agent 程序和控制面取了一遍（`make metricslab RRD=.local/rrd`，06 M14-19）：五个范围的点数是 30、60、1440、144、336，没有空值，界面画得出来。
+
 ## 3. 编号、地址与容量
 
 ### 3.1 编号
@@ -1938,3 +1967,7 @@ echo "== smt: $(cat /sys/devices/system/cpu/smt/control 2>/dev/null)"
 2026-12-28：第 2.41 节补上升级后开的测试组：两项都装上并交付。
 
 2026-12-28：加第 2.42 节：Meridian 做成系统服务、换端口、运行中登录，在本机容器里实际运行。
+
+2026-12-28：加第 2.43 节：VM 的历史数据（RRD），对照源码；为工作 VM 的监控（08 第 5.26 条）核的，真机上两项待核。
+
+2026-12-28：第 2.43 节两项待核在真机上核过（只读，`pvesh get …/rrddata`）：分辨率、点数、字段和源码一致；`hour`、`day` 的 `MAX` 等于 `AVERAGE`；`mem` 贴着分配的上限。

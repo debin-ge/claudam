@@ -389,6 +389,33 @@ components:
         limit: {type: integer}
         used: {type: integer, description: The VMs that exist (reported by the agent)}
         pending: {type: integer, description: Declared VMs not created yet}
+    WorkMetrics:
+      type: object
+      required: [vmid, range, stepSeconds, collectedAt, points]
+      properties:
+        vmid: {type: integer}
+        range: {type: string, enum: ["30m", "1h", "24h", "3d", "7d"]}
+        stepSeconds: {type: integer}
+        collectedAt: {type: string, format: date-time}
+        points:
+          type: array
+          items: {$ref: "#/components/schemas/MetricPoint"}
+    MetricPoint:
+      type: object
+      description: One time bucket (03 §2.1). cpu and cpuMax are fractions of the allotted cores; mem is bytes the host uses for the VM (07 §2.43); net and disk are bytes per second; psi are the "some" pressures in percent. Missing values are null.
+      required: [t, cpu, cpuMax, mem, netIn, netOut, diskRead, diskWrite, psiCpu, psiIo, psiMem]
+      properties:
+        t: {type: integer, description: Bucket start, Unix seconds}
+        cpu: {type: [number, "null"]}
+        cpuMax: {type: [number, "null"]}
+        mem: {type: [number, "null"]}
+        netIn: {type: [number, "null"]}
+        netOut: {type: [number, "null"]}
+        diskRead: {type: [number, "null"]}
+        diskWrite: {type: [number, "null"]}
+        psiCpu: {type: [number, "null"]}
+        psiIo: {type: [number, "null"]}
+        psiMem: {type: [number, "null"]}
     HistoryEntry:
       type: object
       properties:
@@ -2800,6 +2827,22 @@ paths:
                   total: {type: integer}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /api/v1/tenants/{id}/metrics/work:
+    get:
+      summary: Work VM history from PVE's RRD, forwarded to the host's agent (03 §4.6, M14-19)
+      parameters:
+        - {$ref: "#/components/parameters/TenantId"}
+        - {name: range, in: query, schema: {type: string, enum: ["30m", "1h", "24h", "3d", "7d"], default: "1h"}}
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkMetrics"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
   /api/v1/tenants/{id}/credentials:
     get:
       summary: Work VM root password (audited, Cache-Control no-store)

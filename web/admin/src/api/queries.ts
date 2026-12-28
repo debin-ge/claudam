@@ -24,6 +24,7 @@ import type {
   TenantHistory,
   TenantRow,
   WhoAmI,
+  WorkMetrics,
 } from "./types";
 
 export const POLL_MS = 10_000;
@@ -144,6 +145,23 @@ export function useTenantHistory(id: string, enabled: boolean) {
       return items.length < HISTORY_PAGE ? undefined : items[items.length - 1]?.id;
     },
     staleTime: Infinity,
+  });
+}
+
+/**
+ * The work VM history of one range (03 §4.6), only while the tab is open.
+ * 30 minutes and an hour refresh every minute; the longer ranges change
+ * slowly and refresh only when asked. Errors are not retried: AgentTooOld
+ * or a host that is not connected will not change in a second.
+ */
+export function useWorkMetrics(id: string, range: string, enabled: boolean, every: number | false) {
+  return useQuery({
+    queryKey: ["tenant", id, "metrics", range],
+    enabled,
+    queryFn: ({ signal }) => request<WorkMetrics>("GET", `/api/v1/tenants/${encodeURIComponent(id)}/metrics/work${query({ range })}`, { signal }),
+    refetchInterval: every,
+    refetchIntervalInBackground: false,
+    retry: false,
   });
 }
 

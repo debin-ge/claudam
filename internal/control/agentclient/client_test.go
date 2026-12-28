@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,11 +22,16 @@ type agent struct {
 	mu       sync.Mutex
 	versions []string
 	puts     []map[string]string // apiVersion and the headers of each PUT
+	metrics  http.HandlerFunc    // answers /v1/metrics/... when set
 }
 
 func (a *agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.metrics != nil && strings.HasPrefix(r.URL.Path, "/v1/metrics/") {
+		a.metrics(w, r)
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		_ = json.NewEncoder(w).Encode(map[string]any{"version": "x", "apiVersions": a.versions})
@@ -135,5 +141,39 @@ func TestLegacyUntilInfo(t *testing.T) {
 				t.Fatalf("headers %v", p)
 			}
 		})
+	}
+}
+
+// An agent from before M14-19 has no metrics route: the mux answers a bare
+// 404. That is told apart from the agent's own NotFound (03 §4.6).
+func TestWorkMetricsUnknownRoute(t *testing.T) {
+	ctx := context.Background()
+	a, c := newPair(t, resources.APIVersions())
+	a.mu.Lock()
+	a.metrics = func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("range") {
+		case "old":
+			http.NotFound(w, r)
+		case "gone":
+			w.WriteHeader(404)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "NotFound", "message": "x", "details": map[string]any{"reason": "NoWorkVM"}}})
+		default:
+			if r.URL.Path != "/v1/metrics/tenants/Zk7mP2/work" {
+				t.Errorf("path %s", r.URL.Path)
+			}
+			_, _ = w.Write([]byte(`{"vmid":11007,"points":[]}`))
+		}
+	}
+	a.mu.Unlock()
+	if _, err := c.WorkMetrics(ctx, "Zk7mP2", "old"); !IsUnknownRoute(err) {
+		t.Fatalf("old agent: %v", err)
+	}
+	_, err := c.WorkMetrics(ctx, "Zk7mP2", "gone")
+	if IsUnknownRoute(err) || !IsCode(err, resources.CodeNotFound) {
+		t.Fatalf("NotFound: %v", err)
+	}
+	raw, err := c.WorkMetrics(ctx, "Zk7mP2", "1h")
+	if err != nil || string(raw) != `{"vmid":11007,"points":[]}` {
+		t.Fatalf("%s %v", raw, err)
 	}
 }

@@ -7,6 +7,7 @@ import { NOW, ago, conditions, meta } from "./build";
 import type { Reply, Scenario } from "./common";
 import { down, err, hostile, ok } from "./common";
 import { accessPoint, host1, host2, hosts, templates } from "./hosts";
+import { metricsReads } from "./metrics";
 import { actionAt, actionRef, second, tier1, tier2, tier3 } from "./operations";
 import { portalMail, portalOffReads, portalReads, portalRefusals } from "./portal";
 import { proxies } from "./proxies";
@@ -37,6 +38,7 @@ export { logTail } from "./tenants";
 const reads: Record<string, Reply | Reply[]> = {
   ...second.reads,
   ...portalReads,
+  ...metricsReads(),
   "GET /api/v1/status/brief": ok(brief),
   "GET /api/v1/status": ok(status),
   "GET /api/v1/meta": ok(meta),

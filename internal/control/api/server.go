@@ -106,6 +106,9 @@ type Server struct {
 	dummy     string
 	// hashHook runs before every password comparison (tests count them).
 	hashHook func()
+	// metricsAgentHook replaces the connection to an agent for the work VM
+	// metrics (tests).
+	metricsAgentHook func(ctx context.Context, host string) (workMetricsAgent, error)
 	// hashing bounds the password computations at a time (03 §4.9).
 	hashing *credential.Gate
 }
@@ -253,6 +256,12 @@ func (e *HTTPError) Error() string { return e.Err.Error() }
 // Errorf builds an HTTPError.
 func Errorf(status int, code, format string, args ...any) *HTTPError {
 	return &HTTPError{Status: status, Err: resources.Errf(code, format, args...)}
+}
+
+// WithDetail adds one detail entry and returns e.
+func (e *HTTPError) WithDetail(k string, v any) *HTTPError {
+	e.Err = e.Err.WithDetail(k, v)
+	return e
 }
 
 func statusFor(code string) int {

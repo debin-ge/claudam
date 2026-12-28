@@ -180,6 +180,7 @@ export function tenant(o: TenantOptions): TenantDetail {
             gateway: { limits: { maxConnections: 2048, newTcpPerSecond: 200, newUdpPerSecond: 100 } },
             work: {
               power: "Unmanaged",
+              sizes: { cores: 4, memoryMiB: 4096, diskGiB: 40 },
               diskLimits: {
                 iopsRead: 30000, iopsWrite: 6000, mbpsRead: 160, mbpsWrite: 160,
                 burstIopsRead: 60000, burstIopsWrite: 12000, burstMbpsRead: 320, burstMbpsWrite: 320, burstSeconds: 60,

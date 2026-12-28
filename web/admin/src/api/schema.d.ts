@@ -4080,6 +4080,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenants/{id}/metrics/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Work VM history from PVE's RRD, forwarded to the host's agent (03 §4.6, M14-19) */
+        get: {
+            parameters: {
+                query?: {
+                    range?: "30m" | "1h" | "24h" | "3d" | "7d";
+                };
+                header?: never;
+                path: {
+                    id: components["parameters"]["TenantId"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkMetrics"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+                503: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tenants/{id}/credentials": {
         parameters: {
             query?: never;
@@ -4861,6 +4905,30 @@ export interface components {
             used?: number;
             /** @description Declared VMs not created yet */
             pending?: number;
+        };
+        WorkMetrics: {
+            vmid: number;
+            /** @enum {string} */
+            range: "30m" | "1h" | "24h" | "3d" | "7d";
+            stepSeconds: number;
+            /** Format: date-time */
+            collectedAt: string;
+            points: components["schemas"]["MetricPoint"][];
+        };
+        /** @description One time bucket (03 §2.1). cpu and cpuMax are fractions of the allotted cores; mem is bytes the host uses for the VM (07 §2.43); net and disk are bytes per second; psi are the "some" pressures in percent. Missing values are null. */
+        MetricPoint: {
+            /** @description Bucket start */
+            t: number;
+            cpu: number | null;
+            cpuMax: number | null;
+            mem: number | null;
+            netIn: number | null;
+            netOut: number | null;
+            diskRead: number | null;
+            diskWrite: number | null;
+            psiCpu: number | null;
+            psiIo: number | null;
+            psiMem: number | null;
         };
         HistoryEntry: {
             /** @description Pages GET /api/v1/tenants/{id}/history with before */

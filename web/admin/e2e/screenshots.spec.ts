@@ -2,7 +2,7 @@
 // the design (M9-10, proposals/web-admin-style.md §3 step 5). Skipped unless
 // CLAUDAM_SHOTS is set; the images go to test-results/shots/ (git-ignored), not
 // into the repository.
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { expect, test } from "./support";
 import type { scenarios } from "../src/fixtures/scenarios";
 
@@ -48,6 +48,43 @@ test.describe("screenshots", () => {
       await page.screenshot({ path: `${out}/${name}.png`, fullPage: true });
     });
   }
+
+  // The answers of make metricslab (recorded on a real host, replayed),
+  // copied to test-results/rrd/ (git-ignored); skipped without them.
+  for (const range of ["1h", "24h", "7d"]) {
+    test(`30-replayed-metrics-${range}`, async ({ page, api }) => {
+      const file = `test-results/rrd/${range}.json`;
+      test.skip(!existsSync(file), "no replayed answers in test-results/rrd/");
+      mkdirSync(out, { recursive: true });
+      await api.use("overview");
+      await api.loggedIn();
+      await page.route(/\/api\/v1\/tenants\/aB3xQ9\/metrics\/work\?range=/, (route) => {
+        const r = new URL(route.request().url()).searchParams.get("range")!;
+        const f = `test-results/rrd/${r}.json`;
+        return existsSync(f) ? route.fulfill({ status: 200, contentType: "application/json", body: readFileSync(f, "utf8") }) : route.abort();
+      });
+      await page.goto("/tenants/aB3xQ9");
+      await page.getByRole("tab", { name: "工作 VM 监控" }).click();
+      if (range !== "1h") await page.getByRole("button", { name: { "24h": "24 小时", "7d": "7 天" }[range]! }).click();
+      await expect(page.getByRole("main").locator("figure")).toHaveCount(5);
+      await page.waitForTimeout(300);
+      await page.getByRole("tabpanel", { name: "工作 VM 监控" }).screenshot({ path: `${out}/30-replayed-metrics-${range}.png` });
+    });
+  }
+
+  test("29-tenant-metrics", async ({ page, api }) => {
+    mkdirSync(out, { recursive: true });
+    await api.use("overview");
+    await api.loggedIn();
+    await page.goto("/tenants/aB3xQ9");
+    await page.getByRole("tab", { name: "工作 VM 监控" }).click();
+    await expect(page.getByRole("main").locator("figure")).toHaveCount(5);
+    const net = page.getByRole("img", { name: "网络，收、发" });
+    await net.scrollIntoViewIfNeeded();
+    const box = (await net.boundingBox())!;
+    await net.hover({ position: { x: box.width * 0.8, y: box.height / 2 } });
+    await page.screenshot({ path: `${out}/29-tenant-metrics.png` });
+  });
 
   test("17-login", async ({ page, api }) => {
     mkdirSync(out, { recursive: true });

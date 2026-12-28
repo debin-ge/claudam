@@ -761,3 +761,17 @@ func (c *Client) Exec(ctx context.Context, clock reconcile.Clock, vmid int, cmd 
 
 // DecodeJSON decodes guest stdout as JSON.
 func DecodeJSON(s string, out any) error { return json.Unmarshal([]byte(s), out) }
+
+// ---------- history (RRD) ----------
+
+// RRDData reads GET /nodes/{node}/qemu/{vmid}/rrddata (07 §2.43): one map
+// per time bucket, "time" plus whatever fields PVE has for it. Read-only;
+// the caller whitelists the fields.
+func (c *Client) RRDData(ctx context.Context, vmid int, timeframe, cf string) ([]map[string]any, error) {
+	var raw []map[string]any
+	q := url.Values{"timeframe": {timeframe}, "cf": {cf}}
+	if err := c.Get(ctx, c.N("/qemu/%d/rrddata", vmid), q, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}

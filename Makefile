@@ -9,7 +9,7 @@ BIN       := bin
 STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@v0.8.2
 SCRIPTS   := $(patsubst deploy/agent/%,%,$(wildcard deploy/agent/*.sh deploy/agent/tests/*.sh))
 
-.PHONY: all ci vet lint test test-race build claudam-gw claudam-ap agent control image shellcheck test-scripts test-systemd test-install-shell test-rename gwlab aplab caplab s3lab weblab portallab hostlab release-package host-deploy golden clean check-public web-tools web-install web-check web-types web-image web-dev web-e2e web-e2e-run e2e-pages tenant-install tenant-same tenant-check tenant-types tenant-preview tenant-e2e tenant-e2e-run
+.PHONY: all ci vet lint test test-race build claudam-gw claudam-ap agent control image shellcheck test-scripts test-systemd test-install-shell test-rename gwlab aplab caplab s3lab weblab portallab metricslab hostlab release-package host-deploy golden clean check-public web-tools web-install web-check web-types web-image web-dev web-e2e web-e2e-run e2e-pages tenant-install tenant-same tenant-check tenant-types tenant-preview tenant-e2e tenant-e2e-run
 
 all: build
 
@@ -230,6 +230,12 @@ weblab:
 # Needs Docker Desktop. PORTALLAB_ONLY=<project> runs one browser's tests.
 portallab: tenant-install
 	PLAYWRIGHT_IMAGE=$(PLAYWRIGHT_IMAGE) $(GO) test -tags portallab -count=1 -v -timeout 30m ./test/portallab/
+
+# Replays rrddata recorded on a real host (pvesh get …/rrddata, kept out of
+# git in .local/) through the simulated PVE, the agent program and
+# claudam-control (M14-19); writes control's answers to $(RRD)/out/.
+metricslab:
+	CLAUDAM_RRD_DIR=$(abspath $(RRD)) $(GO) test -tags metricslab -count=1 -v -timeout 10m ./test/metricslab/
 
 # The release package (08 §2.17, 09 §13.1): dist/<VERSION>/claudam-<VERSION>-
 # linux-<ARCH>.tar.gz and SHA256SUMS, built in pinned images; the same
