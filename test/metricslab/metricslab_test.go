@@ -115,7 +115,9 @@ func TestReplay(t *testing.T) {
 	c := e.StartControl(pgtest.URL(t), keysDir)
 	c.Declare(resources.KindHostConfig, harness.Node, fixture.HostConfigSpec())
 	gen := c.Declare(resources.KindTenant, fixture.TenantID, spec)
-	if _, err := c.DB.Pool.Exec(t.Context(), `INSERT INTO tenants (id, host, slot, phase, note) VALUES ($1, $2, $3, 'Declared', 'metricslab')`,
+	// Created before any recording, so the control plane's cutoff at the
+	// tenant's creation (03 §4.6) keeps every replayed bucket.
+	if _, err := c.DB.Pool.Exec(t.Context(), `INSERT INTO tenants (id, host, slot, phase, note, created_at) VALUES ($1, $2, $3, 'Declared', 'metricslab', '2000-01-01T00:00:00Z')`,
 		fixture.TenantID, harness.Node, spec.Slot); err != nil {
 		t.Fatal(err)
 	}

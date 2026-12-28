@@ -22,14 +22,22 @@ function wave(i: number, period: number, phase = 0): number {
   return (Math.sin((2 * Math.PI * (i + phase)) / period) + 1) / 2;
 }
 
+/**
+ * When aB3xQ9 was created: inside the 7-day range only, so that range
+ * starts late (the control plane drops the buckets before, 03 §4.6).
+ */
+export const CREATED = new Date(Date.parse(NOW) - 2 * 86400_000).toISOString().replace(/\.\d+Z$/, "Z");
+
 export function workMetrics(range: keyof typeof ranges): WorkMetrics {
   const { step, count } = ranges[range];
+  const since = Date.parse(CREATED) / 1000;
   const end = Math.floor(Date.parse(NOW) / 1000 / step) * step - step;
   const points: MetricPoint[] = [];
   for (let i = 0; i < count; i++) {
     const t = end - (count - 1 - i) * step;
     // PVE skips a bucket now and then: the line breaks there.
     if (i === Math.floor(count * 0.3)) continue;
+    if (t < since) continue;
     // The VM was stopped for a while: buckets with nulls.
     const stopped = i >= Math.floor(count * 0.6) && i < Math.floor(count * 0.6) + Math.max(2, Math.floor(count / 20));
     const cpu = 0.08 + 0.35 * wave(i, count / 3) * wave(i, 7);
@@ -47,7 +55,7 @@ export function workMetrics(range: keyof typeof ranges): WorkMetrics {
       psiMem: stopped ? null : 0,
     });
   }
-  return { vmid: 11001, range, stepSeconds: step, collectedAt: NOW, points };
+  return { vmid: 11001, range, stepSeconds: step, collectedAt: NOW, since: CREATED, points };
 }
 
 /** The metrics routes of the overview scenario. */

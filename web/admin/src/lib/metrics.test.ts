@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBitRate, formatByteRate, formatBytes, formatPercent, linePath, nearest, niceBytesMax, niceMax, timeTicks } from "./metrics";
+import { formatBitRate, formatByteRate, formatBytes, formatPercent, linePath, nearest, niceBytesMax, niceMax, timeTicks, createdInside } from "./metrics";
 
 describe("scales", () => {
   it("rounds up to 1, 2, 5 × 10^n", () => {
@@ -69,5 +69,17 @@ describe("lines", () => {
       expect(t >= from && t <= from + 3600).toBe(true);
     }
     expect(timeTicks(10, 10)).toEqual([]);
+  });
+});
+
+describe("createdInside", () => {
+  const at = "2026-12-28T10:54:00Z";
+  it("is true only when the tenant was created within the range", () => {
+    expect(createdInside("1h", at, "2026-12-28T10:00:00Z")).toBe(true);
+    expect(createdInside("1h", at, "2026-12-28T09:50:00Z")).toBe(false);
+    expect(createdInside("24h", at, "2026-12-28T08:33:13Z")).toBe(true);
+    expect(createdInside("7d", at, "2026-12-21T10:53:59Z")).toBe(false);
+    expect(createdInside("7d", at, "2026-12-21T10:54:01Z")).toBe(true);
+    expect(createdInside("30m", at, undefined)).toBe(false);
   });
 });

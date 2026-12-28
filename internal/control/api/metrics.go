@@ -83,9 +83,15 @@ func (s *Server) tenantWorkMetrics(w http.ResponseWriter, r *http.Request) error
 	defer cancel()
 	raw, err := c.WorkMetrics(actx, t.ID, rng)
 	if err == nil {
+		out, ferr := sinceCreated(raw, t.CreatedAt)
+		if ferr != nil {
+			s.Log.Warn("work metrics", "tenant", t.ID, "host", host, "err", ferr)
+			return Errorf(http.StatusServiceUnavailable, resources.CodeUnavailable, "the agent on %s could not read the history", host).
+				WithDetail("reason", "MetricsUnavailable")
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(raw)
+		_, _ = w.Write(out)
 		return nil
 	}
 	var ae *agentclient.Error
@@ -108,4 +114,41 @@ func (s *Server) tenantWorkMetrics(w http.ResponseWriter, r *http.Request) error
 	}
 	s.Log.Warn("work metrics", "tenant", t.ID, "host", host, "err", err)
 	return hostDisconnected(host)
+}
+
+// sinceCreated drops the buckets that start before the tenant was created
+// and adds "since" (03 §4.6, 08 rule 5.26): PVE keeps a deleted VM's RRD,
+// so a reused slot would show the previous VM's history (07 §2.43). The
+// bucket that straddles the creation goes too. Everything else in the
+// agent's answer stays as it was, field for field.
+func sinceCreated(raw json.RawMessage, created time.Time) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	var pts []json.RawMessage
+	if err := json.Unmarshal(m["points"], &pts); err != nil {
+		return nil, err
+	}
+	from := created.Unix()
+	kept := make([]json.RawMessage, 0, len(pts))
+	for _, p := range pts {
+		var b struct {
+			T *int64 `json:"t"`
+		}
+		if err := json.Unmarshal(p, &b); err != nil || b.T == nil {
+			return nil, errors.New("a point without t")
+		}
+		if *b.T >= from {
+			kept = append(kept, p)
+		}
+	}
+	var err error
+	if m["points"], err = json.Marshal(kept); err != nil {
+		return nil, err
+	}
+	if m["since"], err = json.Marshal(created.UTC().Format(time.RFC3339)); err != nil {
+		return nil, err
+	}
+	return json.Marshal(m)
 }

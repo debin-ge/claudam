@@ -41,6 +41,8 @@ describe("TenantMetrics", () => {
     expect(urls.at(-1)).toContain("/api/v1/tenants/aB3xQ9/metrics/work?range=1h");
     expect(screen.getByRole("button", { name: "1 小时" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText(/每分钟自动刷新/)).toBeTruthy();
+    // Created two days ago (fixtures): no note within the hour.
+    expect(screen.queryByTestId("metrics-since")).toBeNull();
     for (const label of ["30 分钟", "24 小时", "3 天", "7 天"]) {
       fireEvent.click(screen.getByRole("button", { name: label }));
       await waitFor(() => expect(screen.getByRole("button", { name: label }).getAttribute("aria-pressed")).toBe("true"));
@@ -50,6 +52,8 @@ describe("TenantMetrics", () => {
     expect(await screen.findByText("不自动刷新。", { exact: false })).toBeTruthy();
     // The long ranges add the peak to the CPU chart.
     await waitFor(() => expect(screen.getByLabelText(/CPU.*平均、最大/)).toBeTruthy());
+    // 7 days reach back before the tenant was created: the chart starts late, and says why.
+    expect((await screen.findByTestId("metrics-since")).textContent).toMatch(/这一组建于.*之前同一编号的 VM 属于别的组/);
   });
 
   it("shows the value under the pointer", async () => {

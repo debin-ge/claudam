@@ -14,6 +14,7 @@ import { Button } from "../components/ui/button";
 import {
   RANGES,
   autoRefresh,
+  createdInside,
   formatBitRate,
   formatByteRate,
   formatBytes,
@@ -66,6 +67,11 @@ export function TenantMetrics({ t }: { t: TenantDetail }) {
           )}
         </span>
       </div>
+      {q.data && createdInside(range, q.data.collectedAt, q.data.since) && (
+        <p className="text-xs text-muted-foreground" data-testid="metrics-since">
+          这一组建于 <Time at={q.data.since} />，图从那时开始。之前同一编号的 VM 属于别的组，它的历史不显示。
+        </p>
+      )}
       {q.data ? (
         <Charts m={q.data} sizes={sizesOf(t)} long={range === "3d" || range === "7d" || range === "24h"} showMax={range === "3d" || range === "7d"} />
       ) : q.isError ? (

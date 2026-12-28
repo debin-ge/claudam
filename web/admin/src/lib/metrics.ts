@@ -2,14 +2,24 @@
 // formats and the line paths. Pure functions, tested in metrics.test.ts.
 
 export const RANGES = [
-  { value: "30m", label: "30 分钟" },
-  { value: "1h", label: "1 小时" },
-  { value: "24h", label: "24 小时" },
-  { value: "3d", label: "3 天" },
-  { value: "7d", label: "7 天" },
+  { value: "30m", label: "30 分钟", seconds: 1800 },
+  { value: "1h", label: "1 小时", seconds: 3600 },
+  { value: "24h", label: "24 小时", seconds: 86400 },
+  { value: "3d", label: "3 天", seconds: 259200 },
+  { value: "7d", label: "7 天", seconds: 604800 },
 ] as const;
 
 export type Range = (typeof RANGES)[number]["value"];
+
+/**
+ * Whether the tenant was created inside the range shown: the control plane
+ * drops the buckets before its creation (03 §4.6), so the chart starts late.
+ */
+export function createdInside(r: Range, collectedAt: string, since: string | undefined): boolean {
+  if (!since) return false;
+  const secs = RANGES.find((x) => x.value === r)!.seconds;
+  return Date.parse(since) > Date.parse(collectedAt) - secs * 1000;
+}
 
 /** Ranges refreshed every minute while shown; the others only on request. */
 export function autoRefresh(r: Range): boolean {

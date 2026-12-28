@@ -391,12 +391,13 @@ components:
         pending: {type: integer, description: Declared VMs not created yet}
     WorkMetrics:
       type: object
-      required: [vmid, range, stepSeconds, collectedAt, points]
+      required: [vmid, range, stepSeconds, collectedAt, since, points]
       properties:
         vmid: {type: integer}
         range: {type: string, enum: ["30m", "1h", "24h", "3d", "7d"]}
         stepSeconds: {type: integer}
         collectedAt: {type: string, format: date-time}
+        since: {type: string, format: date-time, description: "The tenant's creation; buckets starting before it are dropped (a reused vmid still has the previous VM's history in PVE, 07 §2.43)"}
         points:
           type: array
           items: {$ref: "#/components/schemas/MetricPoint"}

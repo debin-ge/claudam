@@ -4913,6 +4913,11 @@ export interface components {
             stepSeconds: number;
             /** Format: date-time */
             collectedAt: string;
+            /**
+             * Format: date-time
+             * @description The tenant's creation; buckets starting before it are dropped (a reused vmid still has the previous VM's history in PVE, 07 §2.43)
+             */
+            since: string;
             points: components["schemas"]["MetricPoint"][];
         };
         /** @description One time bucket (03 §2.1). cpu and cpuMax are fractions of the allotted cores; mem is bytes the host uses for the VM (07 §2.43); net and disk are bytes per second; psi are the "some" pressures in percent. Missing values are null. */
