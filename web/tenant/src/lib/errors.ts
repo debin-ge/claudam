@@ -33,7 +33,6 @@ const fields: Record<string, string> = {
   pending: "这次 Google 登录已经结束，请重新开始。",
   publicKey: "这把公钥用不了。要一行，ed25519 或 ECDSA 的。",
   purpose: "用途要写，最多 500 个字符。",
-  software: "能装的东西刚改过，刷新页面重新选。",
   termsVersion: "条款刚更新过。刷新页面，看过新的一版再继续。",
   token: "这个链接用过了、过期了，或者没有复制全。重新要一个。",
 };

@@ -139,9 +139,9 @@ describe("requests", () => {
     serve("followUp");
     const { container } = show(<RequestsPage />);
     const mine = await card(ben.email);
-    // The list of install items opens by itself only where one is gone.
-    await within(await card(anna.email)).findByText("已经没有这一项");
-    expect(within(mine).queryByRole("checkbox")).toBeNull();
+    // Said once for all of them, nothing to choose (08 §5.24).
+    await waitFor(() => expect(screen.getByTestId("auto-software").textContent).toContain("node、meridian、ripgrep"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(mine.textContent).toContain("跑一个小的 Node 服务，\n再用命令行写点东西。");
     expect(screen.getByRole("heading", { name: "待批的申请 (3)" })).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("room").textContent).toMatch(/^现在还能放 \d+ 组，空闲的代理还有 \d+ 个/));
@@ -152,24 +152,12 @@ describe("requests", () => {
     noMarkup(container);
   });
 
-  it("approves as asked for with one click", async () => {
+  it("approves with one click", async () => {
     const sent = serve("followUp");
     show(<RequestsPage />);
     await press("批准", await card(ben.email));
     expect((await screen.findByRole("link", { name: "nEw001" })).getAttribute("href")).toBe("/tenants/nEw001");
     expect(writes(sent)).toEqual([{ line: "POST /api/v1/environment-requests/req_ben/approve", body: {} }]);
-  });
-
-  it("does not approve an install item that is gone; without it, sends the list it installs", async () => {
-    const sent = serve("followUp");
-    show(<RequestsPage />);
-    const c = await card(anna.email);
-    await waitFor(() => expect(button("批准", c).title).toContain("old-tool"));
-    expect(button("批准", c).disabled).toBe(true);
-    fireEvent.click(within(c).getByRole("checkbox", { name: /old-tool/ }));
-    await press("按改过的安装项批准", c);
-    await screen.findByRole("link", { name: "nEw002" });
-    expect(writes(sent)).toEqual([{ line: "POST /api/v1/environment-requests/req_oldtool/approve", body: { software: ["node"] } }]);
   });
 
   it("refuses with a reason the user reads", async () => {

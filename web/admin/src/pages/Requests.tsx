@@ -1,18 +1,16 @@
 // Users' requests for a tenant (11 §5 M14, 03 §4.13): the ones waiting on
-// top, each to approve (with other install items if need be) or refuse;
-// then all of them. Approving opens a tenant and takes a proxy.
+// top, each to approve or refuse; then all of them. Approving opens a tenant and takes a proxy.
 import { useState } from "react";
 import { Link } from "react-router";
 import { approveRequest, rejectRequest, useEnvironmentRequests, type EnvironmentRequest, type RequestFilter } from "../api/portal";
-import { useSoftwareList, useStatus } from "../api/queries";
+import { useStatus } from "../api/queries";
+import { AutoSoftware } from "../components/AutoSoftware";
 import { Actor, Paging } from "../components/lists";
 import { Choose } from "../components/form";
 import { FormDialog } from "../components/FormDialog";
 import { OpBar, OpButton, OpOutcome, useOps, useWriteGate, type Ops } from "../components/ops";
 import { RequestState, UserLink, Written } from "../components/portal";
-import { listProblem, sameList, SoftwarePicker } from "../components/SoftwarePicker";
-import { Fields, Fold, Loaded, None, PageHeader, Phase, Section, Time } from "../components/status";
-import { Badge } from "../components/ui/badge";
+import { Fields, Loaded, None, PageHeader, Phase, Section, Time } from "../components/status";
 import { Button } from "../components/ui/button";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -37,6 +35,9 @@ export function RequestsPage() {
               <None text="没有待批的申请" />
             ) : (
               <>
+                <div className="mb-4">
+                  <AutoSoftware />
+                </div>
                 <ul className="divide-y" aria-label="待批的申请">
                   {rows.map((r) => (
                     <Pending key={r.id} r={r} ops={ops} />
@@ -81,14 +82,7 @@ function Room() {
 function Pending({ r, ops }: { r: EnvironmentRequest; ops: Ops }) {
   const gate = useWriteGate();
   const id = r.id ?? "";
-  const asked = r.software ?? [];
-  const list = useSoftwareList().data;
-  const items = list && (list.items ?? []);
-  const [software, setSoftware] = useState<string[]>(asked);
   const [refusing, setRefusing] = useState(false);
-  const changed = !sameList(software, asked);
-  // Without the list claudam-control alone says whether an item is gone.
-  const problem = items && software.length > 0 ? listProblem(items, software) : null;
   const who = r.user?.email ?? "已注销的用户";
   return (
     <li className="space-y-3 py-4 text-sm first:pt-0 last:pb-0" aria-label={who}>
@@ -98,33 +92,15 @@ function Pending({ r, ops }: { r: EnvironmentRequest; ops: Ops }) {
           申请于 <Time at={r.createdAt} relative />
         </span>
       </div>
-      <Fields
-        rows={[
-          ["用途", <Written text={r.purpose} />],
-          ["要的安装项", asked.length > 0 ? <Names names={asked} /> : <None text="没选" />],
-        ]}
-      />
-      {/* Opened by itself only when an item asked for is gone, so once the list is there. */}
-      {items && (
-        <Fold label={changed ? "改安装项（改过了，按下面这份装）" : "改安装项"} open={problem !== null}>
-          <SoftwarePicker items={items} value={software} onChange={setSoftware} />
-          {changed && (
-            <Button type="button" size="xs" variant="ghost" onClick={() => setSoftware(asked)}>
-              改回用户选的
-            </Button>
-          )}
-        </Fold>
-      )}
+      <Fields rows={[["用途", <Written text={r.purpose} />]]} />
       <OpBar gate={gate} inline>
         <OpButton
           ops={ops}
           gate={gate}
-          label={changed ? "按改过的安装项批准" : "批准"}
+          label="批准"
           variant="default"
-          disabled={problem !== null}
-          title={problem ?? undefined}
           run={async () => {
-            const a = await approveRequest(id, changed ? software : undefined);
+            const a = await approveRequest(id);
             return {
               kind: "done",
               body: (
@@ -182,18 +158,6 @@ function Refuse({ who, send, onClose }: { who: string; send: (reason: string) =>
   );
 }
 
-function Names({ names }: { names: string[] }) {
-  return (
-    <span className="inline-flex flex-wrap gap-1.5">
-      {names.map((n) => (
-        <Badge key={n} variant="outline" className="font-mono">
-          {n}
-        </Badge>
-      ))}
-    </span>
-  );
-}
-
 /** Requests in every state, newest first; on a user's page without the user. */
 export function RequestTable({ filter, withUser = true }: { filter: RequestFilter; withUser?: boolean }) {
   const q = useEnvironmentRequests(filter);
@@ -211,7 +175,6 @@ export function RequestTable({ filter, withUser = true }: { filter: RequestFilte
                   <TableHead>申请于</TableHead>
                   {withUser && <TableHead>用户</TableHead>}
                   <TableHead>用途</TableHead>
-                  <TableHead>安装项</TableHead>
                   <TableHead>结果</TableHead>
                 </TableRow>
               </TableHeader>
@@ -229,7 +192,6 @@ export function RequestTable({ filter, withUser = true }: { filter: RequestFilte
                     <TableCell className="max-w-md min-w-56 whitespace-normal">
                       <Written text={r.purpose} className="line-clamp-4" />
                     </TableCell>
-                    <TableCell className="whitespace-normal">{(r.software ?? []).length > 0 ? <Names names={r.software ?? []} /> : "—"}</TableCell>
                     <TableCell className="min-w-48 space-y-1 whitespace-normal">
                       <div className="flex flex-wrap items-center gap-2">
                         <RequestState state={r.state} />

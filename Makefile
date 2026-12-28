@@ -191,7 +191,7 @@ tenant-install: web-tools
 tenant-same:
 	diff -r web/admin/src/components/ui web/tenant/src/components/ui
 	diff -r web/admin/src/styles web/tenant/src/styles
-	@for f in index.css lib/utils.ts lib/time.ts lib/requires.ts; do cmp web/admin/src/$$f web/tenant/src/$$f || exit 1; done
+	@for f in index.css lib/utils.ts lib/time.ts; do cmp web/admin/src/$$f web/tenant/src/$$f || exit 1; done
 
 tenant-check: tenant-same
 	@if docker info >/dev/null 2>&1; then \

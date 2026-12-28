@@ -25,6 +25,7 @@ func TestSoftwareWaitsForConfirmedAgent(t *testing.T) {
 	h := &hostSync{s: New(Config{DB: e.DB, Keys: e.Keys, Log: log, Hooks: Hooks{OnDelivered: e.Status.OnDelivered}}),
 		name: "metal-a", log: log}
 
+	e.NoSoftware()
 	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-plain", Count: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +39,8 @@ func TestSoftwareWaitsForConfirmedAgent(t *testing.T) {
 		t.Fatalf("plain tenant: %d release reads, %v", ag.releases, ag.putRes)
 	}
 
-	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-sw", Count: 2, Software: []string{"nodejs"}})
+	e.PutSoftware("nodejs", "true\n", "true")
+	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-sw", Count: 2})
 	if err != nil || r.Unschedulable != 0 {
 		t.Fatalf("%v %+v", err, r)
 	}

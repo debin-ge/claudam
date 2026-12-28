@@ -331,7 +331,7 @@ func TestAccountLifecycle(t *testing.T) {
 	listState(t, e, id, resources.RevisionBase, resources.AccountPending)
 
 	// Rebuilding the work VM drops the account until the new host key.
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", nil); err != nil {
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := accountIDs(e.AccessPoint(apHost)); len(got) != 0 {

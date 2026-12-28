@@ -184,8 +184,10 @@ var allowList = map[string]allowRow{
 	"POST /api/v1/hosts/{h}/access-point/actions/rebuild": fixed(Tier2),
 	"DELETE /api/v1/hosts/{h}/access-point":               fixed(Tier2),
 	"POST /api/v1/hosts/{h}/actions/allow-bulk-delete":    fixed(Tier2),
-	"PUT /api/v1/software/{name}":                         fixed(Tier2),
-	"DELETE /api/v1/software/{name}":                      fixed(Tier2),
+	// The order runs the same scripts and can be put back (08 rule 5.24).
+	"PUT /api/v1/software":           fixed(Tier1),
+	"PUT /api/v1/software/{name}":    fixed(Tier2),
+	"DELETE /api/v1/software/{name}": fixed(Tier2),
 	// Backup uploads in the web admin (2026-12-19, 11 §6): the settings
 	// carry the bucket's secret, so each wants a fresh code.
 	"PUT /api/v1/system/backup-remote":       reauth(Tier2),

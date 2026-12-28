@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -13,9 +12,9 @@ import (
 )
 
 // ask submits a request that is fine.
-func (b *browser) ask(purpose string, software ...string) *answer {
+func (b *browser) ask(purpose string) *answer {
 	b.x.t.Helper()
-	return b.do("POST", "/requests", map[string]any{"purpose": purpose, "software": append([]string{}, software...)})
+	return b.do("POST", "/requests", map[string]any{"purpose": purpose})
 }
 
 // Asking for an environment, and taking it back (12 §6).
@@ -25,15 +24,11 @@ func TestRequests(t *testing.T) {
 	b, o := x.browser().logIn(alice, password), x.browser().logIn("bob"+"@example.com", password)
 
 	items := b.do("GET", "/software", nil).want(200, "", "").items()
-	if len(items) == 0 || !slices.ContainsFunc(items, func(i map[string]any) bool { return i["name"] == "nodejs" && i["description"] != "" }) {
-		t.Fatalf("%v", items)
+	if len(items) != 2 || items[0]["name"] != "nodejs" || items[1]["name"] != "meridian" {
+		t.Fatalf("not in install order: %v", items)
 	}
 	for _, i := range items {
-		want := "[]"
-		if i["name"] == "meridian" {
-			want = "[nodejs]"
-		}
-		if got := fmt.Sprint(i["requires"]); got != want || len(i) != 3 {
+		if i["description"] == "" || len(i) != 2 {
 			t.Fatalf("%v", i)
 		}
 	}
@@ -42,18 +37,14 @@ func TestRequests(t *testing.T) {
 		body  map[string]any
 		field string
 	}{
-		"no purpose":      {map[string]any{"software": []string{}}, "purpose"},
-		"blank purpose":   {map[string]any{"purpose": " \n ", "software": []string{}}, "purpose"},
-		"long purpose":    {map[string]any{"purpose": strings.Repeat("写", 501), "software": []string{}}, "purpose"},
-		"control":         {map[string]any{"purpose": "a\x00b", "software": []string{}}, "purpose"},
-		"no software":     {map[string]any{"purpose": "p"}, "software"},
-		"unknown item":    {map[string]any{"purpose": "p", "software": []string{"nope"}}, "software"},
-		"item twice":      {map[string]any{"purpose": "p", "software": []string{"nodejs", "nodejs"}}, "software"},
-		"item alone":      {map[string]any{"purpose": "p", "software": []string{"meridian"}}, "software"},
-		"wrong way round": {map[string]any{"purpose": "p", "software": []string{"meridian", "nodejs"}}, "software"},
-		"something else":  {map[string]any{"purpose": "p", "software": []string{}, "user": other.ID}, "user"},
-		"not a text":      {map[string]any{"purpose": 7, "software": []string{}}, "purpose"},
-		"items as a text": {map[string]any{"purpose": "p", "software": "nodejs"}, "software"},
+		"no purpose":     {map[string]any{}, "purpose"},
+		"blank purpose":  {map[string]any{"purpose": " \n "}, "purpose"},
+		"long purpose":   {map[string]any{"purpose": strings.Repeat("写", 501)}, "purpose"},
+		"control":        {map[string]any{"purpose": "a\x00b"}, "purpose"},
+		"something else": {map[string]any{"purpose": "p", "user": other.ID}, "user"},
+		"not a text":     {map[string]any{"purpose": 7}, "purpose"},
+		// What is installed is not the user's to say (08 rule 5.24).
+		"install items": {map[string]any{"purpose": "p", "software": []string{"nodejs"}}, "software"},
 	} {
 		if a := b.do("POST", "/requests", c.body); a.status != 400 {
 			t.Errorf("%s: %d %s", name, a.status, a.body)
@@ -66,7 +57,7 @@ func TestRequests(t *testing.T) {
 	}
 
 	purpose := strings.Repeat("写", 498) + "\n。"
-	r := b.ask(" "+purpose+" ", "nodejs").want(201, "", "").object()
+	r := b.ask(" "+purpose+" ").want(201, "", "").object()
 	if r["state"] != "Pending" || r["purpose"] != purpose || r["decidedAt"] != nil || r["environmentId"] != nil {
 		t.Fatalf("%v", r)
 	}
@@ -103,7 +94,7 @@ func TestRequests(t *testing.T) {
 	if n := x.count(`SELECT count(*) FROM events WHERE code = 'CP_ENVIRONMENT_REQUESTED' AND details->>'user' = $1`, u.ID); n != 2 {
 		t.Fatalf("%d events", n)
 	}
-	for result, want := range map[string]int{"submitted": 2, "refused": 3, "withdrawn": 1, "invalid": 12} {
+	for result, want := range map[string]int{"submitted": 2, "refused": 3, "withdrawn": 1, "invalid": 7} {
 		if n := x.count(`SELECT count(*) FROM audit_log WHERE actor = $1 AND request_summary->>'result' = $2`, pg.Actor(u.ID), result); n != want {
 			t.Errorf("%d audit records %q, want %d", n, result, want)
 		}
@@ -197,7 +188,7 @@ func TestCloseAccount(t *testing.T) {
 	p := x.withMail(false)
 	u := x.addUser(alice, password)
 	b, second := x.browser().logIn(alice, password), x.browser().logIn(alice, password)
-	id := b.ask("my own words", "nodejs").want(201, "", "").object()["id"].(string)
+	id := b.ask("my own words").want(201, "", "").object()["id"].(string)
 	me := map[string]any{"confirm": strings.ToUpper(alice)}
 
 	x.advance(11 * time.Minute)

@@ -67,7 +67,7 @@ function Env({ change, user, news = true, later = false }: { change?: Partial<En
       ? {
           start: update(() => ({ power: "Running" })),
           stop: update(() => ({ power: "Stopped" })),
-          reset: (chosen) => update((e) => ({ state: "Updating", software: chosen, resetsLeft: (e.resetsLeft ?? 1) - 1 }))(),
+          reset: update((e) => ({ state: "Updating", resetsLeft: (e.resetsLeft ?? 1) - 1 })),
           putServices: (list: ServiceSetting[]) =>
             update((e) => ({
               state: list.some((s) => !e.services.some((o) => o.port === s.port)) ? "Updating" : e.state,
@@ -184,7 +184,7 @@ export const scenes: Scene[] = [
   },
   { key: "pending", page: "申请", name: "等批准", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={request} stage="Pending" email={me.email} onWithdraw={done} /></App> },
   { key: "queued", page: "申请", name: "没有空位", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={approved} stage="Queued" email={me.email} onWithdraw={done} /></App> },
-  { key: "preparing", page: "申请", name: "准备中", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={approved} stage="Preparing" email={me.email} onWithdraw={done} /></App> },
+  { key: "preparing", page: "申请", name: "准备中", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={approved} stage="Preparing" email={me.email} installs={environment.software} onWithdraw={done} /></App> },
   { key: "rejected", page: "申请", name: "没有批准", path: env, element: <App crumbs={["我的环境"]}><RejectedPage request={rejected} /></App> },
   { key: "env", page: "我的环境", name: "正常", path: env, element: <Env /> },
   { key: "env-updating", page: "我的环境", name: "更新中", path: env, element: <Env change={{ state: "Updating" }} /> },

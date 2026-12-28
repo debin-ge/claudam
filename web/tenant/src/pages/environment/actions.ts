@@ -5,7 +5,7 @@ import type { ServiceSetting } from "../../api/types";
 export interface ManageActions {
   start: () => Promise<Result>;
   stop: () => Promise<Result>;
-  reset: (software: string[]) => Promise<Result>;
+  reset: () => Promise<Result>;
   putServices: (services: ServiceSetting[]) => Promise<Result>;
 }
 

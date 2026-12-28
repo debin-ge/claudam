@@ -59,9 +59,8 @@ const (
 	// ReasonAgentTooOld: a tenant with install items found no host whose
 	// agent is at schema revision 3 with its upgrade confirmed (03 §3.2).
 	ReasonAgentTooOld = "AgentTooOld"
-	// ReasonSoftwareInvalid: while the tenant waited, its list went over the
-	// limits of 02 §4.3 or came to lack an item another one requires in
-	// front of it (03 §3.2).
+	// ReasonSoftwareInvalid: the install items together are over the limits
+	// of 02 §4.3, or one lacks an item it requires in front of it (03 §3.2).
 	ReasonSoftwareInvalid    = "SoftwareInvalid"
 	ReasonProxySwapLimit     = "ProxySwapLimit"
 	ReasonProxySwapSuspended = "ProxySwapSuspended"
@@ -87,8 +86,8 @@ type Tenant struct {
 	Note              string
 	PurgedAt          *time.Time
 	CreatedAt         time.Time
-	// Software is the install items chosen, by name, in install order
-	// (05 §2.3); never nil.
+	// Software is the install items of its declaration, by name, in install
+	// order (05 §2.3); empty before it is scheduled, never nil.
 	Software []string
 	// Services are the work VM ports open to the outside, by port (05
 	// §2.3); never nil.
@@ -326,7 +325,7 @@ func SetNote(ctx context.Context, q Execer, id, note string) error {
 	return nil
 }
 
-// SetSoftware stores the tenant's chosen names (05 §2.3).
+// SetSoftware stores the names of the declaration's install items (05 §2.3).
 func SetSoftware(ctx context.Context, tx pgx.Tx, t *Tenant, names []string) error {
 	if names == nil {
 		names = []string{}

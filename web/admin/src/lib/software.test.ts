@@ -1,7 +1,7 @@
 // The limits of 02 §4.3 as the editor checks them while typing.
 import { describe, expect, it } from "vitest";
 import { withRequired } from "./requires";
-import { badChars, checkItem, checkList, lacking, leadsTo, type ItemFields, type ListSums } from "./software";
+import { badChars, checkItem, checkList, checkTogether, keepUp, lacking, moveProblem, type ItemFields, type ListSums } from "./software";
 
 const fakeFree: ListSums = { count: 16, scriptBytes: 1024, timeoutSeconds: 3600 };
 const ok: ItemFields = { name: "node", description: "", requires: [], script: "#!/bin/sh\necho hi\n", verify: "node --version", timeoutSeconds: "" };
@@ -97,11 +97,39 @@ describe("items that require others", () => {
     expect(lacking(items, ["unknown"])).toBeNull();
   });
 
-  it("knows what leads where", () => {
-    expect(leadsTo(items, "a", "d")).toBe(true);
-    expect(leadsTo(items, "d", "a")).toBe(false);
-    expect(leadsTo(items, "x", "x")).toBe(true);
-    expect(leadsTo(items, "x", "a")).toBe(false);
+  it("knows which neighbours cannot change places", () => {
+    const order = ["d", "b", "a"];
+    expect(moveProblem(items, order, 0, 1)).toBe("b 要先装 d");
+    expect(moveProblem(items, order, 1, -1)).toBe("b 要先装 d");
+    expect(moveProblem(items, ["d", "x", "b"], 1, -1)).toBeNull();
+    expect(moveProblem(items, ["d", "x", "b"], 1, 1)).toBeNull();
+  });
+
+  it("an order being made follows the list: gone items out, new ones last", () => {
+    expect(keepUp(["b", "a", "d"], ["a", "b", "e"])).toEqual(["b", "a", "e"]);
+  });
+});
+
+describe("checkTogether", () => {
+  const f = (over: Partial<ItemFields>): ItemFields => ({ ...ok, ...over });
+  const it1 = (name: string, scriptBytes: number, timeoutSeconds: number) => ({ name, scriptBytes, timeoutSeconds });
+
+  it("holds all items to one tenant's limits, a new one and a changed one", () => {
+    const some = [it1("a", 16 * 1024, 1800), it1("b", 16 * 1024, 1200)];
+    expect(checkTogether(some, f({ name: "new" }))).toEqual({});
+    expect(checkTogether(some, f({ name: "new", timeoutSeconds: "601" })).timeoutSeconds).toContain("存了就是 3601 秒");
+    expect(checkTogether(some, f({ name: "b", timeoutSeconds: "1800" }))).toEqual({});
+    const full = [...some, it1("c", 16 * 1024, 60), it1("d", 16 * 1024 - 10, 60)];
+    expect(checkTogether(full, f({ name: "new", script: "x".repeat(11), timeoutSeconds: "60" })).script).toContain("64 KiB");
+    const many = Array.from({ length: 16 }, (_, i) => it1(`i${i}`, 10, 60));
+    expect(checkTogether(many, f({ name: "new", timeoutSeconds: "60" })).name).toContain("最多 16 项");
+    expect(checkTogether(many, f({ name: "i3", timeoutSeconds: "60" }))).toEqual({});
+  });
+
+  it("lets items that are over already be made smaller", () => {
+    const over = [it1("a", 10, 1800), it1("b", 10, 1800), it1("c", 10, 1800)];
+    expect(checkTogether(over, f({ name: "c", script: "x", timeoutSeconds: "1700" }))).toEqual({});
+    expect(checkTogether(over, f({ name: "c", script: "x", timeoutSeconds: "1800" }))).toEqual({});
   });
 });
 

@@ -2,7 +2,6 @@ package pg
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -35,7 +34,6 @@ type EnvRequest struct {
 	ID        string
 	UserID    *string
 	Purpose   string
-	Software  []string
 	State     string
 	Reason    string
 	TenantID  *string
@@ -46,15 +44,12 @@ type EnvRequest struct {
 	Email string
 }
 
-const requestCols = `r.id, r.user_id, r.purpose, r.software, r.state, r.reason, r.tenant_id, r.created_at, r.decided_at, r.decided_by,
+const requestCols = `r.id, r.user_id, r.purpose, r.state, r.reason, r.tenant_id, r.created_at, r.decided_at, r.decided_by,
 	coalesce((SELECT u.email FROM users u WHERE u.id = r.user_id), '')`
 
 func scanRequest(r pgx.Row) (EnvRequest, error) {
 	var q EnvRequest
-	err := r.Scan(&q.ID, &q.UserID, &q.Purpose, &q.Software, &q.State, &q.Reason, &q.TenantID, &q.CreatedAt, &q.DecidedAt, &q.DecidedBy, &q.Email)
-	if q.Software == nil {
-		q.Software = []string{}
-	}
+	err := r.Scan(&q.ID, &q.UserID, &q.Purpose, &q.State, &q.Reason, &q.TenantID, &q.CreatedAt, &q.DecidedAt, &q.DecidedBy, &q.Email)
 	return q, notFound(err)
 }
 
@@ -100,12 +95,8 @@ func (db *DB) SubmitRequest(ctx context.Context, n NewRequest) error {
 		if have+1 > u.TenantLimit {
 			return ErrTenantLimit
 		}
-		sw, err := json.Marshal(n.Request.Software)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO environment_requests (id, user_id, purpose, software, state, created_at) VALUES ($1, $2, $3, $4::jsonb, 'Pending', $5)`,
-			n.Request.ID, u.ID, n.Request.Purpose, string(sw), n.Request.CreatedAt); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO environment_requests (id, user_id, purpose, state, created_at) VALUES ($1, $2, $3, 'Pending', $4)`,
+			n.Request.ID, u.ID, n.Request.Purpose, n.Request.CreatedAt); err != nil {
 			return err
 		}
 		if err := AddEventTx(ctx, tx, nil, resources.LevelInfo, resources.EvCPEnvironmentRequested, "", "", "a user asked for an environment",

@@ -130,6 +130,7 @@ func secretState(t *testing.T, e *ctltest.Env, name string, version int64) (deli
 // follow (03 §3.2a).
 func TestOldAgentWithheld(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
+	e.NoSoftware() // an old agent takes no tenant with install items
 	e.AddHost("metal-a", 1, ctltest.Capacity{Cores: 300, MemMiB: 512000, DiskGiB: 10000})
 	e.AddProxies(10, 3)
 	id, h := withAccount(t, e)

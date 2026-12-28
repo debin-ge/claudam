@@ -156,7 +156,9 @@ type Patch struct {
 	WorkPower  *string
 	DiskLimits *resources.DiskLimitsSpec
 	Limits     *resources.LimitsSpec
-	// Software replaces the chosen install items (an empty list: none).
+	// Software replaces the tenant's install items (an empty list: none):
+	// the way out for one that does not get through installing. A reset
+	// takes all items again (08 rule 5.24).
 	Software *[]string
 	// Note replaces the note (03 §4.9). It lives in the control plane only
 	// and is set in the same transaction as the rest; alone it goes by
@@ -164,25 +166,17 @@ type Patch struct {
 	Note *string
 }
 
-// onlySoftware reports whether the patch changes nothing but the list.
-func (p Patch) onlySoftware() bool {
-	return p.Software != nil && p.Proxy == nil && p.WorkPower == nil && p.DiskLimits == nil && p.Limits == nil
-}
-
 // Apply applies a patch; a proxy change releases the old proxy as Used
 // (01 §10.5). A list of install items is copied in with the items'
-// current content, the same list again included. A tenant not scheduled
-// yet only has its list replaced; it returns generation 0 then.
+// current content, the same list again included.
 func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) {
-	if p.onlySoftware() {
-		done, err := s.softwareUnscheduled(ctx, id, *p.Software, p.Note)
-		if done || err != nil {
-			return 0, err
-		}
-	}
 	return s.update(ctx, id, false, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
 		if p.Software != nil {
-			if err := copySoftware(ctx, tx, t, spec, *p.Software); err != nil {
+			items, err := software.Resolve(ctx, tx, "software", *p.Software)
+			if err != nil {
+				return err
+			}
+			if err := copySoftware(ctx, tx, t, spec, *p.Software, items); err != nil {
 				return err
 			}
 		}
@@ -210,41 +204,10 @@ func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) 
 	})
 }
 
-// softwareUnscheduled replaces the list of a tenant that has no
-// declaration yet (03 §4.6); done is false when the tenant is scheduled
-// and the change goes through its spec instead.
-func (s *Service) softwareUnscheduled(ctx context.Context, id string, names []string, note *string) (bool, error) {
-	done := false
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		t, err := Lock(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if t.Phase != Unschedulable {
-			return nil
-		}
-		if _, err := software.Resolve(ctx, tx, "software", names); err != nil {
-			return err
-		}
-		done = true
-		if note != nil {
-			if err := SetNote(ctx, tx, id, *note); err != nil {
-				return err
-			}
-		}
-		return SetSoftware(ctx, tx, &t, names)
-	})
-	return done, err
-}
-
-// copySoftware replaces t's list with names and copies the items' current
-// content into spec (05 §2.6). A non-empty list needs the host's agent at
+// copySoftware replaces t's list with names and puts the items' content
+// into spec (05 §2.6). A non-empty list needs the host's agent at
 // revision 3: 409 Conflict with details.reason AgentTooOld otherwise.
-func copySoftware(ctx context.Context, tx pgx.Tx, t *Tenant, spec *resources.TenantSpec, names []string) error {
-	items, err := software.Resolve(ctx, tx, "software", names)
-	if err != nil {
-		return err
-	}
+func copySoftware(ctx context.Context, tx pgx.Tx, t *Tenant, spec *resources.TenantSpec, names []string, items []resources.SoftwareItem) error {
 	if len(items) > 0 {
 		var rev int
 		err := tx.QueryRow(ctx, `SELECT schema_revision FROM agents WHERE host = $1`, t.HostName()).Scan(&rev)
@@ -309,15 +272,15 @@ func (s *Service) RebuildGateway(ctx context.Context, id, template string) (int6
 // §4.6); the agent counts it against the delete quota. The tenant's
 // account leaves the access point until the new work VM's host key is
 // stored. The install items are copied in again with their current
-// content: names replaces the list, nil keeps the tenant's own. The
+// content: all there are now, whatever the tenant had (08 rule 5.24). The
 // Meridian keys go; the port and its mark stay (docs/13 §5).
-func (s *Service) ResetWork(ctx context.Context, id, template string, names *[]string) (int64, error) {
+func (s *Service) ResetWork(ctx context.Context, id, template string) (int64, error) {
 	gen, err := s.update(ctx, id, true, func(tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
-		list := t.Software
-		if names != nil {
-			list = *names
+		names, items, err := software.All(ctx, tx)
+		if err != nil {
+			return err
 		}
-		if err := copySoftware(ctx, tx, t, spec, list); err != nil {
+		if err := copySoftware(ctx, tx, t, spec, names, items); err != nil {
 			return err
 		}
 		if template != "" {

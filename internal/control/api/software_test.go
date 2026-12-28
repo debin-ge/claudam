@@ -54,7 +54,7 @@ func TestSoftwareSchemaMatchesView(t *testing.T) {
 	}
 }
 
-// The four routes (03 §4.10): list without scripts, one with its script,
+// The routes of one item (03 §4.10): list without scripts, one with its script,
 // revisions, the secret patterns, delete with confirm; the audit keeps
 // name, revision and digest, never the script.
 func TestSoftwareRoutes(t *testing.T) {
@@ -66,7 +66,7 @@ func TestSoftwareRoutes(t *testing.T) {
 	if r.code != 200 || len(items) != 2 {
 		t.Fatalf("list %d %v", r.code, r.body)
 	}
-	first := items[0].(map[string]any)
+	first := items[1].(map[string]any) // behind the nodejs it requires
 	if first["name"] != "meridian" || first["usedBy"] != 0.0 || first["timeoutSeconds"] != 900.0 ||
 		!slices.Equal(first["requires"].([]any), []any{"nodejs"}) {
 		t.Fatalf("first %v", first)
@@ -191,7 +191,7 @@ func TestSoftwareSessions(t *testing.T) {
 	}
 }
 
-// software on POST, the tenant detail (scripts replaced by digests),
+// Install items at POST, the tenant detail (scripts replaced by digests),
 // PATCH and reset-work (03 §4.6).
 func TestTenantSoftwareRoutes(t *testing.T) {
 	x := newSessEnv(t)
@@ -200,21 +200,16 @@ func TestTenantSoftwareRoutes(t *testing.T) {
 	tok := x.e.Keys.Token
 	key := func(k string) map[string]string { return map[string]string{"Idempotency-Key": k} }
 
-	r := x.do("POST", "/api/v1/tenants", tok, `{"count":1,"software":["nodejs","nope"]}`, key("k1"))
-	if d := details(r); r.code != 400 || d["field"] != "software" || !slices.Equal(d["unknown"].([]any), []any{"nope"}) {
-		t.Fatalf("unknown %d %v", r.code, r.body)
+	// Every tenant gets all items; there is no saying which (08 rule 5.24).
+	r := x.do("POST", "/api/v1/tenants", tok, `{"count":1,"software":["nodejs"]}`, key("k1"))
+	if r.code != 400 {
+		t.Fatalf("a list at opening %d %v", r.code, r.body)
 	}
-	if r = x.do("POST", "/api/v1/tenants", tok, `{"count":1,"software":["nodejs","nodejs"]}`, key("k1")); r.code != 400 {
-		t.Fatalf("repeat %d", r.code)
-	}
-	r = x.do("POST", "/api/v1/tenants", tok, `{"count":1,"software":["nodejs","meridian"]}`, key("k1"))
+	r = x.do("POST", "/api/v1/tenants", tok, `{"count":1}`, key("k1"))
 	if r.code != 201 || r.body["unschedulable"] != 0.0 {
 		t.Fatalf("provision %d %v", r.code, r.body)
 	}
 	id := r.body["tenants"].([]any)[0].(map[string]any)["id"].(string)
-	if n := x.count(`SELECT count(*) FROM audit_log WHERE path = '/api/v1/tenants' AND request_summary->'software' = '["nodejs","meridian"]'::jsonb`); n != 1 {
-		t.Fatalf("POST audit lacks the names: %d", n)
-	}
 
 	r = x.do("GET", "/api/v1/tenants/"+id, tok, "", nil)
 	if r.code != 200 || !slices.Equal(r.body["software"].([]any), []any{"nodejs", "meridian"}) {
@@ -247,18 +242,22 @@ func TestTenantSoftwareRoutes(t *testing.T) {
 		r.body["spec"].(map[string]any)["work"].(map[string]any)["software"] != nil {
 		t.Fatalf("after patch %v", r.body["software"])
 	}
-	if r = x.do("POST", "/api/v1/tenants/"+id+"/actions/reset-work", tok, `{"confirm":"`+id+`","software":["nope"]}`, nil); r.code != 400 ||
+	if r = x.do("POST", "/api/v1/tenants/"+id+"/actions/reset-work", tok, `{"confirm":"`+id+`","software":[]}`, nil); r.code != 400 {
+		t.Fatalf("a list at a reset %d %v", r.code, r.body)
+	}
+	if r = x.do("PATCH", "/api/v1/tenants/"+id, tok, `{"software":["nodejs","nope"]}`, nil); r.code != 400 ||
 		!slices.Equal(details(r)["unknown"].([]any), []any{"nope"}) {
-		t.Fatalf("reset unknown %d %v", r.code, r.body)
+		t.Fatalf("patch unknown %d %v", r.code, r.body)
 	}
 	x.e.SetAgentRevision("metal-a", resources.RevisionAccessPoint)
 	if r = x.do("PATCH", "/api/v1/tenants/"+id, tok, `{"software":["nodejs"]}`, nil); r.code != 409 || r.reason() != "AgentTooOld" {
 		t.Fatalf("old agent patch %d %v", r.code, r.body)
 	}
-	if r = x.do("POST", "/api/v1/tenants/"+id+"/actions/reset-work", tok, `{"confirm":"`+id+`","software":["nodejs"]}`, nil); r.code != 409 ||
+	if r = x.do("POST", "/api/v1/tenants/"+id+"/actions/reset-work", tok, `{"confirm":"`+id+`"}`, nil); r.code != 409 ||
 		r.reason() != "AgentTooOld" {
 		t.Fatalf("old agent reset %d %v", r.code, r.body)
 	}
+	x.e.NoSoftware()
 	if r = x.do("POST", "/api/v1/tenants/"+id+"/actions/reset-work", tok, `{"confirm":"`+id+`"}`, nil); r.code != 200 {
 		t.Fatalf("reset without items on an old agent %d %v", r.code, r.body)
 	}
@@ -277,8 +276,7 @@ func TestTenantSoftwareRoutes(t *testing.T) {
 }
 
 // requires over the API (03 §4.10): stored without a new revision and
-// audited; a bad one is 400; a required item is not deleted; opening
-// tenants says what the list lacks.
+// audited; a bad one is 400; a required item is not deleted.
 func TestSoftwareRequiresRoutes(t *testing.T) {
 	x := newSessEnv(t)
 	tok := x.e.Keys.Token
@@ -298,7 +296,7 @@ func TestSoftwareRequiresRoutes(t *testing.T) {
 	}
 	for _, c := range []struct{ name, requires, detail string }{
 		{"tool", `["nope"]`, "unknown"},
-		{"nodejs", `["meridian"]`, "cycle"},
+		{"nodejs", `["meridian"]`, "behind"},
 		{"tool", `["tool"]`, ""},
 		{"tool", `["nodejs","nodejs"]`, ""},
 	} {
@@ -311,11 +309,48 @@ func TestSoftwareRequiresRoutes(t *testing.T) {
 	if r.code != 409 || r.reason() != software.ReasonRequiredByOthers || !slices.Equal(details(r)["requiredBy"].([]any), []any{"meridian", "tool"}) {
 		t.Fatalf("delete %d %v", r.code, r.body)
 	}
-	r = x.do("POST", strings.TrimSuffix(items, "software/")+"tenants", tok, `{"count":1,"software":["tool","nodejs"]}`, map[string]string{"Idempotency-Key": "k"})
-	if d := details(r); r.code != 400 || d["field"] != "software" || d["item"] != "tool" || !slices.Equal(d["requires"].([]any), []any{"nodejs"}) {
-		t.Fatalf("open %d %v", r.code, r.body)
+}
+
+// The order (03 §4.10): answered with the list; a bad one is 400 and
+// changes nothing; a tier 1 route, so not for read-only sessions; audited
+// with the names.
+func TestSoftwareOrderRoute(t *testing.T) {
+	x := newSessEnv(t)
+	op, read := x.loginOK(""), x.loginOK("read")
+	const items = "/a" + "pi/v1/software"
+	names := func(r resp) string {
+		var out []string
+		for _, i := range r.body["items"].([]any) {
+			out = append(out, i.(map[string]any)["name"].(string))
+		}
+		return strings.Join(out, ",")
 	}
-	if n := x.count(`SELECT count(*) FROM tenants`); n != 0 {
-		t.Fatalf("%d tenants", n)
+	if r := x.do("PUT", items+"/tool", op, `{"script":"x","verify":"true"}`, nil); r.code != 201 {
+		t.Fatalf("%d %v", r.code, r.body)
+	}
+	r := x.do("PUT", items, op, `{"order":["tool","nodejs","meridian"]}`, nil)
+	if r.code != 200 || names(r) != "tool,nodejs,meridian" {
+		t.Fatalf("%d %v", r.code, r.body)
+	}
+	if n := x.count(`SELECT count(*) FROM audit_log WHERE method = 'PUT' AND request_summary->'order' = '["tool","nodejs","meridian"]'::jsonb`); n != 1 {
+		t.Fatalf("audited %d times", n)
+	}
+	for body, detail := range map[string]string{
+		`{"order":["meridian","nodejs","tool"]}`:         "requires",
+		`{"order":["nodejs","meridian"]}`:                "missing",
+		`{"order":["nodejs","meridian","tool","other"]}`: "unknown",
+	} {
+		if r := x.do("PUT", items, op, body, nil); r.code != 400 || details(r)["field"] != "order" || details(r)[detail] == nil {
+			t.Errorf("%s: %d %v", body, r.code, r.body)
+		}
+	}
+	if r := x.do("PUT", items, op, `{}`, nil); r.code != 400 {
+		t.Errorf("no order: %d", r.code)
+	}
+	if r := x.do("PUT", items, read, `{"order":["nodejs","meridian","tool"]}`, nil); r.code != 403 {
+		t.Errorf("read session: %d", r.code)
+	}
+	if r := x.do("GET", items, read, "", nil); names(r) != "tool,nodejs,meridian" {
+		t.Fatalf("after refusals %v", r.body)
 	}
 }

@@ -177,7 +177,7 @@ func TestWholeWay(t *testing.T) {
 	me := x.user("POST", "/registrations/complete", map[string]any{"token": token[1], "password": password}, 201, "")["user"].(map[string]any)
 
 	// Ask. An open request keeps the account.
-	ask := x.user("POST", "/requests", map[string]any{"purpose": "to write code", "software": []string{"nodejs"}}, 201, "")
+	ask := x.user("POST", "/requests", map[string]any{"purpose": "to write code"}, 201, "")
 	leave := map[string]any{"confirm": someone}
 	x.user("DELETE", "/me", leave, 409, "Conflict/OwnsTenants")
 	if l := x.user("GET", "/environments", nil, 200, "")["items"].([]any); len(l) != 0 {

@@ -57,7 +57,7 @@ export const patchTenant = (id: string, body: Pick<TenantPatch, "work" | "diskLi
  * waits for the scheduler, with nothing for an agent to adopt.
  */
 export const patchTenantSoftware = (id: string, software: string[]) =>
-  request<{ generation: number | null }>("PATCH", `/api/v1/tenants/${e(id)}`, { body: { software } });
+  request<{ generation: number }>("PATCH", `/api/v1/tenants/${e(id)}`, { body: { software } });
 
 export const putAccessKey = (id: string, publicKey: string) =>
   request<AccessKeyAnswer>("PUT", `/api/v1/tenants/${e(id)}/access-key`, { body: { publicKey } });
@@ -124,10 +124,10 @@ export const deleteTenant = (id: string, confirm: string, grace?: number) =>
     `/api/v1/tenants/${e(id)}?confirm=${e(confirm)}${grace !== undefined ? `&grace=${grace}` : ""}`,
   );
 
-/** software left out keeps the tenant's list; given, it replaces it. */
-export const resetWork = (id: string, confirm: string, template?: string, software?: string[]) =>
+/** The work VM gets all install items as they are then (08 §5.24). */
+export const resetWork = (id: string, confirm: string, template?: string) =>
   request<{ generation: number }>("POST", `/api/v1/tenants/${e(id)}/actions/reset-work`, {
-    body: { confirm, ...(template && { template }), ...(software && { software }) },
+    body: { confirm, ...(template && { template }) },
   });
 
 export const rebuildGateway = (id: string, template?: string) =>
@@ -207,6 +207,9 @@ export const deleteTemplate = (name: string, host: string) =>
 
 /** Create or replace an install item; the answer is the item as it is now (without the script). */
 export const putSoftware = (name: string, body: SoftwareBody) => request<SoftwareAnswer>("PUT", `/api/v1/software/${e(name)}`, { body });
+
+/** The install order: all items, each once; the answer is the list in it. */
+export const orderSoftware = (order: string[]) => request<JSONAnswer<"/api/v1/software", "put", 200>>("PUT", "/api/v1/software", { body: { order } });
 
 export const deleteSoftware = (name: string, confirm: string) => request<void>("DELETE", `/api/v1/software/${e(name)}?confirm=${e(confirm)}`);
 

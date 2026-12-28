@@ -1,13 +1,13 @@
-// Choosing a tenant's install items and their order (11 §5): the opening
-// form, the tenant's own list and the reset box. The order is the install
-// order (02 §4.3). A chosen name that no longer exists stays in the list,
+// Choosing one tenant's install items and their order (11 §5), to get a
+// tenant going whose install is stuck: otherwise every tenant gets all of
+// them (08 §5.24). The order is the install order (02 §4.3). A chosen name that no longer exists stays in the list,
 // marked, until taken out: claudam-control refuses it (400, details.unknown).
 // Ticking an item brings what it requires along, in front of it; a list
 // that lacks it afterwards says so and is not sent (03 §4.10).
 import type { SoftwareItem } from "../api/types";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { withRequired } from "../lib/requires";
-import { checkList, lacking, size } from "../lib/software";
+import { checkList, lacking, size, sums } from "../lib/software";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -22,14 +22,8 @@ export function listProblem(items: SoftwareItem[] | undefined, chosen: string[])
   const lack = lacking(items, chosen);
   if (lack) return `${lack.name} 要先装 ${lack.requires.join("、")}：选上，排到它前面`;
   const picked = chosen.map((n) => byName.get(n)!);
-  return checkList({
-    count: picked.length,
-    scriptBytes: picked.reduce((a, i) => a + i.scriptBytes, 0),
-    timeoutSeconds: picked.reduce((a, i) => a + i.timeoutSeconds, 0),
-  });
+  return checkList(sums(picked));
 }
-
-export const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((n, i) => n === b[i]);
 
 export function SoftwarePicker({ items, value, onChange }: { items: SoftwareItem[] | undefined; value: string[]; onChange: (v: string[]) => void }) {
   // Until the list is here, a chosen name is not known to be deleted.
@@ -51,6 +45,7 @@ export function SoftwarePicker({ items, value, onChange }: { items: SoftwareItem
   };
   const picked = value.map((n) => byName.get(n)).filter((i) => i !== undefined);
   const problem = listProblem(items, value);
+  const total = sums(picked);
   return (
     <FieldSet className="gap-2 text-sm" aria-label="安装项">
       <FieldLegend variant="label" className="mb-0">
@@ -117,7 +112,7 @@ export function SoftwarePicker({ items, value, onChange }: { items: SoftwareItem
       <p className="text-xs text-muted-foreground" data-testid="software-sums">
         {value.length === 0
           ? "一项都不选：不装"
-          : `选了 ${value.length} 项，脚本合计 ${size(picked.reduce((a, i) => a + i.scriptBytes, 0))}，时限合计 ${picked.reduce((a, i) => a + i.timeoutSeconds, 0)} 秒`}
+          : `选了 ${value.length} 项，脚本合计 ${size(total.scriptBytes)}，时限合计 ${total.timeoutSeconds} 秒`}
       </p>
       {problem && <p className="text-xs text-danger-text">{problem}</p>}
     </FieldSet>

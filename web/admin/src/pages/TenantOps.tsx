@@ -23,12 +23,12 @@ import {
   tenantRetry,
   undeleteTenant,
 } from "../api/ops";
-import { useProxies, useSoftwareList, useTemplates } from "../api/queries";
+import { useProxies, useTemplates } from "../api/queries";
 import type { TenantDetail } from "../api/types";
+import { AutoSoftware } from "../components/AutoSoftware";
 import { ConfirmDialog, ConfirmOp, DeleteQuotaNote, FlappingNote } from "../components/confirm";
 import { ChooseField, TextField } from "../components/form";
 import { OpBar, OpButton, OpError, OpLine, OpOutcome, useOps, useWriteGate, type Gate, type Ops } from "../components/ops";
-import { listProblem, sameList, SoftwarePicker } from "../components/SoftwarePicker";
 import { Fold } from "../components/status";
 import { Button } from "../components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "../components/ui/field";
@@ -548,12 +548,6 @@ export function TenantTier2({ t }: { t: TenantDetail }) {
   const notOnHost = onHost(t);
   const spec = (t.spec ?? {}) as TenantSpec;
   const [workTemplate, setWorkTemplate] = useState("");
-  const chosen = t.software ?? [];
-  const list = useSoftwareList().data;
-  const items = list ? (list.items ?? []) : undefined;
-  const [software, setSoftware] = useState<string[]>(chosen);
-  // Left out when unchanged: the control plane keeps the list (03 §4.6).
-  const newSoftware = sameList(software, chosen) ? undefined : software;
   const [graceHours, setGraceHours] = useState("");
   const gone = t.phase === "Deleting" || t.phase === "Deleted" || t.phase === "Purged";
   const grace = graceHours.trim();
@@ -569,30 +563,26 @@ export function TenantTier2({ t }: { t: TenantDetail }) {
           gate={gate}
           label="重装工作 VM（清空数据）"
           verb="重装"
-          hint="工作 VM 删掉重装，上面的数据全部清掉、不能恢复；生成新的 root 密码，交付前按安装项重新装"
+          hint="工作 VM 删掉重装，上面的数据全部清掉、不能恢复；生成新的 root 密码，交付前自动装全部安装项"
           api="POST /api/v1/tenants/{id}/actions/reset-work"
           name={id}
           what="组编号"
           wide
           disabled={!!why}
           title={why}
-          onOpen={() => {
-            setWorkTemplate("");
-            setSoftware(chosen);
-          }}
-          invalid={software.length > 0 ? listProblem(items, software) : null}
+          onOpen={() => setWorkTemplate("")}
           consequences={
             <ul className="list-disc pl-5">
               <li className="font-medium text-danger-text">工作 VM 删掉重装，上面的数据全部清掉，不能恢复</li>
               <li>生成新的 root 密码；计入删除额度</li>
               <li>接入点上这一组的账号先撤掉，租户的会话断开；新的工作 VM 交付后自动加回，公钥不用重新登记，发给租户的内容不变</li>
-              <li>交付之前按下面的安装项装，各项按它们现在的内容抄进声明{newSoftware ? "；列表改过，这一组以后就用新列表" : ""}</li>
+              <li>交付之前自动装当时的全部安装项，各项用那时的内容；这一组单独改过的安装项不沿用</li>
             </ul>
           }
-          run={async (typed) => ({ kind: "generation", generation: (await resetWork(id, typed, workTemplate || undefined, newSoftware)).generation })}
+          run={async (typed) => ({ kind: "generation", generation: (await resetWork(id, typed, workTemplate || undefined)).generation })}
         >
           <TemplatePick host={t.host} role="Work" current={spec.templates?.work} value={workTemplate} onChange={setWorkTemplate} />
-          {(items === undefined || items.length > 0 || software.length > 0) && <SoftwarePicker items={items} value={software} onChange={setSoftware} />}
+          <AutoSoftware />
         </ConfirmOp>
         {t.access?.key && (
           <ConfirmOp

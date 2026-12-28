@@ -8,12 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-
 	"claudam/internal/control/ctltest"
 	"claudam/internal/control/proxies"
 	"claudam/internal/control/scheduler"
-	"claudam/internal/control/software"
 	"claudam/internal/control/tenants"
 	"claudam/internal/core"
 	"claudam/internal/faults"
@@ -205,12 +202,13 @@ func TestExplicitHost(t *testing.T) {
 	}
 }
 
-// Tenants need only schema revision 1: an agent that cannot take access
+// Tenants without install items need only schema revision 1: an agent that cannot take access
 // points still gets tenants (03 §3.2a); one reporting nothing does not.
 func TestAgentRevision(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	e.AddHost("metal-a", 1, big)
 	e.AddProxies(10, 4)
+	e.NoSoftware()
 	e.SetAgentRevision("metal-a", resources.RevisionBase)
 	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-old", Count: 1})
 	if err != nil || r.Unschedulable != 0 {
@@ -232,20 +230,22 @@ func minRevision(t *testing.T, e *ctltest.Env, id string) int {
 	return rev
 }
 
-var both = []string{"nodejs", "meridian"}
-
-// A tenant with install items gets their current content in its spec and
-// needs revision 3; one without keeps the field out and needs revision 1
-// (03 §3.2, 05 §2.6).
+// Every tenant gets all install items, in their order and with their
+// current content, and needs revision 3 then (08 rule 5.24). With no items
+// the field stays out and revision 1 is enough (03 §3.2, 05 §2.6).
 func TestSoftwareCopiedIn(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	e.AddHost("metal-a", 1, big)
 	e.AddProxies(10, 4)
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-sw", Count: 1, Software: both})
-	if err != nil || r.Unschedulable != 0 {
-		t.Fatalf("%v %+v", err, r)
+	open := func(key string) string {
+		t.Helper()
+		r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: key, Count: 1})
+		if err != nil || r.Unschedulable != 0 {
+			t.Fatalf("%v %+v", err, r)
+		}
+		return r.Tenants[0].ID
 	}
-	id := r.Tenants[0].ID
+	id := open("k-sw")
 	sw := e.Spec(id).Work.Software
 	if len(sw) != 2 || sw[0].Name != "nodejs" || sw[1].Name != "meridian" ||
 		sw[0].Revision != 1 || sw[1].TimeoutSeconds != 900 || !strings.Contains(sw[1].Script, "@rynfar/meridian") {
@@ -257,68 +257,80 @@ func TestSoftwareCopiedIn(t *testing.T) {
 	if rev := minRevision(t, e, id); rev != resources.RevisionWorkSoftware {
 		t.Fatalf("min revision %d", rev)
 	}
-	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-plain", Count: 1})
-	if err != nil || r.Unschedulable != 0 {
-		t.Fatalf("%v %+v", err, r)
+	// Another order and another item are for the tenants after it.
+	gen := e.Gen(id)
+	e.PutSoftware("tool", "true\n", "true")
+	e.OrderSoftware("tool", "nodejs", "meridian")
+	if got := strings.Join(e.Tenant(open("k-order")).Software, ","); got != "tool,nodejs,meridian" {
+		t.Fatalf("names %v", got)
 	}
-	plain := r.Tenants[0].ID
+	if e.Gen(id) != gen || len(e.Spec(id).Work.Software) != 2 {
+		t.Fatalf("a declared tenant changed: %+v", e.Spec(id).Work.Software)
+	}
+	// What an item requires is the control plane's: not in the declaration.
+	raw := func(id string) string {
+		t.Helper()
+		var b []byte
+		if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT spec_bytes FROM resources WHERE kind = 'Tenant' AND name = $1`, id).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if s := raw(id); strings.Contains(s, "requires") || strings.Contains(s, "position") {
+		t.Fatalf("the declaration holds more of an item than it should: %s", s)
+	}
+
+	e.NoSoftware()
+	plain := open("k-plain")
 	if e.Spec(plain).Work.Software != nil || minRevision(t, e, plain) != resources.RevisionBase || len(e.Tenant(plain).Software) != 0 {
 		t.Fatalf("plain tenant %+v", e.Spec(plain).Work.Software)
 	}
-	var raw []byte
-	if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT spec_bytes FROM resources WHERE kind = 'Tenant' AND name = $1`, plain).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "software") {
-		t.Fatalf("plain declaration mentions software: %s", raw)
+	if s := raw(plain); strings.Contains(s, "software") {
+		t.Fatalf("plain declaration mentions software: %s", s)
 	}
 }
 
-// Unknown names, repeats, malformed names and an item without the one it
-// requires in front of it are refused before anything is written.
+// Install items no tenant can have, stored before the checks across items
+// were there: nothing is opened (03 §4.6).
 func TestSoftwareRequestChecked(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	e.AddHost("metal-a", 1, big)
 	e.AddProxies(10, 4)
-	_, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-bad", Count: 2, Software: []string{"nodejs", "nope"}})
-	re, ok := resources.AsError(err)
-	if !ok || re.Code != resources.CodeSchemaInvalidValue || strings.Join(re.Details["unknown"].([]string), ",") != "nope" {
-		t.Fatalf("%v", err)
-	}
-	for _, list := range [][]string{{"nodejs", "nodejs"}, {"Node"}, {"meridian"}, {"meridian", "nodejs"}} {
-		if _, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-bad2", Count: 1, Software: list}); err == nil {
-			t.Fatalf("%v accepted", list)
+	refused := func(detail string) {
+		t.Helper()
+		_, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-bad", Count: 2})
+		re, ok := resources.AsError(err)
+		if !ok || re.Code != resources.CodeSchemaInvalidValue || re.Details["field"] != "software" || (detail != "" && re.Details[detail] == nil) {
+			t.Fatalf("%v", err)
+		}
+		if n := e.Count(`SELECT count(*) FROM tenants`); n != 0 {
+			t.Fatalf("%d tenants written", n)
 		}
 	}
-	var n int
-	if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT count(*) FROM tenants`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("%d tenants written", n)
-	}
+	e.Exec(`UPDATE software_items SET position = 0 WHERE name = 'meridian'`)
+	refused("requires")
+	e.OrderSoftware("nodejs", "meridian")
+	e.Exec(`INSERT INTO software_items (name, revision, script, verify, timeout_seconds, position)
+		SELECT 'big' || n, 1, 'true', 'true', 1800, 10 + n FROM generate_series(1, 2) n`)
+	refused("")
 }
 
-// The idempotency key covers the list; a request without one hashes as
-// before the field existed.
+// The request digest is what it was before install items were ever part of
+// a request, and a finished request keeps its answer whatever becomes of
+// the items.
 func TestSoftwareIdempotency(t *testing.T) {
-	legacy := scheduler.Request{Count: 2, Host: "h", Note: "n"}
-	if legacy.Hash() != (scheduler.Request{Count: 2, Host: "h", Note: "n", Software: []string{}}).Hash() ||
-		legacy.Hash() != "sha256:"+sha256hex(`{"count":2,"host":"h","note":"n"}`) {
-		t.Fatal("hash without software changed")
+	if (scheduler.Request{Count: 2, Host: "h", Note: "n"}).Hash() != "sha256:"+sha256hex(`{"count":2,"host":"h","note":"n"}`) {
+		t.Fatal("hash changed")
 	}
 	e := ctltest.New(t, 3, 4)
 	e.AddHost("metal-a", 1, big)
 	e.AddProxies(10, 4)
-	r1, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-i", Count: 1, Software: both})
+	r1, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-i", Count: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, list := range [][]string{nil, {"meridian", "nodejs"}, {"nodejs"}} {
-		if _, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-i", Count: 1, Software: list}); !errors.Is(err, scheduler.ErrKeyReused) {
-			t.Fatalf("%v: %v", list, err)
-		}
-	}
-	// The finished request keeps its answer even once an item is gone.
-	e.DeleteSoftware("meridian")
-	r2, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-i", Count: 1, Software: both})
+	e.Exec(`UPDATE software_items SET position = 0 WHERE name = 'meridian'`) // none could be opened now
+	r2, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-i", Count: 1})
 	if err != nil || strings.Join(ids(r1), ",") != strings.Join(ids(r2), ",") {
 		t.Fatalf("%v %v %v", err, ids(r1), ids(r2))
 	}
@@ -330,25 +342,21 @@ func sha256hex(s string) string {
 }
 
 // A host whose agent is below revision 3, or not on its last confirmed
-// version, takes no tenant with install items: AgentTooOld, retried every
-// minute. Tenants without items still go there (03 §3.2).
+// version, takes no tenant while there are install items: AgentTooOld,
+// retried every minute (03 §3.2).
 func TestSoftwareNeedsConfirmedAgent(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	e.AddHost("metal-a", 1, big)
 	e.AddProxies(10, 6)
 	e.SetAgentRevision("metal-a", resources.RevisionAccessPoint)
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-old", Count: 1, Software: both})
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-old", Count: 1})
 	if err != nil || r.Unschedulable != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	id := r.Tenants[0].ID
 	e.WantPhase(id, tenants.Unschedulable, tenants.ReasonAgentTooOld)
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "nodejs,meridian" {
-		t.Fatalf("names kept %v", got)
-	}
-	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-old-plain", Count: 1})
-	if err != nil || r.Unschedulable != 0 {
-		t.Fatalf("plain on old agent: %v %+v", err, r)
+	if got := e.Tenant(id).Software; len(got) != 0 {
+		t.Fatalf("a list before it is scheduled: %v", got)
 	}
 
 	// Upgraded but in trial: still not.
@@ -373,6 +381,13 @@ func TestSoftwareNeedsConfirmedAgent(t *testing.T) {
 	if len(e.Spec(id).Work.Software) != 2 {
 		t.Fatal("items not copied at the retry")
 	}
+	// Without any items an old agent will do.
+	e.SetAgentRevision("metal-a", resources.RevisionAccessPoint)
+	e.NoSoftware()
+	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-old-plain", Count: 1})
+	if err != nil || r.Unschedulable != 0 {
+		t.Fatalf("plain on old agent: %v %+v", err, r)
+	}
 }
 
 // Of several reasons the most useful wins: a new enough host that is full
@@ -384,7 +399,7 @@ func TestSoftwareReasonOrder(t *testing.T) {
 	e.AddHost("metal-b", 2, ctltest.Capacity{Cores: 1, MemMiB: 1000, DiskGiB: 10})
 	e.AddProxies(10, 4)
 	e.SetAgentRevision("metal-a", resources.RevisionAccessPoint)
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-o", Count: 1, Software: both})
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-o", Count: 1})
 	if err != nil || r.Unschedulable != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
@@ -406,182 +421,86 @@ func TestSoftwareReasonOrder(t *testing.T) {
 	e.WantPhase(id, tenants.Unschedulable, tenants.ReasonNoSchedulableHost)
 }
 
-// An item deleted while its tenant waits is skipped when the tenant is
-// scheduled (03 §3.2, the owner's rule of 2026-12-17): the rest is copied,
-// the name leaves the tenant's list in the same transaction and
-// CP_TENANT_SOFTWARE_SKIPPED names it. Until the tenant is placed its list
-// stays, so an item made again under its name in the meantime is copied
-// with its new revision. With every item deleted the tenant goes out
-// without install items.
-func TestSoftwareDeletedWhileWaiting(t *testing.T) {
+// A tenant that waits has no list of its own: it gets the items as they are
+// when it is scheduled (08 rule 5.24), whatever was added, deleted, changed
+// or reordered in the meantime.
+func TestSoftwareChangedWhileWaiting(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-w", Count: 2, Software: both})
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-w", Count: 2})
 	if err != nil || r.Unschedulable != 2 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	a, b := r.Tenants[0].ID, r.Tenants[1].ID
 	e.DeleteSoftware("meridian")
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	// No host yet: nothing skipped, both lists as chosen.
-	for _, id := range []string{a, b} {
-		e.WantPhase(id, tenants.Unschedulable, tenants.ReasonNoSchedulableHost)
-		if got := e.Tenant(id).Software; strings.Join(got, ",") != "nodejs,meridian" {
-			t.Fatalf("%s: list changed while waiting %v", id, got)
-		}
-	}
-	if n := e.Events(resources.EvCPTenantSoftwareSkipped); n != 0 {
-		t.Fatalf("%d skip events before scheduling", n)
-	}
-
-	// One free proxy: the older tenant goes out without meridian.
+	e.PutSoftware("tool", "echo new\n", "true")
+	e.OrderSoftware("tool", "nodejs")
 	e.AddHost("metal-a", 1, big)
 	e.AddProxies(10, 1)
 	if err := e.Sched.Reschedule(e.Ctx); err != nil {
 		t.Fatal(err)
 	}
 	e.WantPhase(a, tenants.Scheduled, "")
-	if sw := e.Spec(a).Work.Software; len(sw) != 1 || sw[0].Name != "nodejs" {
+	if sw := e.Spec(a).Work.Software; len(sw) != 2 || sw[0].Name != "tool" || sw[0].Script != "echo new\n" || sw[1].Name != "nodejs" {
 		t.Fatalf("declared %+v", sw)
 	}
-	if got := e.Tenant(a).Software; strings.Join(got, ",") != "nodejs" {
+	if got := e.Tenant(a).Software; strings.Join(got, ",") != "tool,nodejs" {
 		t.Fatalf("list after scheduling %v", got)
 	}
-	var host, msg string
-	var details []byte
-	if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT host, message, details FROM events WHERE code = $1 AND resource_kind = 'Tenant' AND resource_name = $2`,
-		resources.EvCPTenantSoftwareSkipped, a).Scan(&host, &msg, &details); err != nil {
-		t.Fatal(err)
-	}
-	if host != "metal-a" || !strings.Contains(msg, "meridian") || string(details) != `{"skipped": ["meridian"]}` {
-		t.Fatalf("event %s %q %s", host, msg, details)
-	}
 	e.WantPhase(b, tenants.Unschedulable, tenants.ReasonNoFreeProxy)
-	if got := e.Tenant(b).Software; strings.Join(got, ",") != "nodejs,meridian" {
-		t.Fatalf("waiting list changed %v", got)
+	if got := e.Tenant(b).Software; len(got) != 0 {
+		t.Fatalf("a list before it is scheduled: %v", got)
 	}
-
-	// meridian made again before b is placed: copied, revision 2.
-	e.PutSoftware("meridian", "echo again\n", "true")
+	e.NoSoftware()
 	e.AddProxies(20, 1)
 	if err := e.Sched.Reschedule(e.Ctx); err != nil {
 		t.Fatal(err)
 	}
 	e.WantPhase(b, tenants.Scheduled, "")
-	if sw := e.Spec(b).Work.Software; len(sw) != 2 || sw[1].Revision != 2 || sw[1].Script != "echo again\n" {
-		t.Fatalf("copied %+v", sw)
+	if sw := e.Spec(b).Work.Software; sw != nil || len(e.Tenant(b).Software) != 0 {
+		t.Fatalf("declared %+v, list %v", sw, e.Tenant(b).Software)
 	}
-	if n := e.Events(resources.EvCPTenantSoftwareSkipped); n != 1 {
+	if n := e.Events(resources.EvCPTenantSoftwareSkipped); n != 0 {
 		t.Fatalf("%d skip events", n)
 	}
-
-	// Every item deleted: a tenant without install items.
-	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-w2", Count: 1, Software: []string{"nodejs"}})
-	if err != nil || r.Unschedulable != 1 {
-		t.Fatalf("%v %+v", err, r)
-	}
-	c := r.Tenants[0].ID
-	e.DeleteSoftware("nodejs")
-	e.AddProxies(30, 1)
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.WantPhase(c, tenants.Scheduled, "")
-	if sw := e.Spec(c).Work.Software; sw != nil || len(e.Tenant(c).Software) != 0 {
-		t.Fatalf("declared %+v, list %v", sw, e.Tenant(c).Software)
-	}
 }
 
-// A list that no longer fits 02 §4.3 because an item grew while its
-// tenant waited is SoftwareInvalid: nothing is picked out of it, the
-// tenant waits, nothing is taken; a smaller item lets it through.
-func TestSoftwareOverLimitWhileWaiting(t *testing.T) {
-	e := ctltest.New(t, 3, 4)
-	put := func(name string, timeout int) {
-		t.Helper()
-		if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error {
-			_, _, err := software.Put(e.Ctx, tx, name, software.Input{Script: "true\n", Verify: "true", TimeoutSeconds: &timeout})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, n := range []string{"a1", "a2", "a3"} {
-		put(n, 1200) // 3600 s together: the limit
-	}
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-o", Count: 1, Software: []string{"a1", "a2", "a3"}})
-	if err != nil || r.Unschedulable != 1 {
-		t.Fatalf("%v %+v", err, r)
-	}
-	id := r.Tenants[0].ID
-	put("a2", 1800)
-	e.AddHost("metal-a", 1, big)
-	e.AddProxies(10, 2)
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.WantPhase(id, tenants.Unschedulable, tenants.ReasonSoftwareInvalid)
-	var free int
-	if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT count(*) FROM proxies WHERE state = 'Free'`).Scan(&free); err != nil || free != 2 {
-		t.Fatalf("a proxy was taken: %d free", free)
-	}
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "a1,a2,a3" {
-		t.Fatalf("list changed %v", got)
-	}
-	put("a2", 1200)
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.WantPhase(id, tenants.Scheduled, "")
-}
-
-// While a tenant waits, an item it chose comes to require another one that
-// is not in its list: SoftwareInvalid until the list is put right; nothing
-// is added to it (03 §3.2).
-func TestSoftwareRequiresWhileWaiting(t *testing.T) {
-	e := ctltest.New(t, 3, 4)
-	put := func(name string, requires ...string) {
-		t.Helper()
-		if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error {
-			_, _, err := software.Put(e.Ctx, tx, name, software.Input{Requires: requires, Script: "true\n", Verify: "true"})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put("a1")
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-q", Count: 1, Software: []string{"a1"}})
-	if err != nil || r.Unschedulable != 1 {
-		t.Fatalf("%v %+v", err, r)
-	}
-	id := r.Tenants[0].ID
-	put("a1", "nodejs")
-	e.AddHost("metal-a", 1, big)
-	e.AddProxies(10, 2)
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.WantPhase(id, tenants.Unschedulable, tenants.ReasonSoftwareInvalid)
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "a1" {
-		t.Fatalf("list changed %v", got)
-	}
-	if _, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: &[]string{"nodejs", "a1"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.WantPhase(id, tenants.Scheduled, "")
-	if sw := e.Spec(id).Work.Software; len(sw) != 2 || sw[0].Name != "nodejs" || sw[1].Name != "a1" || sw[1].Revision != 1 {
-		t.Fatalf("declared %+v", sw)
-	}
-	// What an item requires is the control plane's: not in the declaration.
-	var raw []byte
-	if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT spec_bytes FROM resources WHERE kind = 'Tenant' AND name = $1`, id).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "requires") {
-		t.Fatalf("the declaration says what an item requires: %s", raw)
+// Items no tenant can have, stored before the checks across items were
+// there, are SoftwareInvalid for a tenant that waits: nothing is picked out
+// of them and nothing is taken; put right, it goes through (03 §3.2).
+func TestSoftwareInvalidWhileWaiting(t *testing.T) {
+	for name, c := range map[string]struct {
+		broken string
+		repair func(e *ctltest.Env)
+	}{
+		"over a limit": {`UPDATE software_items SET timeout_seconds = 1801 * 2`, func(e *ctltest.Env) {
+			e.Exec(`UPDATE software_items SET timeout_seconds = 600`)
+		}},
+		"wrong way round": {`UPDATE software_items SET position = 0 WHERE name = 'meridian'`, func(e *ctltest.Env) {
+			e.OrderSoftware("nodejs", "meridian")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := ctltest.New(t, 3, 4)
+			r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-o", Count: 1})
+			if err != nil || r.Unschedulable != 1 {
+				t.Fatalf("%v %+v", err, r)
+			}
+			id := r.Tenants[0].ID
+			e.Exec(c.broken)
+			e.AddHost("metal-a", 1, big)
+			e.AddProxies(10, 2)
+			if err := e.Sched.Reschedule(e.Ctx); err != nil {
+				t.Fatal(err)
+			}
+			e.WantPhase(id, tenants.Unschedulable, tenants.ReasonSoftwareInvalid)
+			if n := e.Count(`SELECT count(*) FROM proxies WHERE state = 'Free'`); n != 2 {
+				t.Fatalf("a proxy was taken: %d free", n)
+			}
+			c.repair(e)
+			if err := e.Sched.Reschedule(e.Ctx); err != nil {
+				t.Fatal(err)
+			}
+			e.WantPhase(id, tenants.Scheduled, "")
+		})
 	}
 }

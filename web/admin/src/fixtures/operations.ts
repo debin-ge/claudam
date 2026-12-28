@@ -8,7 +8,7 @@ import { hostSpec } from "./hosts";
 import { portalTier1, portalTier2 } from "./portal";
 import { proxies } from "./proxies";
 import { secondBatch } from "./secondbatch";
-import { softwareFull, withoutScript } from "./software";
+import { orderedSoftware, softwareFull, withoutScript } from "./software";
 import { backupRemoteChanged, events, remoteTestOK, whoami } from "./system";
 import { readyWithKey, withMeridian } from "./tenants";
 
@@ -47,8 +47,8 @@ export const tier1: Record<string, Reply | Reply[]> = {
   "PATCH /api/v1/proxies/103": ok({ id: 103, state: "Free" }),
   ...second.tier1,
   ...portalTier1,
-  // Install items of a tenant not scheduled yet: no generation.
-  "PATCH /api/v1/tenants/sWunsc": ok({ generation: null }),
+  "PUT /api/v1/software": ok({ items: orderedSoftware }),
+  "PATCH /api/v1/tenants/sWfAil": ok({ generation: 5 }),
 };
 
 /**

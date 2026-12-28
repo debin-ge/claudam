@@ -111,7 +111,7 @@ func remade(t *testing.T, e *ctltest.Env, id string) {
 
 func reset(t *testing.T, e *ctltest.Env, id string) {
 	t.Helper()
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", nil); err != nil {
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
 }

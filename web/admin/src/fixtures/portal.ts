@@ -44,15 +44,14 @@ export const lockedOut: PortalUser = {
 };
 
 export const requests: EnvironmentRequest[] = [
-  { id: "req_ben", user: ben, purpose: "跑一个小的 Node 服务，\n再用命令行写点东西。", software: ["node"], state: "Pending", reason: "", tenant: null, createdAt: ago(35), decidedAt: null, decidedBy: "" },
-  { id: "req_hostile", user: { id: users[2]!.id, email: users[2]!.email }, purpose: hostile, software: [], state: "Pending", reason: "", tenant: null, createdAt: ago(5 * 60), decidedAt: null, decidedBy: "" },
-  // An install item that was deleted since.
-  { id: "req_oldtool", user: anna, purpose: "再要一个测试用的", software: ["node", "old-tool"], state: "Pending", reason: "", tenant: null, createdAt: ago(26 * 60), decidedAt: null, decidedBy: "" },
-  { id: "req_approved", user: anna, purpose: "第一个环境", software: ["node", "meridian"], state: "Approved", reason: "", tenant: ownedByAnna.id, createdAt: ago(19 * 24 * 60), decidedAt: ago(19 * 24 * 60 - 30), decidedBy: "session:s-laptop" },
-  { id: "req_rejected", user: { id: users[3]!.id, email: users[3]!.email }, purpose: "先看看", software: [], state: "Rejected", reason: `写清楚用来做什么 ${hostile}`, tenant: null, createdAt: ago(7 * 24 * 60), decidedAt: ago(6 * 24 * 60), decidedBy: "token" },
-  { id: "req_withdrawn", user: ben, purpose: "点错了", software: [], state: "Withdrawn", reason: "", tenant: null, createdAt: ago(11 * 24 * 60), decidedAt: ago(11 * 24 * 60 - 2), decidedBy: `user:${ben.id}` },
+  { id: "req_ben", user: ben, purpose: "跑一个小的 Node 服务，\n再用命令行写点东西。", state: "Pending", reason: "", tenant: null, createdAt: ago(35), decidedAt: null, decidedBy: "" },
+  { id: "req_hostile", user: { id: users[2]!.id, email: users[2]!.email }, purpose: hostile, state: "Pending", reason: "", tenant: null, createdAt: ago(5 * 60), decidedAt: null, decidedBy: "" },
+  { id: "req_second", user: anna, purpose: "再要一个测试用的", state: "Pending", reason: "", tenant: null, createdAt: ago(26 * 60), decidedAt: null, decidedBy: "" },
+  { id: "req_approved", user: anna, purpose: "第一个环境", state: "Approved", reason: "", tenant: ownedByAnna.id, createdAt: ago(19 * 24 * 60), decidedAt: ago(19 * 24 * 60 - 30), decidedBy: "session:s-laptop" },
+  { id: "req_rejected", user: { id: users[3]!.id, email: users[3]!.email }, purpose: "先看看", state: "Rejected", reason: `写清楚用来做什么 ${hostile}`, tenant: null, createdAt: ago(7 * 24 * 60), decidedAt: ago(6 * 24 * 60), decidedBy: "token" },
+  { id: "req_withdrawn", user: ben, purpose: "点错了", state: "Withdrawn", reason: "", tenant: null, createdAt: ago(11 * 24 * 60), decidedAt: ago(11 * 24 * 60 - 2), decidedBy: `user:${ben.id}` },
   // The account was deleted: neither who nor what for.
-  { id: "req_closed", user: null, purpose: "", software: ["node"], state: "Approved", reason: "", tenant: "gOnE01", createdAt: ago(60 * 24 * 60), decidedAt: ago(60 * 24 * 60 - 20), decidedBy: "session:s-gone" },
+  { id: "req_closed", user: null, purpose: "", state: "Approved", reason: "", tenant: "gOnE01", createdAt: ago(60 * 24 * 60), decidedAt: ago(60 * 24 * 60 - 20), decidedBy: "session:s-gone" },
 ];
 const inState = (s: EnvironmentRequest["state"]) => requests.filter((r) => r.state === s);
 export const waiting = inState("Pending");
@@ -105,7 +104,7 @@ export const portalTier1: Record<string, Reply | Reply[]> = {
   [`PATCH /api/v1/users/${ben.id}`]: ok({ ...users[1], tenantLimit: 2 }),
   [`PATCH /api/v1/users/${users[3]!.id}`]: ok({ ...users[3], disabledAt: null }),
   "POST /api/v1/environment-requests/req_ben/approve": { status: 201, body: { tenant: { id: "nEw001", phase: "Scheduled" } } },
-  "POST /api/v1/environment-requests/req_oldtool/approve": { status: 201, body: { tenant: { id: "nEw002", phase: "Unschedulable" } } },
+  "POST /api/v1/environment-requests/req_second/approve": { status: 201, body: { tenant: { id: "nEw002", phase: "Unschedulable" } } },
   "POST /api/v1/environment-requests/req_hostile/reject": ok({ ...waiting[1], state: "Rejected", decidedAt: ago(0), decidedBy: "session:s-example" }),
   "POST /api/v1/announcements": { status: 201, body: { ...announcements[0], id: "ann_new" } },
   "PATCH /api/v1/announcements/ann_now": ok(announcements[1]),
@@ -141,7 +140,6 @@ export const portalOffReads: Record<string, Reply | Reply[]> = {
 export const portalRefusals: Record<string, Reply | Reply[]> = {
   [`DELETE /api/v1/users/${ben.id}?confirm=${ben.id}`]: err(409, "Conflict", "the user has a pending request", { reason: "OwnershipPending" }),
   "POST /api/v1/environment-requests/req_ben/approve": err(409, "Conflict", "the user has 1 of 1 tenants", { reason: "TenantLimitReached" }),
-  "POST /api/v1/environment-requests/req_oldtool/approve": err(400, "SchemaInvalidValue", "software: no install item old-tool", { field: "software", unknown: ["old-tool"] }),
   "POST /api/v1/environment-requests/req_hostile/reject": err(409, "Conflict", "the request was withdrawn", { reason: "AlreadyDecided", state: "Withdrawn" }),
   "PUT /api/v1/tenants/aB3xQ9/owner": err(409, "Conflict", "the user is disabled", { reason: "UserDisabled" }),
   "PUT /api/v1/system/registration": err(409, "Conflict", "a restricted trial is configured", { reason: "NotAvailable" }),

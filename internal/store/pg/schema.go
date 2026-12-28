@@ -577,6 +577,25 @@ ALTER TABLE software_items ADD COLUMN requires jsonb NOT NULL DEFAULT '[]';
 UPDATE software_items SET requires = '["nodejs"]' WHERE name = 'meridian'
   AND EXISTS (SELECT 1 FROM software_items WHERE name = 'nodejs');
 `,
+
+	// 19: the order all install items install in on every tenant (08 rule
+	// 5.24, 05 §2.3). The items there are go by how many others have to be
+	// installed before them in a row, then by name. The default is for a
+	// control plane rolled back to before the column. A tenant that waits no
+	// longer has a list of its own.
+	`
+ALTER TABLE software_items ADD COLUMN position int NOT NULL DEFAULT 0;
+WITH RECURSIVE depths (name, depth) AS (
+  SELECT name, 0 FROM software_items
+  UNION
+  SELECT s.name, d.depth + 1 FROM software_items s JOIN depths d ON s.requires ? d.name
+    WHERE d.depth < (SELECT count(*) FROM software_items)
+), ordered AS (
+  SELECT name, row_number() OVER (ORDER BY max(depth), name) AS n FROM depths GROUP BY name
+)
+UPDATE software_items s SET position = o.n FROM ordered o WHERE o.name = s.name;
+UPDATE tenants SET software = '[]' WHERE phase = 'Unschedulable';
+`,
 }
 
 // HoldServicePorts closes every service port that is not marked as a

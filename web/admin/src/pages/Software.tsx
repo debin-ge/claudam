@@ -1,17 +1,20 @@
-// Install items (11 §5 "安装项", 03 §4.10): the list, each script on
-// request, and creating, changing and deleting one behind its typed name
-// (second tier, 11 §6). The editor marks what 02 §4.3 does not take as it
+// Install items (11 §5 "安装项", 03 §4.10): every tenant gets all of them
+// (08 §5.24), so their order comes first (first tier); then the list, each
+// script on request, and creating, changing and deleting one behind its
+// typed name (second tier, 11 §6). The editor marks what 02 §4.3 does not take as it
 // is typed; claudam-control checks again, secret patterns included.
 import { useId, useState, type ReactNode } from "react";
-import { ChevronRightIcon } from "lucide-react";
-import { deleteSoftware, putSoftware, type SoftwareAnswer } from "../api/ops";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon } from "lucide-react";
+import { deleteSoftware, orderSoftware, putSoftware, type SoftwareAnswer } from "../api/ops";
 import { useSoftwareItem, useSoftwareList } from "../api/queries";
 import type { SoftwareItem, SoftwareItemFull } from "../api/types";
 import { ConfirmOp } from "../components/confirm";
-import { OpBar, OpError, OpOutcome, useOps, useWriteGate, type Ops } from "../components/ops";
+import { OpBar, OpButton, OpError, OpOutcome, useOps, useWriteGate, type Ops } from "../components/ops";
 import { TextField } from "../components/form";
 import { Fields, Loaded, None, PageHeader, Section, Time } from "../components/status";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "../components/ui/field";
@@ -20,10 +23,16 @@ import { Textarea } from "../components/ui/textarea";
 import {
   badChars,
   checkItem,
+  checkList,
+  checkTogether,
   DESCRIPTION_MAX,
-  leadsTo,
+  keepUp,
+  lacking,
+  moveProblem,
+  sameList,
   SCRIPT_MAX,
   size,
+  sums,
   TIMEOUT_DEFAULT,
   TIMEOUT_MAX,
   TIMEOUT_MIN,
@@ -40,8 +49,13 @@ export function SoftwarePage() {
     <>
       <PageHeader
         title="安装项"
-        description="开通或重装时选了的组，交付之前在工作 VM 里以 root 按次序执行脚本，再跑核对命令。脚本是明文，不要放密钥；改了不影响已经有声明的组。"
+        description="每开通或重装一组，都自动装下面的全部安装项：交付之前在工作 VM 里以 root 按次序执行脚本，再跑核对命令；有一项装不上，这一组就不交付。脚本是明文，不要放密钥；改了不影响已经有声明的组。"
       />
+      {items.length > 0 && (
+        <Section title="安装次序" description="全部组共用；要先装的必须在前面">
+          <Order items={items} />
+        </Section>
+      )}
       <Section title="新建">
         <CreateItem items={items} />
       </Section>
@@ -50,7 +64,7 @@ export function SoftwarePage() {
         <Loaded q={list}>
           {() =>
             items.length === 0 ? (
-              <None text="还没有安装项：在上面新建" />
+              <None text="还没有安装项：开通的组什么都不装。在上面新建" />
             ) : (
               <ul className="divide-y">
                 {items.map((it) => (
@@ -65,6 +79,102 @@ export function SoftwarePage() {
   );
 }
 
+/**
+ * The install order, moved here and stored in one go. An arrow that would
+ * put an item in front of one it requires is off and says why; until it is
+ * stored, the list below and new tenants keep the old order.
+ */
+function Order({ items }: { items: SoftwareItem[] }) {
+  const gate = useWriteGate();
+  const ops = useOps();
+  const qc = useQueryClient();
+  const [moved, setMoved] = useState<string[] | null>(null);
+  const saved = items.map((i) => i.name);
+  const order = moved === null ? saved : keepUp(moved, saved);
+  const changed = !sameList(order, saved);
+  const byName = new Map(items.map((i) => [i.name, i]));
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...order];
+    [next[i], next[i + d]] = [next[i + d]!, next[i]!];
+    setMoved(next);
+  };
+  // Only when the items were changed elsewhere while moving.
+  const lack = lacking(items, order);
+  const total = sums(items);
+  const over = checkList(total);
+  const arrow = (n: string, i: number, d: -1 | 1) => {
+    const end = d === -1 ? i === 0 : i === order.length - 1;
+    const why = end ? null : moveProblem(items, order, i, d);
+    return (
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        aria-label={`${n} ${d === -1 ? "往前" : "往后"}`}
+        title={gate.reason ?? why ?? (d === -1 ? "往前挪：先装" : "往后挪：后装")}
+        disabled={gate.disabled || ops.pending || end || why !== null}
+        onClick={() => move(i, d)}
+      >
+        {d === -1 ? <ArrowUpIcon /> : <ArrowDownIcon />}
+      </Button>
+    );
+  };
+  return (
+    <div className="space-y-3 text-sm">
+      <ol className="divide-y overflow-hidden rounded-lg border" aria-label="安装次序">
+        {order.map((n, i) => {
+          const requires = byName.get(n)?.requires ?? [];
+          return (
+            <li key={n} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-background px-3 py-2">
+              <span className="w-5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}.</span>
+              <span className="font-mono font-medium">{n}</span>
+              {requires.length > 0 && <span className="text-xs text-muted-foreground">要先装 {requires.join("、")}，不能排到它前面</span>}
+              <span className="ml-auto flex gap-0.5">
+                {arrow(n, i, -1)}
+                {arrow(n, i, 1)}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-xs text-muted-foreground" data-testid="software-sums">
+        共 {total.count} 项，脚本合计 {size(total.scriptBytes)}，时限合计 {total.timeoutSeconds} 秒
+      </p>
+      {over && <p className="text-xs text-danger-text">{over}：现在开通和重装都会被拒，先改小或删掉一项</p>}
+      <OpBar gate={gate} inline>
+        <OpButton
+          ops={ops}
+          gate={gate}
+          label="存次序"
+          variant={changed ? "default" : "outline"}
+          disabled={!changed || lack !== null}
+          title={lack ? `${lack.name} 要先装 ${lack.requires.join("、")}` : changed ? undefined : "次序没有改过"}
+          run={async () => {
+            const list = await orderSoftware(order);
+            qc.setQueryData(["software"], list);
+            setMoved(null);
+            return { kind: "done", body: <p className="text-success-text">已存次序：{(list.items ?? []).map((i) => i.name).join("、")}。以后开通和重装都按它装</p> };
+          }}
+        />
+        {changed && (
+          <>
+            <Button type="button" size="sm" variant="ghost" disabled={ops.pending} onClick={() => setMoved(null)}>
+              放弃
+            </Button>
+            <span className="text-xs text-warning-text">还没存：现在开通的组仍按原来的次序装</span>
+          </>
+        )}
+        {lack && (
+          <span className="text-xs text-danger-text">
+            {lack.name} 要先装 {lack.requires.join("、")}：把它排到后面才能存
+          </span>
+        )}
+      </OpBar>
+      <OpOutcome ops={ops} />
+    </div>
+  );
+}
+
 function Item({ it, items, ops }: { it: SoftwareItem; items: SoftwareItem[]; ops: Ops }) {
   const [shown, setShown] = useState(false);
   const full = useSoftwareItem(it.name, shown);
@@ -74,7 +184,7 @@ function Item({ it, items, ops }: { it: SoftwareItem; items: SoftwareItem[]; ops
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span className="font-mono font-semibold">{it.name}</span>
           <Badge variant="outline">第 {it.revision} 版</Badge>
-          {it.usedBy > 0 ? <Badge variant="secondary">{it.usedBy} 组选着</Badge> : <span className="text-muted-foreground">没有组选</span>}
+          {it.usedBy > 0 ? <Badge variant="secondary">{it.usedBy} 组的声明里有它</Badge> : <span className="text-muted-foreground">还没有组的声明里有它</span>}
           <span className="text-xs text-muted-foreground">
             改于 <Time at={it.updatedAt} />
           </span>
@@ -142,9 +252,12 @@ const body = (f: ItemFields) => ({
   ...(f.timeoutSeconds.trim() !== "" && { timeoutSeconds: Number(f.timeoutSeconds.trim()) }),
 });
 
+/** What is wrong with the item itself, else with all of them together. */
+const problems = (f: ItemFields, items: SoftwareItem[]) => ({ ...checkTogether(items, f), ...checkItem(f) });
+
 /** The first thing wrong, for the box's send button. */
-function firstProblem(f: ItemFields): string | null {
-  const p = checkItem(f);
+function firstProblem(f: ItemFields, items: SoftwareItem[]): string | null {
+  const p = problems(f, items);
   return p.name ?? p.description ?? p.script ?? p.verify ?? p.timeoutSeconds ?? null;
 }
 
@@ -165,17 +278,19 @@ function CreateItem({ items }: { items: SoftwareItem[] }) {
           gate={gate}
           label="新建安装项"
           verb="新建"
-          hint="填名字、脚本和核对命令，存进控制面；以后开通或重装时可以选它，已经开通的组不受影响"
+          hint="填名字、脚本和核对命令，存进控制面，排在最后；以后每开通或重装一组都会装它，已经开通的组不受影响"
           api="PUT /api/v1/software/{name}"
           wide
           name={f.name}
           what="安装项的名字"
           onOpen={() => setF(empty)}
-          invalid={taken ?? firstProblem(f)}
+          invalid={taken ?? firstProblem(f, items)}
           consequences={
             <ul className="list-disc pl-5">
-              <li>以后开通或重装时选了它的组，交付之前在工作 VM 里以 root 执行这段脚本，再跑核对命令，退出码 0 才算装上</li>
-              <li>已经有声明的组不受影响：要用它，在组详情里改那一组的安装项，或重装时选上</li>
+              <li>以后每开通或重装一组，交付之前都在工作 VM 里以 root 执行这段脚本，再跑核对命令，退出码 0 才算装上</li>
+              <li className="text-warning-text">装不上，那一组就不交付，之后开的每一组也一样：存了先开一组试</li>
+              <li>排在最后装；要提前，存了之后在「安装次序」里挪</li>
+              <li>已经有声明的组不受影响：重装工作 VM 时才装上它</li>
               {plaintext}
             </ul>
           }
@@ -212,14 +327,14 @@ function ItemOps({ it, items, ops }: { it: SoftwareItem; items: SoftwareItem[]; 
             if (r.status === "success") setF(fromFull(r.data));
           });
         }}
-        invalid={f === null ? "正在取现在的脚本" : firstProblem(f)}
+        invalid={f === null ? "正在取现在的脚本" : firstProblem(f, items)}
         consequences={
           <ul className="list-disc pl-5">
             <li>脚本、核对命令或时限变了，修订号加一（现在第 {it.revision} 版）；只改说明或要先装的项不加</li>
             <li>
-              改了不影响已经有声明的组：它们的声明里是改之前的内容（{it.usedBy} 组选着）。要让一组用新内容，在组详情里改它的安装项（还没装完的组下一次做这一步时用到），或重装它的工作 VM
+              改了不影响已经有声明的组：它们的声明里是改之前的内容（{it.usedBy} 组的声明里有它）。停在装它这一步的组，在组详情里把安装项再存一次，就用上新内容；装完了的，重装工作 VM 才用到
             </li>
-            <li>还没调度的组，调度时抄进去的是新内容；加了要先装的项，而那一组没选它的，调度不了，要在组详情里补上</li>
+            <li>以后开通和重装的每一组都用新内容，还在等位置的组也是</li>
             {plaintext}
           </ul>
         }
@@ -247,10 +362,11 @@ function ItemOps({ it, items, ops }: { it: SoftwareItem; items: SoftwareItem[]; 
         title={`${requiredBy.join("、")} 要先装它：先在那里去掉`}
         consequences={
           <ul className="list-disc pl-5">
-            <li>已经有声明的组不受影响：它们的声明里有这一项的内容，照样装</li>
+            <li>以后开通和重装的组都不再装它</li>
+            <li>已经有声明的组不受影响：声明里有这一项的内容，照样装</li>
             {it.usedBy > 0 && (
               <li className="text-warning-text">
-                还有 {it.usedBy} 组选着它：已经调度了的组下次改安装项或重装时，要先把它从列表里去掉（不然被拒，details.unknown 列出它）；还没调度的组调度时跳过它，照常开通，记一条事件
+                还有 {it.usedBy} 组的声明里有它：以后在组详情里改其中一组的安装项，要先把它从那一组里去掉才能存
               </li>
             )}
             <li>名字以后可以再用，修订号接着往上加</li>
@@ -277,7 +393,7 @@ function Saved({ a, before }: { a: SoftwareAnswer; before: number | null }) {
             : `已存 ${a.name}，修订号没变（第 ${a.revision} 版）：只改了说明或要先装的项，或者内容和原来一样`}
       </p>
       <p className="text-muted-foreground">
-        脚本 {size(a.scriptBytes)} · SHA-256 <code className="break-all">{a.scriptSha256}</code> · 时限 {a.timeoutSeconds} 秒 · {a.usedBy} 组选着
+        脚本 {size(a.scriptBytes)} · SHA-256 <code className="break-all">{a.scriptSha256}</code> · 时限 {a.timeoutSeconds} 秒 · {a.usedBy} 组的声明里有它
       </p>
     </div>
   );
@@ -292,10 +408,11 @@ function Hint({ children, bad }: { children: ReactNode; bad?: string }) {
   );
 }
 
-/** The items this one needs in front of it. One that needs this one itself cannot be ticked: the two would wait for each other. */
+/** The items this one needs in front of it. One behind it in the install order cannot be ticked; a new item goes last, so nothing is behind it. */
 function Requires({ f, items, onChange }: { f: ItemFields; items: SoftwareItem[]; onChange: (names: string[]) => void }) {
   const others = items.filter((i) => i.name !== f.name);
   if (others.length === 0) return null;
+  const at = items.findIndex((i) => i.name === f.name);
   return (
     <FieldSet className="gap-1.5" aria-label="要先装">
       <FieldLegend variant="label" className="mb-0">
@@ -304,26 +421,26 @@ function Requires({ f, items, onChange }: { f: ItemFields; items: SoftwareItem[]
       <ul className="space-y-1 text-sm">
         {others.map((i) => {
           const on = f.requires.includes(i.name);
-          const back = !on && leadsTo(items, i.name, f.name);
+          const behind = at >= 0 && items.indexOf(i) > at;
           return (
             <li key={i.name} className="flex flex-wrap items-center gap-x-2">
               <label className="flex items-center gap-2">
-                <Checkbox checked={on} disabled={back} onCheckedChange={() => onChange(on ? f.requires.filter((n) => n !== i.name) : [...f.requires, i.name])} />
+                <Checkbox checked={on} disabled={behind && !on} onCheckedChange={() => onChange(on ? f.requires.filter((n) => n !== i.name) : [...f.requires, i.name])} />
                 <span className="font-mono">{i.name}</span>
               </label>
-              {back && <span className="text-xs text-muted-foreground">它要先装 {f.name}，不能反过来</span>}
+              {behind && <span className="text-xs text-muted-foreground">排在它后面：先在「安装次序」里挪到前面</span>}
             </li>
           );
         })}
       </ul>
-      <Hint>脚本要用到它们装的东西就勾上。选这一项时一起选上、排在前面；缺了的，claudam-control 不收</Hint>
+      <Hint>脚本要用到它们装的东西就勾上：排次序时它们一定在这一项前面，还被要着的不能删</Hint>
     </FieldSet>
   );
 }
 
 /** The fields of an item; what 02 §4.3 does not take is marked as typed. */
 function Editor({ f, items, onChange, nameFixed = false }: { f: ItemFields; items: SoftwareItem[]; onChange: (f: ItemFields) => void; nameFixed?: boolean }) {
-  const p = checkItem(f);
+  const p = problems(f, items);
   const set = (k: Exclude<keyof ItemFields, "requires">) => (v: string) => onChange({ ...f, [k]: v });
   const chars = badChars(f.script, true);
   const scriptBytes = utf8Bytes(f.script);

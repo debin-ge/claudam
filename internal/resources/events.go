@@ -92,7 +92,8 @@ const (
 	EvCPProxySwapSuspended  = "CP_PROXY_SWAP_SUSPENDED"
 	EvCPTenantUnschedulable = "CP_TENANT_UNSCHEDULABLE"
 	// EvCPTenantSoftwareSkipped: a tenant was scheduled without the install
-	// items it chose that were deleted while it waited (03 §3.2).
+	// items it chose that were deleted while it waited. No longer recorded
+	// (08 rule 5.24); older events stay in the log.
 	EvCPTenantSoftwareSkipped = "CP_TENANT_SOFTWARE_SKIPPED"
 	EvCPBackupDone            = "CP_BACKUP_DONE"
 	EvCPBackupFailed          = "CP_BACKUP_FAILED"

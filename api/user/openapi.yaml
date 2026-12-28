@@ -114,20 +114,18 @@ components:
     SoftwareItem:
       type: object
       additionalProperties: false
-      required: [name, description, requires]
+      required: [name, description]
       properties:
         name: { type: string }
         description: { type: string }
-        requires: { type: array, items: { type: string }, description: Items a request must have in front of this one. }
     EnvironmentRequest:
       type: object
       additionalProperties: false
-      required: [id, state, purpose, software, createdAt]
+      required: [id, state, purpose, createdAt]
       properties:
         id: { type: string }
         state: { type: string, enum: [Pending, Approved, Rejected, Withdrawn] }
         purpose: { type: string }
-        software: { type: array, items: { type: string }, description: What the user chose; the operator may have installed something else. }
         createdAt: { type: string, format: date-time }
         decidedAt: { type: string, format: date-time, description: Left out while Pending. }
         reason: { type: string, description: What the operator wrote when rejecting it; left out when nothing. }
@@ -163,7 +161,7 @@ components:
                 memoryMiB: { type: integer }
                 diskGiB: { type: integer }
             - { type: "null" }
-        software: { type: array, items: { type: string }, description: "Before the delivery what was chosen, afterwards what was installed. Whether it runs is not looked at." }
+        software: { type: array, items: { type: string }, description: "Before the delivery what is going to be installed (empty while Queued), afterwards what was installed. Whether it runs is not looked at." }
         deliveredAt: { type: [string, "null"], format: date-time }
         deleteAfter: { type: string, format: date-time, description: Only while Closing. }
         canManage: { type: boolean, description: "False: starting, stopping, resetting and changing ports are refused with 403 ViewOnly." }
@@ -628,8 +626,8 @@ paths:
     get:
       operationId: listSoftware
       tags: [requests]
-      summary: What can be installed in a new environment
-      description: Names and descriptions, by name.
+      summary: What every new environment comes with
+      description: Names and descriptions, in install order. Not for the user to choose.
       responses:
         "200":
           description: The list.
@@ -674,10 +672,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [purpose, software]
+              required: [purpose]
               properties:
                 purpose: { type: string, minLength: 1, maxLength: 500, description: What it is for. }
-                software: { type: array, items: { type: string }, description: "Names from GET /software in install order, each after the ones it requires; may be empty." }
       responses:
         "201":
           description: Submitted.

@@ -122,7 +122,7 @@ func TestSetServicePorts(t *testing.T) {
 	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, ports(8080)); err != nil || g != gen+2 || open(e, id, 3456) != "" {
 		t.Fatalf("%v %d %q", err, g, open(e, id, 3456))
 	}
-	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, nil); err != nil || g != gen+3 || minRev(t, e, id) != resources.RevisionBase {
+	if g, err = e.Tenants.SetServicePorts(e.Ctx, id, nil); err != nil || g != gen+3 || minRev(t, e, id) != resources.RevisionWorkSoftware {
 		t.Fatalf("%v %d", err, g)
 	}
 	after, _ := json.Marshal(e.Spec(id))
@@ -461,7 +461,7 @@ func TestRebuildGatewayWithPorts(t *testing.T) {
 	if _, err := e.Tenants.RebuildGateway(e.Ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", nil); err != nil {
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
 	if sp := e.Spec(id).Gateway; sp.Services == nil || sp.Incarnation != 2 || len(e.Tenant(id).Services) != 1 || open(e, id, 3456) == "" {

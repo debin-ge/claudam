@@ -17,6 +17,7 @@ func init() { extraRoutes = append(extraRoutes, (*Server).routesSoftware) }
 
 func (s *Server) routesSoftware() {
 	s.handle("GET /api/v1/software", s.listSoftware)
+	s.handle("PUT /api/v1/software", s.orderSoftware)
 	s.handle("GET /api/v1/software/{name}", s.getSoftware)
 	s.handle("PUT /api/v1/software/{name}", s.putSoftware)
 	s.handle("DELETE /api/v1/software/{name}", s.deleteSoftware)
@@ -28,6 +29,26 @@ func (s *Server) listSoftware(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return OK(w, map[string]any{"items": items})
+}
+
+type orderSoftwareReq struct {
+	Order []string `json:"order"`
+}
+
+// orderSoftware sets the order every tenant's items install in and answers
+// with the list.
+func (s *Server) orderSoftware(w http.ResponseWriter, r *http.Request) error {
+	Target(r, "Software", "")
+	var req orderSoftwareReq
+	if err := DecodeJSON(r, &req); err != nil {
+		return err
+	}
+	if err := s.DB.Tx(r.Context(), func(tx pgx.Tx) error {
+		return software.Reorder(r.Context(), tx, req.Order)
+	}); err != nil {
+		return err
+	}
+	return s.listSoftware(w, r)
 }
 
 func (s *Server) getSoftware(w http.ResponseWriter, r *http.Request) error {

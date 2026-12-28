@@ -4,23 +4,21 @@ import { CheckIcon, CircleAlertIcon, HourglassIcon, Loader2Icon } from "lucide-r
 import { Link } from "react-router";
 import type { EnvironmentRequest, SoftwareItem } from "../api/types";
 import { BoxError, ConfirmButton, type Result } from "../components/dialogs";
-import { SoftwareChecks } from "../components/form";
 import { Fields, PageHeader, Section, Time, ToneBadge } from "../components/page";
+import { SoftwareList } from "../components/software";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button, buttonVariants } from "../components/ui/button";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Textarea } from "../components/ui/textarea";
 import { Spinner } from "../components/ui/spinner";
-import { installOrder } from "../lib/software";
 import { useSubmit } from "../lib/submit";
 import { cn } from "../lib/utils";
 
 const MAX_PURPOSE = 500;
 
-export function ApplyPage({ email, software, onSubmit }: { email: string; software: SoftwareItem[]; onSubmit: (purpose: string, software: string[]) => Promise<Result> }) {
+export function ApplyPage({ email, software, onSubmit }: { email: string; software: SoftwareItem[]; onSubmit: (purpose: string) => Promise<Result> }) {
   const id = useId();
   const [purpose, setPurpose] = useState("");
-  const [chosen, setChosen] = useState<string[]>([]);
   const { busy, error, run } = useSubmit();
   const length = [...purpose].length;
   return (
@@ -32,7 +30,7 @@ export function ApplyPage({ email, software, onSubmit }: { email: string; softwa
             className="space-y-5"
             onSubmit={(e) => {
               e.preventDefault();
-              void run(() => onSubmit(purpose.trim(), installOrder(software, chosen)));
+              void run(() => onSubmit(purpose.trim()));
             }}
           >
             <Field className="gap-1.5">
@@ -44,9 +42,9 @@ export function ApplyPage({ email, software, onSubmit }: { email: string; softwa
             </Field>
             {software.length > 0 && (
               <div className="space-y-1.5">
-                <div className="text-sm font-medium">先装好这些</div>
-                <SoftwareChecks items={software} chosen={chosen} onChange={setChosen} />
-                <p className="text-xs text-muted-foreground">不选也行，以后可以自己装。</p>
+                <div className="text-sm font-medium">会装好这些</div>
+                <SoftwareList items={software} />
+                <p className="text-xs text-muted-foreground">每个环境都一样，别的以后可以自己装。</p>
               </div>
             )}
             {error && <BoxError>{error}</BoxError>}
@@ -107,7 +105,20 @@ const headings: Record<Stage, { title: string; badge: string; text: string }> = 
   Preparing: { title: "正在准备你的环境", badge: "准备中", text: "好了发邮件告诉你，这一页可以关掉。" },
 };
 
-export function ProgressPage({ request, stage, email, onWithdraw }: { request: EnvironmentRequest; stage: Stage; email: string; onWithdraw: () => Promise<Result> }) {
+/** `installs`: what is being installed, known once there is a machine for it. */
+export function ProgressPage({
+  request,
+  stage,
+  email,
+  installs = [],
+  onWithdraw,
+}: {
+  request: EnvironmentRequest;
+  stage: Stage;
+  email: string;
+  installs?: string[];
+  onWithdraw: () => Promise<Result>;
+}) {
   const h = headings[stage];
   const approved = stage !== "Pending";
   return (
@@ -134,7 +145,7 @@ export function ProgressPage({ request, stage, email, onWithdraw }: { request: E
               {request.decidedAt ? <Time at={request.decidedAt} /> : "每份申请都由人来看"}
             </Step>
             <Step state={approved ? "now" : "todo"} title={stage === "Queued" ? "等空位" : "准备机器"}>
-              {stage === "Preparing" && (request.software.length > 0 ? `建虚拟机，再装 ${request.software.join("、")}` : "建虚拟机")}
+              {stage === "Preparing" && (installs.length > 0 ? `建虚拟机，再装 ${installs.join("、")}` : "建虚拟机")}
             </Step>
             <Step state="todo" title="可以用了" last>
               发邮件到 {email}
@@ -142,12 +153,7 @@ export function ProgressPage({ request, stage, email, onWithdraw }: { request: E
           </ol>
         </Section>
         <Section title="你的申请">
-          <Fields
-            rows={[
-              ["用途", <span className="whitespace-pre-wrap">{request.purpose}</span>],
-              ["先装好", request.software.length > 0 ? request.software.join("、") : "没有选"],
-            ]}
-          />
+          <Fields rows={[["用途", <span className="whitespace-pre-wrap">{request.purpose}</span>]]} />
         </Section>
       </div>
     </>
@@ -179,7 +185,6 @@ export function RejectedPage({ request }: { request: EnvironmentRequest }) {
           rows={[
             ["提交于", <Time at={request.createdAt} />],
             ["用途", <span className="whitespace-pre-wrap">{request.purpose}</span>],
-            ["先装好", request.software.length > 0 ? request.software.join("、") : "没有选"],
           ]}
         />
       </Section>

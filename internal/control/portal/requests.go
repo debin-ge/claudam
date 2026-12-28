@@ -3,7 +3,6 @@ package portal
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -34,13 +33,12 @@ const (
 )
 
 type softwareJSON struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Requires    []string `json:"requires"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
-// listSoftware shows names, descriptions and what has to come first; the
-// scripts are the operator's.
+// listSoftware shows what every environment comes with, in install order:
+// names and descriptions; the scripts are the operator's.
 func (s *Server) listSoftware(c *call) error {
 	list, err := software.List(c.ctx(), s.DB.Pool)
 	if err != nil {
@@ -48,7 +46,7 @@ func (s *Server) listSoftware(c *call) error {
 	}
 	out := make([]softwareJSON, 0, len(list))
 	for _, x := range list {
-		out = append(out, softwareJSON{Name: x.Name, Description: x.Description, Requires: x.Requires})
+		out = append(out, softwareJSON{Name: x.Name, Description: x.Description})
 	}
 	return c.ok(map[string]any{"items": out})
 }
@@ -57,7 +55,6 @@ type requestJSON struct {
 	ID            string     `json:"id"`
 	State         string     `json:"state"`
 	Purpose       string     `json:"purpose"`
-	Software      []string   `json:"software"`
 	CreatedAt     time.Time  `json:"createdAt"`
 	DecidedAt     *time.Time `json:"decidedAt,omitempty"`
 	Reason        string     `json:"reason,omitempty"`
@@ -65,7 +62,7 @@ type requestJSON struct {
 }
 
 func requestView(r pg.EnvRequest) requestJSON {
-	v := requestJSON{ID: r.ID, State: r.State, Purpose: r.Purpose, Software: r.Software, CreatedAt: r.CreatedAt.UTC(), Reason: r.Reason}
+	v := requestJSON{ID: r.ID, State: r.State, Purpose: r.Purpose, CreatedAt: r.CreatedAt.UTC(), Reason: r.Reason}
 	if r.DecidedAt != nil {
 		at := r.DecidedAt.UTC()
 		v.DecidedAt = &at
@@ -89,8 +86,7 @@ func (s *Server) listRequests(c *call) error {
 }
 
 type submitReq struct {
-	Purpose  string   `json:"purpose"`
-	Software []string `json:"software"`
+	Purpose string `json:"purpose"`
 }
 
 func (s *Server) submitRequest(c *call) error {
@@ -106,20 +102,11 @@ func (s *Server) submitRequest(c *call) error {
 	}) {
 		return invalid("purpose", "purpose must be 1 to 500 characters of text")
 	}
-	if _, err := software.Resolve(c.ctx(), s.DB.Pool, "software", req.Software); err != nil {
-		if _, bad := resources.AsError(err); bad {
-			return invalid("software", "software must name items of the catalogue, each once and after the ones it requires")
-		}
-		return err
-	}
 	id, err := randomID("req_")
 	if err != nil {
 		return err
 	}
-	r := pg.EnvRequest{ID: id, Purpose: req.Purpose, Software: slices.Clone(req.Software), State: pg.RequestPending, CreatedAt: s.Now().UTC()}
-	if r.Software == nil {
-		r.Software = []string{}
-	}
+	r := pg.EnvRequest{ID: id, Purpose: req.Purpose, State: pg.RequestPending, CreatedAt: s.Now().UTC()}
 	c.target("EnvironmentRequest", id)
 	c.result("submitted")
 	err = s.DB.SubmitRequest(c.ctx(), pg.NewRequest{Request: r, UserID: c.user.ID, Session: c.session.ID, Audit: c.auditRecord(http.StatusCreated)})

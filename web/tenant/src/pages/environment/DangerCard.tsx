@@ -1,16 +1,13 @@
-import { useState } from "react";
 import { ClockIcon } from "lucide-react";
 import type { Environment, SoftwareItem } from "../../api/types";
 import { ConfirmButton, type Result } from "../../components/dialogs";
-import { SoftwareChecks } from "../../components/form";
 import { Row, Rows, Section, Time } from "../../components/page";
+import { SoftwareList } from "../../components/software";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { useReauth } from "../../lib/reauth";
-import { installOrder } from "../../lib/software";
 
-export function DangerCard({ env, software, reset }: { env: Environment; software: SoftwareItem[]; reset: (software: string[]) => Promise<Result> }) {
+export function DangerCard({ env, software, reset }: { env: Environment; software: SoftwareItem[]; reset: () => Promise<Result> }) {
   const reauth = useReauth();
-  const [chosen, setChosen] = useState(env.software);
   const blocked = env.resetAvailableAt;
   const left = env.resetsLeft ?? 0;
   return (
@@ -42,8 +39,7 @@ export function DangerCard({ env, software, reset }: { env: Environment; softwar
               title="清空并重装？"
               confirmLabel="清空并重装"
               typeToConfirm={{ what: "编号", value: env.id }}
-              onOpen={() => setChosen(env.software)}
-              run={async () => ((await reauth()) ? reset(installOrder(software, chosen)) : "没有确认是你本人，什么都没改")}
+              run={async () => ((await reauth()) ? reset() : "没有确认是你本人，什么都没改")}
             >
               <Alert variant="danger">
                 <AlertDescription className="text-foreground">
@@ -55,8 +51,8 @@ export function DangerCard({ env, software, reset }: { env: Environment; softwar
               </Alert>
               {software.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-sm font-medium">重装后先装好这些</div>
-                  <SoftwareChecks items={software} chosen={chosen} onChange={setChosen} />
+                  <div className="text-sm font-medium">重装后会装好这些</div>
+                  <SoftwareList items={software} />
                 </div>
               )}
             </ConfirmButton>

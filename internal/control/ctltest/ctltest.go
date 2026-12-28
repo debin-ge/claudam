@@ -473,6 +473,20 @@ func (e *Env) DeleteSoftware(name string) {
 	}
 }
 
+// NoSoftware deletes every install item, for tenants without any.
+func (e *Env) NoSoftware() {
+	e.T.Helper()
+	e.Exec(`DELETE FROM software_items`)
+}
+
+// OrderSoftware sets the install order.
+func (e *Env) OrderSoftware(names ...string) {
+	e.T.Helper()
+	if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error { return software.Reorder(e.Ctx, tx, names) }); err != nil {
+		e.T.Fatal(err)
+	}
+}
+
 // ProxyCond builds a ProxyVerified condition about proxy "addr:port".
 func ProxyCond(ok bool, reason, proxy, egress string) *resources.Condition {
 	c := &resources.Condition{Status: resources.CondFalse, Reason: reason}
@@ -583,10 +597,10 @@ func (e *Env) AddUser(id string, limit int) {
 	e.Exec(`UPDATE users SET tenant_limit = $2 WHERE id = $1`, id, limit)
 }
 
-// Request makes a pending request of a user for the items named.
-func (e *Env) Request(id, user string, software ...string) {
+// Request makes a pending request of a user.
+func (e *Env) Request(id, user string) {
 	e.T.Helper()
-	r := pg.EnvRequest{ID: id, Purpose: "what " + user + " wants it for", Software: append([]string{}, software...), CreatedAt: e.Now()}
+	r := pg.EnvRequest{ID: id, Purpose: "what " + user + " wants it for", CreatedAt: e.Now()}
 	if err := e.DB.SubmitRequest(e.Ctx, pg.NewRequest{Request: r, UserID: user, Session: user + "-s", Audit: pg.Audit{Method: "POST", Path: "requests", ResultStatus: 201, Actor: pg.Actor(user)}}); err != nil {
 		e.T.Fatal(err)
 	}

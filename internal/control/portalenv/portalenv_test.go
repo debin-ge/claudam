@@ -160,9 +160,9 @@ func newEnv(t *testing.T) *env {
 }
 
 // tenant makes one of the user's, scheduled if there is a proxy.
-func (x *env) tenant(key, user string, software ...string) string {
+func (x *env) tenant(key, user string) string {
 	x.t.Helper()
-	r, err := x.e.Sched.Provision(x.e.Ctx, scheduler.Request{Key: key, Count: 1, Software: software, Note: markNote})
+	r, err := x.e.Sched.Provision(x.e.Ctx, scheduler.Request{Key: key, Count: 1, Note: markNote})
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -250,10 +250,12 @@ func deref[T any](p *T) T {
 // One environment from the queue to its end.
 func TestEnvironment(t *testing.T) {
 	x := newEnv(t)
-	id := x.tenant("k1", "a", "nodejs")
+	x.e.DeleteSoftware("meridian")
+	id := x.tenant("k1", "a")
 
-	// Nothing is known of one in the queue, not even its size.
-	want := portal.Environment{ID: id, State: "Queued", Software: []string{"nodejs"}, Access: portal.EnvironmentAccess{State: "Preparing"}, Services: []portal.EnvironmentService{}}
+	// Nothing is known of one in the queue, not even its size or what will
+	// be installed.
+	want := portal.Environment{ID: id, State: "Queued", Software: []string{}, Access: portal.EnvironmentAccess{State: "Preparing"}, Services: []portal.EnvironmentService{}}
 	if v := x.see("a", id); !reflect.DeepEqual(v, want) {
 		t.Fatalf("%+v, want %+v", v, want)
 	}

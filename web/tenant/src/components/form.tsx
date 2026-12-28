@@ -1,7 +1,5 @@
 // Form fields on shadcn/ui's Field and Input, as in the web admin.
 import { useId, type ComponentProps, type ReactNode } from "react";
-import type { SoftwareItem } from "../api/types";
-import { installOrder } from "../lib/software";
 import { cn } from "../lib/utils";
 import { Checkbox } from "./ui/checkbox";
 import { Field, FieldLabel } from "./ui/field";
@@ -50,29 +48,5 @@ export function CheckField({ checked, onCheckedChange, label, hint, disabled }: 
         {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
       </span>
     </label>
-  );
-}
-
-/** What to install. An item a ticked one requires is ticked with it and stays so as long as it is needed; chosen holds only the user's own ticks. */
-export function SoftwareChecks({ items, chosen, onChange }: { items: SoftwareItem[]; chosen: string[]; onChange: (names: string[]) => void }) {
-  const all = installOrder(items, chosen);
-  return (
-    <div className="divide-y rounded-lg border">
-      {items.map((s) => {
-        const neededBy = items.filter((i) => all.includes(i.name) && i.requires.includes(s.name)).map((i) => i.name);
-        return (
-          <div key={s.name} className="px-3 py-2.5">
-            <CheckField
-              checked={all.includes(s.name)}
-              onCheckedChange={(on) => onChange(on ? [...chosen, s.name] : chosen.filter((n) => n !== s.name))}
-              disabled={neededBy.length > 0}
-              label={<span className="font-medium">{s.name}</span>}
-              hint={s.description}
-            />
-            {neededBy.length > 0 && <p className="mt-0.5 pl-6.5 text-xs text-muted-foreground">{neededBy.join("、")} 要用它，会一起装</p>}
-          </div>
-        );
-      })}
-    </div>
   );
 }

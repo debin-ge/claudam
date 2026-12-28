@@ -497,7 +497,7 @@ func TestMigration18Requires(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, q := range []string{
-				`ALTER TABLE software_items DROP COLUMN requires`,
+				`ALTER TABLE software_items DROP COLUMN requires, DROP COLUMN position`,
 				`DELETE FROM schema_migrations WHERE version >= 18`,
 				`INSERT INTO software_items (name, revision, script, verify, timeout_seconds) VALUES ('own', 1, 'npm --version', 'true', 60)`,
 				c.before,
@@ -522,5 +522,49 @@ func TestMigration18Requires(t *testing.T) {
 				t.Fatalf("got %s, %d touched, want %s", got, touched, c.want)
 			}
 		})
+	}
+}
+
+// Migration 19 puts every item behind the ones it requires, then by name,
+// and leaves the rest of it alone; a tenant that waits loses the list it
+// had chosen (08 rule 5.24).
+func TestMigration19Order(t *testing.T) {
+	ctx := context.Background()
+	url := pgtest.URL(t)
+	db, err := pg.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`ALTER TABLE software_items DROP COLUMN position`,
+		`DELETE FROM schema_migrations WHERE version >= 19`,
+		`INSERT INTO software_items (name, revision, script, verify, timeout_seconds, requires) VALUES
+			('a-last', 1, 'x', 'true', 60, '["meridian", "own"]'), ('own', 1, 'x', 'true', 60, '[]')`,
+		`UPDATE software_items SET updated_at = '2026-01-02T03:04:05Z'`,
+		`INSERT INTO tenants (id, phase, software) VALUES ('aB3xQ9', 'Unschedulable', '["nodejs"]'), ('aB3xQ8', 'Ready', '["nodejs"]')`,
+	} {
+		if _, err := db.Pool.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+	if db, err = pg.Open(ctx, url); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var got, lists string
+	var touched int
+	if err := db.Pool.QueryRow(ctx, `SELECT string_agg(name || ' ' || position, ', ' ORDER BY position),
+		count(*) FILTER (WHERE updated_at <> '2026-01-02T03:04:05Z' OR revision <> 1) FROM software_items`).Scan(&got, &touched); err != nil {
+		t.Fatal(err)
+	}
+	if got != "nodejs 1, own 2, meridian 3, a-last 4" || touched != 0 {
+		t.Fatalf("got %s, %d touched", got, touched)
+	}
+	if err := db.Pool.QueryRow(ctx, `SELECT string_agg(id || ' ' || software::text, ', ' ORDER BY id DESC) FROM tenants`).Scan(&lists); err != nil {
+		t.Fatal(err)
+	}
+	if lists != `aB3xQ9 [], aB3xQ8 ["nodejs"]` {
+		t.Fatalf("lists %s", lists)
 	}
 }

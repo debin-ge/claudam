@@ -136,7 +136,7 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
       ["DELETE", "/session"],
       ["POST", "/requests"],
     ] as const) {
-      const body = method === "POST" ? JSON.stringify({ purpose: "x", software: [] }) : undefined;
+      const body = method === "POST" ? JSON.stringify({ purpose: "x" }) : undefined;
       const headers: Record<string, string> = body ? { "Content-Type": "application/json" } : {};
       await fetch(`${portal}/api/user/v1${path}`, { method, credentials: "include", headers, body }).then(
         (r) => out.push(`${method} ${path} ${r.status}`),
@@ -150,7 +150,7 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
   // What needs no question is sent, with the Strict cookie: the same site.
   await other.evaluate(
     (portal) =>
-      fetch(`${portal}/api/user/v1/requests`, { method: "POST", mode: "no-cors", credentials: "include", body: JSON.stringify({ purpose: "x", software: [] }) }),
+      fetch(`${portal}/api/user/v1/requests`, { method: "POST", mode: "no-cors", credentials: "include", body: JSON.stringify({ purpose: "x" }) }),
     PORTAL,
   );
   await other.evaluate((portal) => {
@@ -159,7 +159,7 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
     f.enctype = "text/plain";
     f.action = `${portal}/api/user/v1/requests`;
     const i = document.createElement("input");
-    i.name = '{"purpose":"x","software":[],"y":"';
+    i.name = '{"purpose":"x","y":"';
     i.value = '"}';
     f.append(i);
     document.body.append(f);

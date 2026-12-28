@@ -217,7 +217,7 @@ export const reasonLabels: Record<string, string> = {
   ProxySwapSuspended: "这台宿主机的换代理已熔断",
   WaitingForDelete: "等删除",
   ImportedByTakeover: "接管时导入",
-  SoftwareInvalid: "选的安装项超出上限，或者缺了要先装的项",
+  SoftwareInvalid: "安装项合起来超出上限，或者次序不对",
   RequiredByOthers: "别的安装项要先装它",
   // access (03 §4.6)
   PendingDeletion: "等删除",

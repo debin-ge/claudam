@@ -1867,7 +1867,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a request and open its tenant
-         * @description The tenant, its owner and the end of the request come in one transaction. Approving it again answers with the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. An install item that is no longer in the catalogue is 400 with the names in details.unknown, one without the items it requires in front of it is 400 with details.item and details.requires; approve with software then.
+         * @description The tenant, its owner and the end of the request come in one transaction. Approving it again answers with the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. The tenant gets all install items, as at POST /api/v1/tenants.
          */
         post: {
             parameters: {
@@ -1880,10 +1880,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        /** @description Installed instead of what the user chose */
-                        software?: string[];
-                    };
+                    "application/json": Record<string, unknown>;
                 };
             };
             responses: {
@@ -3506,7 +3503,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Install items by name, without their scripts (03 §4.10) */
+        /** Install items in install order, without their scripts (03 §4.10) */
         get: {
             parameters: {
                 query?: never;
@@ -3529,7 +3526,39 @@ export interface paths {
                 };
             };
         };
-        put?: never;
+        /**
+         * Set the install order
+         * @description order names all install items, each once, every one after the ones it requires. 400 SchemaInvalidValue with details.field order otherwise: details.unknown and details.missing for the names, details.item and details.requires for an item in front of what it requires. Revisions stay; tenants already declared keep their order.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        order: string[];
+                    };
+                };
+            };
+            responses: {
+                /** @description The items in their new order */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items?: components["schemas"]["SoftwareItem"][];
+                        };
+                    };
+                };
+                400: components["responses"]["Error"];
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;
@@ -3574,7 +3603,7 @@ export interface paths {
         };
         /**
          * Create or replace an install item
-         * @description Fields as 02 §4.3: script 1 byte to 16 KiB and verify 1 to 512 bytes of printable ASCII and tabs (script also newlines), timeoutSeconds 60 to 1800 (default 600). A new item takes revision 1, or the next one when the name was used before; a change of script, verify or timeoutSeconds takes the next revision; the description and requires alone keep it; the same content changes nothing. requires names other items, at most 15; left out it is empty. 400 with details.field requires for a repeat, the item itself, an item that does not exist (details.unknown) or items that require each other (details.cycle). Tenants already declared keep what was copied. 400 SchemaInvalidValue with details.field for a bad field, and with details.pattern (PEMPrivateKey, AnthropicKey, GitHubToken, AWSAccessKeyID, SlackToken) when script or verify looks like it holds a secret; the answer never repeats the text. The audit records name, revision, requires and scriptSha256, never the script.
+         * @description Fields as 02 §4.3: script 1 byte to 16 KiB and verify 1 to 512 bytes of printable ASCII and tabs (script also newlines), timeoutSeconds 60 to 1800 (default 600). A new item goes last in the install order and takes revision 1, or the next one when the name was used before; a change of script, verify or timeoutSeconds takes the next revision; the description and requires alone keep it; the same content changes nothing. requires names other items, at most 15; left out it is empty. 400 with details.field requires for a repeat, the item itself, an item that does not exist (details.unknown) or one that is behind this one in the install order (details.behind). Every tenant gets all items, so a change that takes them together over the limits of one tenant (16 items, 64 KiB of scripts, 3600 s of timeouts) is 400 with details.field name, script or timeoutSeconds. Tenants already declared keep what was copied. 400 SchemaInvalidValue with details.field for a bad field, and with details.pattern (PEMPrivateKey, AnthropicKey, GitHubToken, AWSAccessKeyID, SlackToken) when script or verify looks like it holds a secret; the answer never repeats the text. The audit records name, revision, requires and scriptSha256, never the script.
          */
         put: {
             parameters: {
@@ -3623,7 +3652,7 @@ export interface paths {
         post?: never;
         /**
          * Delete an install item
-         * @description Declarations it was copied into keep it. A scheduled tenant that still chooses it gets 400 (details.unknown) at its next PATCH with software or reset-work; one not scheduled yet goes ahead without it when it is scheduled, the name is taken out of its list and CP_TENANT_SOFTWARE_SKIPPED records it. 409 Conflict, details.reason RequiredByOthers, while other items require it; details.requiredBy names them.
+         * @description Declarations it was copied into keep it; tenants scheduled or reset from now on do not get it. 409 Conflict, details.reason RequiredByOthers, while other items require it; details.requiredBy names them.
          */
         delete: {
             parameters: {
@@ -3717,7 +3746,7 @@ export interface paths {
         put?: never;
         /**
          * Open tenants
-         * @description Every tenant scheduled here also gets a login key the platform generates (08 rule 5.18; not when a key was registered before scheduling). The answer never holds the private key: it is kept in the idempotency table. Read it with GET /api/v1/tenants/{id}/credentials/access-key.
+         * @description Every tenant gets all install items in their order (GET /api/v1/software, 08 rule 5.24), as they are when it is scheduled. While there are any, a tenant is placed only on a host whose agent is at schema revision 3 with its upgrade confirmed; otherwise it is Unschedulable with AgentTooOld. Every tenant scheduled here also gets a login key the platform generates (08 rule 5.18; not when a key was registered before scheduling). The answer never holds the private key: it is kept in the idempotency table. Read it with GET /api/v1/tenants/{id}/credentials/access-key.
          */
         post: {
             parameters: {
@@ -3736,8 +3765,6 @@ export interface paths {
                         host?: string;
                         /** @description At most 200 characters, no control characters (as PATCH) */
                         note?: string;
-                        /** @description Install items for every tenant of the batch, in install order; empty or left out installs nothing. Unknown names (listed in details.unknown), repeats, a list over the limits of 02 §4.3 or an item (details.item) without the ones it requires in front of it (details.requires) are 400 SchemaInvalidValue. Part of the idempotency comparison. A tenant with items is placed only on a host whose agent is at schema revision 3 with its upgrade confirmed; otherwise it is Unschedulable with AgentTooOld */
-                        software?: string[];
                     };
                 };
             };
@@ -3757,7 +3784,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Idempotency-Key header missing, count out of range, or software refused */
+                /** @description Idempotency-Key header missing, count out of range, or install items no tenant can have (details.field software) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3827,7 +3854,7 @@ export interface paths {
                             createdAt?: string;
                             /** Format: date-time */
                             purgedAt?: string | null;
-                            /** @description The install items chosen, by name, in install order; also before scheduling */
+                            /** @description The install items of its declaration, by name, in install order; empty before scheduling */
                             software?: string[];
                             generation?: number | null;
                             /** @description The declaration. Each item of work.software carries scriptSha256 instead of script (GET /api/v1/software/{name} shows the current script) */
@@ -3886,7 +3913,7 @@ export interface paths {
         head?: never;
         /**
          * Change proxy, power, limits, install items, note
-         * @description Refused (409 Conflict) for Unschedulable tenants and from PendingDeletion on, except that a body with only software replaces the list of an Unschedulable tenant (generation null in the answer). The note lives in the control plane only: a body with only note adds no generation, sends nothing and is taken while the host's writes are stopped; with other fields it is set in the same transaction. proxy null counts as absent. 409 for a purged tenant. Checks run in this order: 404 for an unknown tenant, 400 for the body, then the tenant's and host's state. A proxy change marks the old proxy Used; "auto" takes the lowest Free proxy (409 when the pool has none). software replaces the tenant's list and copies the items' current content into the declaration, the same list again included; an empty list removes them. It is used only by a tenant whose install step is not done yet or at its next reset-work. Checked as at POST /api/v1/tenants; a non-empty list on a host whose agent is below schema revision 3 is 409 Conflict with details.reason AgentTooOld.
+         * @description Refused (409 Conflict) for Unschedulable tenants and from PendingDeletion on. The note lives in the control plane only: a body with only note adds no generation, sends nothing and is taken while the host's writes are stopped; with other fields it is set in the same transaction. proxy null counts as absent. 409 for a purged tenant. Checks run in this order: 404 for an unknown tenant, 400 for the body, then the tenant's and host's state. A proxy change marks the old proxy Used; "auto" takes the lowest Free proxy (409 when the pool has none). software is the way out for a tenant that does not get through installing: it replaces the tenant's list and copies the items' current content into the declaration, the same list again included; an empty list removes them. It is used only while the install step is not done yet; a reset-work takes all items again. Unknown names (listed in details.unknown), repeats, a list over the limits of 02 §4.3 or an item (details.item) without the ones it requires in front of it (details.requires) are 400 SchemaInvalidValue; a non-empty list on a host whose agent is below schema revision 3 is 409 Conflict with details.reason AgentTooOld.
          */
         patch: {
             parameters: {
@@ -4398,7 +4425,7 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            /** @description verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota} (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template cannot serve them); reset-work {confirm: <id>, template?, software?: [name…]} (software left out keeps the tenant's list, given replaces it; either way the items' current content is copied in; a kept list is checked too: 400, for a deleted item with details.unknown, and nothing changes; a non-empty list on an agent below schema revision 3 is 409 AgentTooOld); undelete none; generate-access-key {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or Purged). */
+            /** @description verify {includeWork?}; restart-gateway-services none; retry {scope: Steps|Flapping|DeleteQuota} (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template cannot serve them); reset-work {confirm: <id>, template?} (all install items as they are now are copied in; when no tenant can have them together it is 400 and nothing changes; with any on an agent below schema revision 3 it is 409 AgentTooOld); undelete none; generate-access-key {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no longer opens new connections, open sessions stay; 409 Conflict while PendingDeletion, Deleting, Deleted or Purged). */
             requestBody?: {
                 content: {
                     "application/json": Record<string, unknown>;
@@ -4497,8 +4524,6 @@ export interface components {
             user?: components["schemas"]["PortalUserRef"];
             /** @description Untrusted text; empty once the user closed the account */
             purpose?: string;
-            /** @description The install items the user chose */
-            software?: string[];
             /** @enum {string} */
             state?: "Pending" | "Approved" | "Rejected" | "Withdrawn";
             /** @description What the operator wrote for the user when rejecting it */
@@ -5031,7 +5056,7 @@ export interface components {
             /** @description Spent so far or in total; absent while Pending. */
             seconds?: number;
         };
-        /** @description An install item (03 §4.10) without its script. Items live only in the control plane; a tenant's chosen items are copied into its declaration with their content when it is scheduled, patched with software or reset. */
+        /** @description An install item (03 §4.10) without its script. Items live only in the control plane; every tenant gets all of them, in the order of the list: they are copied into its declaration with their content when it is scheduled or reset (08 rule 5.24). */
         SoftwareItem: {
             name: string;
             /** @description Up by one when script, verify or timeoutSeconds change; kept across a delete */
@@ -5045,7 +5070,7 @@ export interface components {
             /** @description Lowercase hex */
             scriptSha256: string;
             scriptBytes: number;
-            /** @description Tenants not purged that chose it */
+            /** @description Tenants not purged that have it in their declaration */
             usedBy: number;
             /** Format: date-time */
             updatedAt: string;

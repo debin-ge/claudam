@@ -58,7 +58,7 @@ func conflictReason(err error) string {
 // tenant, one owner and one mail (06 M14 「申请」).
 func TestApproveOnce(t *testing.T) {
 	e := approvals(t)
-	e.Request("r1", "a", "nodejs")
+	e.Request("r1", "a")
 	var wg sync.WaitGroup
 	got := make([]scheduler.Brief, 8)
 	for i := range got {
@@ -78,7 +78,7 @@ func TestApproveOnce(t *testing.T) {
 		}
 	}
 	tn := e.Tenant(got[0].ID)
-	if tn.OwnerID == nil || *tn.OwnerID != "a" || tn.Ownership != tenants.Assigned || tn.OwnerVersion != 1 || strings.Join(tn.Software, ",") != "nodejs" {
+	if tn.OwnerID == nil || *tn.OwnerID != "a" || tn.Ownership != tenants.Assigned || tn.OwnerVersion != 1 || strings.Join(tn.Software, ",") != "nodejs,meridian" {
 		t.Fatalf("%+v", tn)
 	}
 	if r := request(t, e, "r1"); r.State != pg.RequestApproved || r.TenantID == nil || *r.TenantID != tn.ID || r.DecidedBy != "token" || r.DecidedAt == nil {
@@ -148,8 +148,7 @@ func TestApproveChecks(t *testing.T) {
 	if _, err := approve(e, "nope"); !errors.Is(err, pg.ErrNotFound) {
 		t.Fatal(err)
 	}
-	e.PutSoftware("tool", "true", "true")
-	e.Request("r1", "a", "tool", "nodejs")
+	e.Request("r1", "a")
 
 	limit(0)
 	if _, err := approve(e, "r1"); !errors.Is(err, pg.ErrTenantLimit) {
@@ -180,28 +179,22 @@ func TestApproveChecks(t *testing.T) {
 	untouched()
 	limit(2)
 
-	// An item of the request is no longer in the catalogue.
-	e.DeleteSoftware("tool")
+	// Install items no tenant can have.
+	e.Exec(`UPDATE software_items SET position = 0 WHERE name = 'meridian'`)
 	_, err = approve(e, "r1")
-	if re, ok := resources.AsError(err); !ok || re.Code != resources.CodeSchemaInvalidValue || strings.Join(re.Details["unknown"].([]string), ",") != "tool" {
-		t.Fatal(err)
-	}
-	untouched()
-	// Nor is one approved without what it requires.
-	_, err = e.Sched.Approve(e.Ctx, scheduler.Approval{Request: "r1", Software: &[]string{"meridian", "nodejs"}, By: "token"})
 	if re, ok := resources.AsError(err); !ok || re.Code != resources.CodeSchemaInvalidValue || re.Details["item"] != "meridian" {
 		t.Fatal(err)
 	}
 	untouched()
-	b, err := e.Sched.Approve(e.Ctx, scheduler.Approval{Request: "r1", Software: &[]string{"nodejs", "meridian"}, By: "token"})
+	// Approved, it gets the items as they are now, not as they were asked for.
+	e.PutSoftware("tool", "true", "true")
+	e.OrderSoftware("tool", "nodejs", "meridian")
+	b, err := approve(e, "r1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := e.Tenant(b.ID).Software; strings.Join(got, ",") != "nodejs,meridian" {
+	if got := e.Tenant(b.ID).Software; strings.Join(got, ",") != "tool,nodejs,meridian" {
 		t.Fatalf("installs %v", got)
-	}
-	if r := request(t, e, "r1"); strings.Join(r.Software, ",") != "tool,nodejs" {
-		t.Fatalf("the request changed: %+v", r)
 	}
 
 	// Rejected and withdrawn ones stay so.

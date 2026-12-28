@@ -179,7 +179,6 @@ type envRequestRow struct {
 	ID        string            `json:"id"`
 	User      *tenants.OwnerRef `json:"user"`
 	Purpose   string            `json:"purpose"`
-	Software  []string          `json:"software"`
 	State     string            `json:"state"`
 	Reason    string            `json:"reason"`
 	Tenant    *string           `json:"tenant"`
@@ -189,7 +188,7 @@ type envRequestRow struct {
 }
 
 func envRequestView(q pg.EnvRequest) envRequestRow {
-	v := envRequestRow{ID: q.ID, Purpose: q.Purpose, Software: q.Software, State: q.State, Reason: q.Reason, Tenant: q.TenantID,
+	v := envRequestRow{ID: q.ID, Purpose: q.Purpose, State: q.State, Reason: q.Reason, Tenant: q.TenantID,
 		CreatedAt: q.CreatedAt.UTC(), DecidedAt: utc(q.DecidedAt), DecidedBy: q.DecidedBy}
 	if q.UserID != nil {
 		v.User = &tenants.OwnerRef{ID: *q.UserID, Email: q.Email}
@@ -219,9 +218,7 @@ func (s *Server) listEnvRequests(w http.ResponseWriter, r *http.Request) error {
 	return page(w, items, limit, func(x envRequestRow) any { return x.ID })
 }
 
-type approveReq struct {
-	Software *[]string `json:"software" claudam:"optional"`
-}
+type approveReq struct{}
 
 func (s *Server) approveRequest(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
@@ -230,7 +227,7 @@ func (s *Server) approveRequest(w http.ResponseWriter, r *http.Request) error {
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	b, err := s.Sched.Approve(r.Context(), scheduler.Approval{Request: id, Software: req.Software, By: info(r).actor})
+	b, err := s.Sched.Approve(r.Context(), scheduler.Approval{Request: id, By: info(r).actor})
 	if err != nil {
 		return portalRefusal(err)
 	}

@@ -6,9 +6,9 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { ApiError } from "../api/client";
 import { openTenants } from "../api/ops";
-import { useHosts, useSoftwareList } from "../api/queries";
+import { useHosts } from "../api/queries";
+import { AutoSoftware } from "../components/AutoSoftware";
 import { OpBar, OpOutcome, useOps, useWriteGate } from "../components/ops";
-import { listProblem, SoftwarePicker } from "../components/SoftwarePicker";
 import { Phase } from "../components/status";
 import { ChooseField, TextField } from "../components/form";
 import { Button } from "../components/ui/button";
@@ -21,9 +21,6 @@ export function OpenTenants() {
   const [count, setCount] = useState("1");
   const [host, setHost] = useState("");
   const [note, setNote] = useState("");
-  const [software, setSoftware] = useState<string[]>([]);
-  const list = useSoftwareList().data;
-  const items = list?.items ?? [];
   const [key, setKey] = useState(() => crypto.randomUUID());
   // The key of the last submission that got no answer (or a 5xx): only
   // while the form still has that key is the next click a retry.
@@ -32,8 +29,6 @@ export function OpenTenants() {
   const ops = useOps();
   const n = Number(count);
   const countOK = /^\d+$/.test(count.trim()) && n >= 1 && n <= MAX;
-  const softwareBad = software.length > 0 ? listProblem(list ? items : undefined, software) : null;
-  const valid = countOK && softwareBad === null;
 
   const edit = <T,>(f: (v: T) => void) => (v: T) => {
     f(v);
@@ -42,8 +37,8 @@ export function OpenTenants() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!valid) return;
-    const body = { count: n, ...(host && { host }), ...(note.trim() && { note: note.trim() }), ...(software.length > 0 && { software }) };
+    if (!countOK) return;
+    const body = { count: n, ...(host && { host }), ...(note.trim() && { note: note.trim() }) };
     const used = key;
     void ops.run(`开通 ${n} 组`, async () => {
       try {
@@ -102,10 +97,9 @@ export function OpenTenants() {
         />
         <TextField label="备注" value={note} onValueChange={edit(setNote)} hint="只在控制面，不下发；租户看不到" fieldClassName="min-w-64 flex-1" />
       </div>
-      {/* Not shown at all while there are no items (11 §5). */}
-      {(items.length > 0 || software.length > 0) && <SoftwarePicker items={items} value={software} onChange={edit(setSoftware)} />}
+      <AutoSoftware />
       <OpBar gate={gate} inline>
-        <Button type="submit" size="sm" disabled={gate.disabled || ops.pending || !valid} title={gate.reason}>
+        <Button type="submit" size="sm" disabled={gate.disabled || ops.pending || !countOK} title={gate.reason}>
           {retrying ? <RotateCcwIcon /> : <PlusIcon />}
           {retrying ? "用同一个幂等键重试" : "开通"}
         </Button>

@@ -108,7 +108,7 @@ function EnvironmentOrProgress({ env, requests }: { env: Environment; requests: 
   const { me } = useUser();
   const withdraw = useWithdraw();
   const request = requests.find((r) => r.environmentId === env.id);
-  if (request && (env.state === "Queued" || env.state === "Preparing")) return <ProgressPage request={request} stage={env.state} email={me.email} onWithdraw={() => withdraw(request)} />;
+  if (request && (env.state === "Queued" || env.state === "Preparing")) return <ProgressPage request={request} stage={env.state} email={me.email} installs={env.software} onWithdraw={() => withdraw(request)} />;
   return <OneEnvironment key={env.id} env={env} />;
 }
 
@@ -209,9 +209,9 @@ function ApplyForm() {
         <ApplyPage
           email={me.email}
           software={items}
-          onSubmit={(purpose, install) =>
+          onSubmit={(purpose) =>
             attempt(async () => {
-              await change("POST", "/requests", { purpose, software: install });
+              await change("POST", "/requests", { purpose });
               await refresh();
               void navigate("/environments", { replace: true });
             })

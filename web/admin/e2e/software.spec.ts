@@ -1,7 +1,8 @@
 // Install items in the browser (M10-07, 11 §5 and §6) against the
 // fixtures: 06 M10 row 界面. The items page, the opening form, the tenant
 // detail installing, installed and failed, with the log's tail (script tags
-// in it) shown as text, and the list changed on a tenant and at reset.
+// in it) shown as text, the install order, and the list changed on a stuck
+// tenant.
 import type { Locator, Page } from "@playwright/test";
 import { logTail } from "../src/fixtures/scenarios";
 import { expect, noInlineStyles, test } from "./support";
@@ -40,7 +41,7 @@ test("安装项页: the list from the nav, untrusted text as text, a script on r
   await expect(page).toHaveURL(/\/software$/);
   const node = main(page).getByRole("listitem", { name: "node" });
   await expect(node).toContainText("第 3 版");
-  await expect(node).toContainText("3 组选着");
+  await expect(node).toContainText("3 组的声明里有它");
   await expect(node).toContainText("node --version && npm --version");
   await expect(main(page).getByRole("listitem", { name: "meridian" })).toContainText("<script>window.__pwned=1</script>");
   expect(seen).not.toContain("GET /api/v1/software/node");
@@ -90,7 +91,7 @@ test("安装项页: create with non-ASCII marked as typed, change, delete, each 
   const meridian = main(page).getByRole("listitem", { name: "meridian" });
   await meridian.getByRole("button", { name: "删除安装项…" }).click();
   const del = box(page, "删除安装项");
-  await expect(del.getByTestId("consequences")).toContainText("还有 3 组选着它");
+  await expect(del.getByTestId("consequences")).toContainText("还有 3 组的声明里有它");
   await typeName(del, "meridian");
   await del.getByRole("button", { name: "删除安装项", exact: true }).click();
   await expect(section(page, "安装项").getByTestId("op-outcome")).toContainText("已删除 meridian");
@@ -112,18 +113,38 @@ test("安装项页: a refusal for a secret pattern shows as it came", async ({ p
   await expect(alert).toContainText("AnthropicKey");
 });
 
-test("开通表单: a picked item brings what it requires, and both go with the request", async ({ page, api }) => {
+test("安装次序: moved with the arrows, an item never in front of what it requires, stored in one go", async ({ page, api }) => {
+  await api.use("followUp");
+  await page.goto("/software");
+  const s = section(page, "安装次序");
+  const rows = s.getByRole("list", { name: "安装次序" }).getByRole("listitem");
+  await expect(rows).toHaveText([/^1\.node/, /^2\.meridian/, /^3\.ripgrep/]);
+  await expect(s.getByTestId("software-sums")).toContainText("共 3 项");
+  await expect(s.getByRole("button", { name: "meridian 往前" })).toBeDisabled();
+  await expect(s.getByRole("button", { name: "meridian 往前" })).toHaveAttribute("title", "meridian 要先装 node");
+  await expect(s.getByRole("button", { name: "存次序" })).toBeDisabled();
+  await s.getByRole("button", { name: "ripgrep 往前" }).click();
+  await s.getByRole("button", { name: "ripgrep 往前" }).click();
+  await expect(rows).toHaveText([/^1\.ripgrep/, /^2\.node/, /^3\.meridian/]);
+  await expect(s).toContainText("还没存");
+  const put = bodyOf(page, "PUT", "/api/v1/software");
+  await s.getByRole("button", { name: "存次序" }).click();
+  expect(await put).toEqual({ order: ["ripgrep", "node", "meridian"] });
+  await expect(s.getByTestId("op-outcome")).toContainText("已存次序：ripgrep、node、meridian");
+  await safe(page);
+});
+
+test("开通表单: says what is installed, nothing to choose, nothing sent", async ({ page, api }) => {
   await api.use("followUp");
   await page.goto("/tenants");
   const form = page.getByRole("form", { name: "开通" });
-  const field = form.getByRole("group", { name: "安装项" });
-  await expect(field).toContainText("Node.js 和 npm，官方压缩包的最新版");
-  await field.getByRole("checkbox", { name: "meridian" }).check();
-  await expect(field.getByRole("checkbox", { name: "node" })).toBeChecked();
-  await expect(field.getByTestId("software-sums")).toContainText("选了 2 项");
+  await expect(form.getByTestId("auto-software")).toContainText("会自动按次序装：node、meridian、ripgrep。");
+  await expect(form.getByRole("checkbox")).toHaveCount(0);
   const body = bodyOf(page, "POST", "/api/v1/tenants");
   await form.getByRole("button", { name: "开通", exact: true }).click();
-  expect(await body).toEqual({ count: 1, software: ["node", "meridian"] });
+  expect(await body).toEqual({ count: 1 });
+  await form.getByRole("link", { name: "到安装项页改" }).click();
+  await expect(page).toHaveURL(/\/software$/);
 });
 
 test("组详情: installing, installed, failed; the log's tail is text", async ({ page, api }) => {
@@ -149,31 +170,33 @@ test("组详情: installing, installed, failed; the log's tail is text", async (
 
   await page.goto("/tenants/sWunsc");
   await expect(main(page)).toContainText("NoSchedulableHost");
-  await expect(s).toContainText("安装项已删除：调度时跳过它");
+  await expect(s).toContainText("还没调度：调度时自动装那时的全部安装项");
+  await expect(s.getByRole("button", { name: "改安装项" })).toBeDisabled();
 });
 
-test("组详情: the list changed in the first tier, and at reset in the confirm box", async ({ page, api }) => {
+test("组详情: a stuck tenant's list changed in the first tier; a reset takes all items", async ({ page, api }) => {
   await api.use("followUp");
-  await page.goto("/tenants/aB3xQ9");
+  await page.goto("/tenants/sWfAil");
   const s = section(page, "安装项");
   await s.getByRole("button", { name: "改安装项" }).click();
-  await expect(s).toContainText("要到下次重装工作 VM 才用到");
+  await expect(s).toContainText("下一次做这一步时按新列表装");
   await s.getByRole("button", { name: "node 往后" }).click();
   await expect(s).toContainText("meridian 要先装 node：选上，排到它前面");
   await expect(s.getByRole("button", { name: "存安装项" })).toBeDisabled();
   await s.getByRole("checkbox", { name: "meridian" }).uncheck();
-  const patch = bodyOf(page, "PATCH", "/api/v1/tenants/aB3xQ9");
+  const patch = bodyOf(page, "PATCH", "/api/v1/tenants/sWfAil");
   await s.getByRole("button", { name: "存安装项" }).click();
   expect(await patch).toEqual({ software: ["node"] });
   await expect(s.getByTestId("follow-generation")).toBeVisible();
 
+  await page.goto("/tenants/aB3xQ9");
   const tier2 = section(page, "危险操作");
   await tier2.getByRole("button", { name: "重装工作 VM（清空数据）…" }).click();
   const b = box(page, "重装工作 VM（清空数据）");
-  await b.getByRole("group", { name: "安装项" }).getByRole("checkbox", { name: "meridian" }).uncheck();
-  await expect(b.getByTestId("consequences")).toContainText("这一组以后就用新列表");
+  await expect(b.getByTestId("auto-software")).toContainText("node、meridian、ripgrep");
+  await expect(b.getByRole("checkbox")).toHaveCount(0);
   await typeName(b, "aB3xQ9");
   const reset = bodyOf(page, "POST", "/api/v1/tenants/aB3xQ9/actions/reset-work");
   await b.getByRole("button", { name: "重装工作 VM（清空数据）", exact: true }).click();
-  expect(await reset).toEqual({ confirm: "aB3xQ9", software: ["node"] });
+  expect(await reset).toEqual({ confirm: "aB3xQ9" });
 });

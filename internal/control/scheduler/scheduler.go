@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -62,20 +61,11 @@ type Request struct {
 	Count int
 	Host  string
 	Note  string
-	// Software is the install items of every tenant of the batch, in
-	// install order (03 §4.6).
-	Software []string
 }
 
-// Hash is the request digest stored with the idempotency key. A request
-// without install items hashes as it did before the field existed, so
-// keys stored by an older control plane still match.
+// Hash is the request digest stored with the idempotency key.
 func (r Request) Hash() string {
-	m := map[string]any{"count": r.Count, "host": r.Host, "note": r.Note}
-	if len(r.Software) > 0 {
-		m["software"] = r.Software
-	}
-	b, _ := json.Marshal(m)
+	b, _ := json.Marshal(map[string]any{"count": r.Count, "host": r.Host, "note": r.Note})
 	d := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(d[:])
 }
@@ -119,10 +109,10 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 	case !errors.Is(err, pgx.ErrNoRows):
 		return Result{}, err
 	}
-	// Every name must exist and the list fit 02 §4.3 with the items'
-	// current content (03 §4.6); a finished request keeps its answer
-	// above. Scheduling copies the content again.
-	if _, err := software.Resolve(ctx, s.DB.Pool, "software", req.Software); err != nil {
+	// Every tenant gets all install items: a set no tenant can have opens
+	// none (03 §4.6). A finished request keeps its answer above. Scheduling
+	// reads the items again.
+	if _, _, err := software.All(ctx, s.DB.Pool); err != nil {
 		return Result{}, err
 	}
 	have, err := tenants.List(ctx, s.DB.Pool, tenants.Filter{IdempotencyKey: req.Key, IncludePurged: true})
@@ -189,8 +179,6 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 // Approval is the operator's yes to an environment request (12 §6).
 type Approval struct {
 	Request string
-	// Software replaces the items the user chose; nil keeps them.
-	Software *[]string
 	// By is audit_log.actor of the operator.
 	By string
 }
@@ -226,14 +214,10 @@ func (s *Scheduler) Approve(ctx context.Context, a Approval) (Brief, error) {
 		if have+1 > u.TenantLimit {
 			return pg.ErrTenantLimit
 		}
-		names := r.Software
-		if a.Software != nil {
-			names = *a.Software
-		}
-		if _, err := software.Resolve(ctx, tx, "software", names); err != nil {
+		if _, _, err := software.All(ctx, tx); err != nil {
 			return err
 		}
-		t, reason, err := s.provisionOne(ctx, tx, Request{Software: names})
+		t, reason, err := s.provisionOne(ctx, tx, Request{})
 		if err != nil {
 			return err
 		}
@@ -292,16 +276,8 @@ func (s *Scheduler) provisionOne(ctx context.Context, tx pgx.Tx, req Request) (t
 	if req.Key != "" {
 		key = &req.Key
 	}
-	names := req.Software
-	if names == nil {
-		names = []string{}
-	}
-	sw, err := json.Marshal(names)
-	if err != nil {
-		return tenants.Tenant{}, "", err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, phase, idempotency_key, note, software) VALUES ($1, 'Requested', $2, $3, $4::jsonb)`,
-		id, key, req.Note, string(sw)); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, phase, idempotency_key, note) VALUES ($1, 'Requested', $2, $3)`,
+		id, key, req.Note); err != nil {
 		return tenants.Tenant{}, "", err
 	}
 	t, err := tenants.Lock(ctx, tx, id)
@@ -359,20 +335,16 @@ func (s *Scheduler) Reschedule(ctx context.Context) error {
 }
 
 // place picks a host for t and declares it. It returns a reason when no
-// host fits; nothing is changed then. A tenant with install items copies
-// their current content and needs a host whose agent is at revision 3
-// with its upgrade confirmed (03 §3.2). Items deleted while it waited are
-// skipped: once it is placed they leave its list and an event names them
-// (the owner's rule of 2026-12-17); a list over the limits of 02 §4.3, or
-// without an item another one requires in front of it, is SoftwareInvalid.
+// host fits; nothing is changed then. The tenant gets all install items as
+// they are now, in their order (08 rule 5.24); with any, it needs a host
+// whose agent is at revision 3 with its upgrade confirmed (03 §3.2). Items
+// over the limits of 02 §4.3 together, or one without what it requires in
+// front of it, are SoftwareInvalid: only items stored before both were
+// checked can be.
 // Of several reasons the first of NoFreeProxy, InsufficientCapacity,
 // AgentTooOld, NoSchedulableHost wins.
 func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, only string) (string, error) {
-	names, deleted, err := software.Existing(ctx, tx, t.Software)
-	if err != nil {
-		return "", err
-	}
-	items, err := software.Resolve(ctx, tx, "software", names)
+	names, items, err := software.All(ctx, tx)
 	if _, invalid := resources.AsError(err); invalid {
 		return tenants.ReasonSoftwareInvalid, nil
 	}
@@ -424,17 +396,7 @@ func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, onl
 		if err := sp.Commit(ctx); err != nil {
 			return "", err
 		}
-		if len(deleted) > 0 {
-			if err := tenants.SetSoftware(ctx, tx, t, names); err != nil {
-				return "", err
-			}
-			host := h.Name
-			if err := pg.AddEventTx(ctx, tx, &host, resources.LevelWarning, resources.EvCPTenantSoftwareSkipped, resources.KindTenant, t.ID,
-				"scheduled without the deleted install items "+strings.Join(deleted, ", "), map[string]any{"skipped": deleted}); err != nil {
-				return "", err
-			}
-		}
-		return "", nil
+		return "", tenants.SetSoftware(ctx, tx, t, names)
 	}
 	return reason, nil
 }

@@ -18,8 +18,8 @@ export const me: Me = {
 };
 
 export const software: SoftwareItem[] = [
-  { name: "meridian", description: "Meridian 和 Claude Code，最新版", requires: ["nodejs"] },
-  { name: "nodejs", description: "Node.js 和 npm，最新版", requires: [] },
+  { name: "nodejs", description: "Node.js 和 npm，最新版" },
+  { name: "meridian", description: "Meridian 和 Claude Code，最新版" },
 ];
 
 export const environment: Environment = {
@@ -28,7 +28,7 @@ export const environment: Environment = {
   power: "Running",
   egressIP: "1.2.3.161",
   resources: { cores: 2, memoryMiB: 4096, diskGiB: 40 },
-  software: ["nodejs"],
+  software: ["nodejs", "meridian"],
   deliveredAt: "2026-12-24T11:52:00Z",
   canManage: false,
   access: {
@@ -54,7 +54,6 @@ export const request: EnvironmentRequest = {
   id: "req_1",
   state: "Pending",
   purpose: "给一个小网站做构建和测试",
-  software: ["nodejs"],
   createdAt: "2026-12-24T10:12:00Z",
 };
 

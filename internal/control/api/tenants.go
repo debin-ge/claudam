@@ -57,10 +57,9 @@ func (s *Server) routesTenants() {
 // ---------- provisioning ----------
 
 type postTenantsReq struct {
-	Count    int      `json:"count"`
-	Host     string   `json:"host" claudam:"optional"`
-	Note     string   `json:"note" claudam:"optional"`
-	Software []string `json:"software" claudam:"optional"`
+	Count int    `json:"count"`
+	Host  string `json:"host" claudam:"optional"`
+	Note  string `json:"note" claudam:"optional"`
 }
 
 func (s *Server) postTenants(w http.ResponseWriter, r *http.Request) error {
@@ -85,7 +84,7 @@ func (s *Server) postTenants(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
-	res, err := s.Sched.Provision(ctx, scheduler.Request{Key: key, Count: req.Count, Host: req.Host, Note: req.Note, Software: req.Software})
+	res, err := s.Sched.Provision(ctx, scheduler.Request{Key: key, Count: req.Count, Host: req.Host, Note: req.Note})
 	if errors.Is(err, scheduler.ErrKeyReused) {
 		return Errorf(http.StatusUnprocessableEntity, resources.CodeIdempotencyKeyReused, "this Idempotency-Key was used with a different request")
 	}
@@ -631,9 +630,6 @@ func (s *Server) patchTenant(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := map[string]any{"generation": gen}
-	if gen == 0 { // not scheduled: only the list changed
-		out["generation"] = nil
-	}
 	if req.Note != nil {
 		out["note"] = *req.Note
 	}
@@ -680,9 +676,8 @@ func (s *Server) rebuildGateway(w http.ResponseWriter, r *http.Request) error {
 }
 
 type resetWorkReq struct {
-	Confirm  string    `json:"confirm"`
-	Template string    `json:"template" claudam:"optional"`
-	Software *[]string `json:"software" claudam:"optional"`
+	Confirm  string `json:"confirm"`
+	Template string `json:"template" claudam:"optional"`
 }
 
 func (s *Server) resetWork(w http.ResponseWriter, r *http.Request) error {
@@ -697,7 +692,7 @@ func (s *Server) resetWork(w http.ResponseWriter, r *http.Request) error {
 	if err := RequireConfirm(req.Confirm, t.ID); err != nil {
 		return err
 	}
-	gen, err := s.Tenants.ResetWork(r.Context(), t.ID, req.Template, req.Software)
+	gen, err := s.Tenants.ResetWork(r.Context(), t.ID, req.Template)
 	if err != nil {
 		return err
 	}

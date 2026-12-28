@@ -85,9 +85,8 @@ export function useEnvironmentRequests(filter: RequestFilter) {
   return usePaged<EnvironmentRequest>(["environment-requests", filter], "/api/v1/environment-requests", { ...filter });
 }
 
-/** `software` left out installs what the user chose. */
-export const approveRequest = (id: string, software?: string[]) =>
-  request<{ tenant?: { id?: string; phase?: string } }>("POST", `/api/v1/environment-requests/${e(id)}/approve`, { body: software ? { software } : {} });
+export const approveRequest = (id: string) =>
+  request<{ tenant?: { id?: string; phase?: string } }>("POST", `/api/v1/environment-requests/${e(id)}/approve`, { body: {} });
 
 export const rejectRequest = (id: string, reason: string) =>
   request<EnvironmentRequest>("POST", `/api/v1/environment-requests/${e(id)}/reject`, { body: reason ? { reason } : {} });

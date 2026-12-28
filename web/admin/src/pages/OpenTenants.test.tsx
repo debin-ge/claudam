@@ -1,6 +1,6 @@
-// The opening form with install items (11 §5, M10-07): the field is not
-// there while no item exists; the chosen items go in their order; changing
-// them after a lost answer is a new submission, with a new key.
+// The opening form (11 §5): what is installed is said, not chosen (08
+// §5.24); changing the form after a lost answer is a new submission, with a
+// new key.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -49,43 +49,36 @@ const open = () => screen.getByRole("button", { name: /^(开通|用同一个幂�
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("OpenTenants with install items", () => {
-  it("has no install item field while none exists", async () => {
-    const sent = serve("followUp", { "GET /api/v1/software": { status: 200, body: { items: [] } } });
+describe("OpenTenants", () => {
+  it("says which install items go in, in their order, and leaves nothing to choose", async () => {
+    const sent = serve("followUp");
     form();
-    await waitFor(() => expect(sent.some((s) => s.url === "/api/v1/software")).toBe(true));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(screen.queryByRole("group", { name: "安装项" })).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("auto-software").textContent).toContain("会自动按次序装：node、meridian、ripgrep。"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByRole("link", { name: "到安装项页改" }).getAttribute("href")).toBe("/software");
     fireEvent.click(open());
     await waitFor(() => expect(posts(sent)).toHaveLength(1));
     expect(posts(sent)[0]!.body).toEqual({ count: 1 });
   });
 
-  it("sends the chosen items in their order, with what they require in front", async () => {
-    const sent = serve("followUp");
+  it("says that nothing is installed while there are no items", async () => {
+    serve("followUp", { "GET /api/v1/software": { status: 200, body: { items: [] } } });
     form();
-    fireEvent.click(await screen.findByRole("checkbox", { name: "meridian" }));
-    fireEvent.click(screen.getByRole("button", { name: "node 往后" }));
-    expect(open()).toHaveProperty("disabled", true);
-    fireEvent.click(screen.getByRole("button", { name: "node 往前" }));
-    fireEvent.click(open());
-    await waitFor(() => expect(posts(sent)).toHaveLength(1));
-    expect(posts(sent)[0]!.body).toEqual({ count: 1, software: ["node", "meridian"] });
+    await waitFor(() => expect(screen.getByTestId("auto-software").textContent).toContain("没有安装项：什么都不装"));
   });
 
-  it("changing the items after a lost answer is a new submission", async () => {
+  it("changing the form after a lost answer is a new submission", async () => {
     const sent = serve("openRetry");
     form();
-    fireEvent.click(await screen.findByRole("checkbox", { name: "node" }));
     fireEvent.click(open());
     await screen.findByRole("button", { name: "用同一个幂等键重试" });
-    fireEvent.click(screen.getByRole("checkbox", { name: "meridian" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /备注/ }), { target: { value: "客户乙" } });
     expect(screen.getByText(/改过表单，这次是新的开通/)).toBeTruthy();
     fireEvent.click(open());
     await waitFor(() => expect(posts(sent)).toHaveLength(2));
     const [first, second] = posts(sent);
-    expect(first!.body).toEqual({ count: 1, software: ["node"] });
-    expect(second!.body).toEqual({ count: 1, software: ["node", "meridian"] });
+    expect(first!.body).toEqual({ count: 1 });
+    expect(second!.body).toEqual({ count: 1, note: "客户乙" });
     expect(second!.key).not.toBe(first!.key);
   });
 });

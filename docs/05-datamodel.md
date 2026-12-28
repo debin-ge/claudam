@@ -154,7 +154,7 @@
 | `work_host_key`、`work_host_key_inc` | text、int，可空 | 工作 VM 的 ed25519 主机公钥和它属于的代次；交付时从状态镜像里存下，只存不清（03 第 3.2a 节） |
 | `idempotency_key` | text，可空 | |
 | `note` | text | |
-| `software` | jsonb，默认 `[]` | M10 加。这一组选的安装项的名字，按安装的次序。还没调度的组没有声明，重装时也要按它重新取内容，所以单独存一份；内容以调度、`PATCH`、重装时 `software_items` 里的为准（03 第 3.2、4.6 节） |
+| `software` | jsonb，默认 `[]` | M10 加。抄进这一组声明的安装项的名字，按安装的次序；调度、`PATCH`、重装时写（03 第 3.2、4.6 节）。还没调度的组是空的：不按组选（08 第 5.24 条） |
 | `service_ports` | jsonb，默认 `[]` | M13 加。这一组开放的服务端口（08 第 5.20 条，02 第 4.4 节），按端口从小到大。每项 `{"port", "protocol", "plainHttp", "note"}`，四个键都写；M14 起另有三个只在为真时才写的：`meridian`（平台核对密钥）、`frozen`（你停掉了入口）、`held`（恢复或接管之后还没核对，停着）。只有端口号写进 `spec`（`gateway.services.ports`），其余只在这里。进入待删除时留着，撤销删除后照旧生效；清除时置成 `[]` |
 | `owner_user_id` | text，可空 | M14 加。归哪位用户（`users.id`，删用户时置空）。空的只有你看得到 |
 | `power_release` | boolean，默认假 | M14 加。用户点了「开机」，等开起来之后把 `work.power` 改回 `Unmanaged`（12 第 7 节） |
@@ -173,6 +173,7 @@
 | `revision` | int | `script`、`verify`、`timeout_seconds` 有一样变了就加一 |
 | `description` | text | 给人看的，不下发 |
 | `requires` | jsonb，默认 `[]` | 迁移 18 加。「要先装」的安装项的名字（03 第 4.10 节）。不下发，改它不加修订号 |
+| `position` | int，默认 0 | 迁移 19 加。安装的次序，小的先装，一样的按名字排（08 第 5.24 条）。新建的取最大的加一，排次序时整张表从 1 重写；删了留下的空当不补 |
 | `script` | text | 明文。安装项里不放密钥 |
 | `verify` | text | |
 | `timeout_seconds` | int | |
@@ -180,9 +181,9 @@
 
 删除就是删行；谁在什么时候改了哪一项看审计。**`software_revisions`**：`name`（主键）、`last_revision`，只增不删，记每个名字用到过的最大修订号；删掉再建同名的一项时从它接着加。
 
-加这两张表和 `tenants.software` 的是同一个迁移，只加表、加列；`nodejs`、`meridian` 两行在这个迁移里插入，以后的迁移不再改它们的内容。迁移 18 加 `requires` 这一列，两行都还在时给 `meridian` 填上 `["nodejs"]`。
+加这两张表和 `tenants.software` 的是同一个迁移，只加表、加列；`nodejs`、`meridian` 两行在这个迁移里插入，以后的迁移不再改它们的内容。迁移 18 加 `requires` 这一列，两行都还在时给 `meridian` 填上 `["nodejs"]`。迁移 19 加 `position`：已有的各项，被要着的排在前面，其余按名字，从 1 排起；别的内容和 `updated_at` 不动。还没调度的组（`Unschedulable`）以前选的列表清空。
 
-新建、修改、删除都先取同一把事务级的锁，一次一个：「要先装」的项存不存在、有没有绕回来、删的这一项有没有被要着，要看着整张表才能定。
+新建、修改、删除、排次序都先取同一把事务级的锁，一次一个：「要先装」的项存不存在、排没排在前面、合计超没超、删的这一项有没有被要着，要看着整张表才能定。
 
 **`tenant_history`**（只追加）：`tenant_id`、`at`、`from_phase`、`to_phase`、`reason`、`generation`。按 `(tenant_id, id)` 建索引（迁移 10），组历史分页用（03 第 4.9 节）。
 
@@ -317,7 +318,7 @@
 
 | 操作 | 一个事务里做完 |
 |---|---|
-| 开通一组 | 取号位、取代理并改为 `Assigned`、登记编号、生成工作 VM 的 root 密码、本组的平台密钥对和接入点主机密钥对、插入 `tenants`（含这三样的密文；还没登记租户公钥的，另生成登录密钥对，写 `access_key`、`access_key_source = generated` 和私钥的密文，08 第 5.18 条）、插入 `resources` 和两条 `secrets`（接入点的两条在进账号列表时补）、写 `tenant_history`、写幂等键。这一组选了安装项时，在同一个事务里按 `tenants.software` 读 `software_items` 的当前内容抄进 `spec`，`resources.min_schema_revision` 记 3 |
+| 开通一组 | 取号位、取代理并改为 `Assigned`、登记编号、生成工作 VM 的 root 密码、本组的平台密钥对和接入点主机密钥对、插入 `tenants`（含这三样的密文；还没登记租户公钥的，另生成登录密钥对，写 `access_key`、`access_key_source = generated` 和私钥的密文，08 第 5.18 条）、插入 `resources` 和两条 `secrets`（接入点的两条在进账号列表时补）、写 `tenant_history`、写幂等键。有安装项时，在同一个事务里把 `software_items` 的全部按 `position` 抄进 `spec`，名字写进 `tenants.software`，`resources.min_schema_revision` 记 3 |
 | 换代理 | 旧代理改状态并写历史、取新代理、新的 `secrets` 版本、`resources` 版本加一、`tenants.proxy_swaps` 加一 |
 | 改任何资源 | `resources` 版本加一、写 `resource_history`、写 `audit_log` |
 | 改备份上传的配置 | 改或删 `backup_remote` 这一行、写 `audit_log` |
@@ -325,10 +326,10 @@
 | 登记、撤销一组的公钥 | 改 `tenants.access_key`（M10-10 起：同时把 `access_key_source` 记为 `registered`，存着的登录私钥置空）、重算接入点的账号列表（有变化时接入点的 `resources` 版本加一、写 `resource_history`；新进账号列表的组补 `platkey-<编号>`、`aphost-<编号>` 两条 `secrets`；还没有主机私钥的组先生成并写进 `tenants`）、写 `audit_log` |
 | 重新生成登录密钥（`generate-access-key`） | 生成新的一对，`access_key`、`access_key_source`、私钥的密文一起换掉，其余同上一行（重算账号列表、写 `audit_log`，审计只记新公钥的指纹） |
 | 删掉存着的登录私钥 | 私钥的两列置空、写 `audit_log`。不动 `access_key`，不重算账号列表 |
-| 组进入待删除、撤销删除、重装工作 VM | 原有的改动，加上重算接入点的账号列表（同上）。重装时另按 `tenants.software`（或请求里给的新列表）读 `software_items` 的当前内容重抄进 `spec` |
-| 改一组的安装项（`PATCH` 带 `software`） | 改 `tenants.software`；已调度的组按当前内容重抄进 `spec`、`resources` 版本加一、`min_schema_revision` 按列表空不空记 1 或 3（开着服务端口的记 7，见下一行）、写 `resource_history`；写 `audit_log` |
+| 组进入待删除、撤销删除、重装工作 VM | 原有的改动，加上重算接入点的账号列表（同上）。重装时另把 `software_items` 的全部按 `position` 重抄进 `spec`、重写 `tenants.software` |
+| 改一组的安装项（`PATCH` 带 `software`） | 改 `tenants.software`；按当前内容重抄进 `spec`、`resources` 版本加一、`min_schema_revision` 按列表空不空记 1 或 3（开着服务端口的记 7，见下一行）、写 `resource_history`；写 `audit_log` |
 | 改一组的服务端口（`PUT …/services`，M13） | 先锁住这一组的 `tenants` 行，再核 02 第 7.4 节的那张表。改 `tenants.service_ports`；端口的集合变了的，另把端口号写进 `spec`（空的就去掉整个字段）、`resources` 版本加一、`min_schema_revision` 重算（有端口记 7，没有就按安装项记 1 或 3）、写 `resource_history`；写 `audit_log`。只改 `protocol`、`plainHttp`、`note` 的不动 `resources`。提交之后更新内存里的路由表（03 第 4.11 节） |
-| 新建、修改、删除安装项 | 改 `software_items` 的一行、更新 `software_revisions`、写 `audit_log`。不动任何组的 `spec` |
+| 新建、修改、删除安装项，排次序 | 改 `software_items` 的一行（排次序改全部行的 `position`）、更新 `software_revisions`（排次序不动它）、写 `audit_log`。不动任何组的 `spec` |
 | 第一次设置接入点 | `ap_next_seq` 加一、插入接入点的 `resources` 和它引用的各条 `secrets`（各组的平台私钥、主机私钥都取自 `tenants`，这里不生成密钥） |
 | 重算账号列表（上面几行里的「重算」） | 先取这台宿主机的接入点锁（`pg_advisory_xact_lock`，键由宿主机名算出；第一次设置、重建、删除接入点也取它），再读这台宿主机的各组，两个同时提交的改动不会互相盖掉对方的账号。锁总在锁住组的那一行之后取，取了它之后不再锁组；接入点的 `min_schema_revision` 记 2（03 第 3.2a 节） |
 | 处理一批状态回报 | 更新 `resource_status`、推进 `tenants.phase` 并写历史、存工作 VM 的主机公钥并重算接入点的账号列表（03 第 3.2a 节）、更新 `agents.status_seq`。游标和状态一起提交，崩溃后不会漏也不会重复 |
@@ -343,7 +344,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 | **`users`** | `id`（主键，`usr_` 加随机串）、`email`、`email_key`（转成小写，唯一）、`password_hash`（可空，PHC 格式）、`disabled_at`、`tenant_limit`（默认 1）、`terms_version`、`terms_at`、`created_at`、`last_login_at` |
 | **`user_identities`** | `provider`（只许 `google`）、`subject`（联合主键）、`user_id`、`created_at`。一个用户至多一个 Google |
 | **`user_sessions`** | `id`（公开的短标识）、`token_sha256`（唯一）、`user_id`、`created_at`、`last_used_at`、`expires_at`、`verified_at`（最近一次验证）、`revoked_at`、`user_agent`（截到 200 个字符，不可信）、`source`。清理同 `sessions` |
-| **`environment_requests`** | `id`、`user_id`、`purpose`（注销时清空，`reason` 同时清空）、`software`、`state`（`Pending`、`Approved`、`Rejected`、`Withdrawn`）、`reason`、`tenant_id`、`created_at`、`decided_at`、`decided_by`。每个用户至多一行 `Pending`（部分唯一索引） |
+| **`environment_requests`** | `id`、`user_id`、`purpose`（注销时清空，`reason` 同时清空）、`software`（2026-12-28 起不读不写，总是默认的 `[]`，以前的留着；下一个版本再删这一列）、`state`（`Pending`、`Approved`、`Rejected`、`Withdrawn`）、`reason`、`tenant_id`、`created_at`、`decided_at`、`decided_by`。每个用户至多一行 `Pending`（部分唯一索引） |
 | **`tenant_resets`** | `id`、`tenant_id`、`host`、`user_id`、`at`。只追加，用来数用户的重装次数；满 7 天清 |
 | **`announcements`** | `id`、`title`、`body`、`starts_at`、`ends_at`、`created_at`、`updated_at` |
 | **`portal_settings`** | 只有一行。`registration_open`（默认假）；`smtp_host`、`smtp_port`、`smtp_security`、`smtp_username`、`smtp_password_ct`、`smtp_password_nonce`、`smtp_from`、`smtp_from_name`；`smtp_key_id`；`google_client_id`、`google_secret_ct`、`google_secret_nonce`、`google_key_id`；`version`、`updated_at`。两份密文分两次写，各记各的主密钥编号；加密时绑住表名和列名。`version` 每次改动加一，三样设置共用 |
@@ -367,7 +368,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 
 ### 2.8 归属与 Meridian 密钥（M14）
 
-迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。迁移 18 不是用户端的表：`software_items` 加 `requires`（第 2.3 节）。
+迁移 16 加第 2.7 节的表和归属字段，迁移 17 加 `meridian_keys`。迁移 18 不是用户端的表：`software_items` 加 `requires`（第 2.3 节）。迁移 19 也不是：它加 `position`。
 
 | 控制面记录 | 数据与约束 |
 |---|---|
@@ -652,3 +653,5 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-26：第 2.8 节按 13 的新做法改：绑定、操作记录和连接私钥的表都不要了，换成 `meridian_keys` 一张（迁移 17）；交接的清理去掉 Meridian 一项。第 2.3 节 `service_ports` 每项加 `meridian`、`frozen`、`held`。
 
 2026-12-27：第 2.3 节 `software_items` 加 `requires`（迁移 18，08 第 5.23 条），改安装项由按名字的锁改成一把锁。
+
+2026-12-28：第 2.3 节 `software_items` 加 `position`（迁移 19，08 第 5.24 条），`tenants.software` 改为调度时写；第 2.6 节跟着改；第 2.7 节 `environment_requests.software` 不再用。

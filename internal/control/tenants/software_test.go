@@ -106,98 +106,68 @@ func lacks(t *testing.T, err error, item, late string) {
 	}
 }
 
-// A tenant not scheduled yet only has its list replaced; other changes
-// still need a declaration.
+// A tenant not scheduled yet has no list to change: it gets all items when
+// it is scheduled (03 §4.6).
 func TestPatchSoftwareUnscheduled(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
-	e.PutSoftware("tool", "true\n", "true")
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-u", Count: 1, Software: []string{"nodejs"}})
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-u", Count: 1})
 	if err != nil || r.Unschedulable != 1 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	id := r.Tenants[0].ID
-	if g, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("tool", "nodejs")}); err != nil || g != 0 {
-		t.Fatalf("%v %d", err, g)
-	}
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "tool,nodejs" {
+	wantCode(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("nodejs")})), resources.CodeConflict)
+	if got := e.Tenant(id).Software; len(got) != 0 {
 		t.Fatalf("names %v", got)
-	}
-	wantCode(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("gone")})), resources.CodeSchemaInvalidValue)
-	lacks(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("meridian", "nodejs")})), "meridian", "nodejs")
-	power := resources.PowerStopped
-	wantCode(t, mustErr(e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list(), WorkPower: &power})), resources.CodeConflict)
-	if got := e.Tenant(id).Software; strings.Join(got, ",") != "tool,nodejs" {
-		t.Fatalf("names after refusals %v", got)
-	}
-	// Once a host is there it goes out with the list chosen last.
-	e.AddHost("metal-a", 1, big)
-	e.AddProxies(10, 2)
-	if err := e.Sched.Reschedule(e.Ctx); err != nil {
-		t.Fatal(err)
-	}
-	e.WantPhase(id, tenants.Scheduled, "")
-	if got := names(e.Spec(id).Work.Software); got != "tool,nodejs" {
-		t.Fatalf("declared %s", got)
 	}
 }
 
-// reset-work (03 §4.6, 09 §12): keeps or replaces the list and copies the
-// current content either way; a kept list naming a deleted item is 400
-// with details.unknown and the incarnation stays.
+// reset-work (03 §4.6, 08 rule 5.24) copies all items as they are now, in
+// their order, whatever list the tenant had; items no tenant can have are
+// 400 and the incarnation stays.
 func TestResetWorkSoftware(t *testing.T) {
 	e := setup(t)
-	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-r", Count: 1, Software: []string{"nodejs", "meridian"}})
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k-r", Count: 1})
 	if err != nil || r.Unschedulable != 0 {
 		t.Fatalf("%v %+v", err, r)
 	}
 	id := r.Tenants[0].ID
 	inc := e.Spec(id).Work.Incarnation
 
-	// A list that lacks what one of its items requires.
-	lacks(t, mustErr(e.Tenants.ResetWork(e.Ctx, id, "", list("meridian"))), "meridian", "nodejs")
-	if e.Spec(id).Work.Incarnation != inc || strings.Join(e.Tenant(id).Software, ",") != "nodejs,meridian" {
-		t.Fatalf("a refused reset changed %+v", e.Tenant(id))
+	// The operator took meridian off this one; a reset brings it back.
+	if _, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("nodejs")}); err != nil {
+		t.Fatal(err)
 	}
-	// Kept list, new content.
-	e.PutSoftware("meridian", "echo fixed\n", "command -v meridian")
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", nil); err != nil {
+	e.PutSoftware("tool", "true\n", "true")
+	e.OrderSoftware("tool", "nodejs", "meridian")
+	e.PutSoftware("nodejs", "echo fixed\n", "node --version")
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
 	spec := e.Spec(id)
-	if spec.Work.Incarnation != inc+1 || names(spec.Work.Software) != "nodejs,meridian" || spec.Work.Software[1].Script != "echo fixed\n" {
-		t.Fatalf("kept %+v", spec.Work)
+	if spec.Work.Incarnation != inc+1 || names(spec.Work.Software) != "tool,nodejs,meridian" || spec.Work.Software[1].Script != "echo fixed\n" ||
+		strings.Join(e.Tenant(id).Software, ",") != "tool,nodejs,meridian" {
+		t.Fatalf("reset %+v", spec.Work)
 	}
-	// Replaced list.
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", list("nodejs")); err != nil {
-		t.Fatal(err)
-	}
-	if spec = e.Spec(id); spec.Work.Incarnation != inc+2 || names(spec.Work.Software) != "nodejs" || strings.Join(e.Tenant(id).Software, ",") != "nodejs" {
-		t.Fatalf("replaced %+v", spec.Work)
-	}
-	// Replaced by nothing.
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", list()); err != nil {
-		t.Fatal(err)
-	}
-	if spec = e.Spec(id); spec.Work.Incarnation != inc+3 || spec.Work.Software != nil || minRev(t, e, id) != resources.RevisionBase {
-		t.Fatalf("none %+v", spec.Work)
-	}
-	// A kept list with a deleted item.
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", list("nodejs", "meridian")); err != nil {
-		t.Fatal(err)
-	}
-	e.DeleteSoftware("meridian")
+
 	gen := e.Gen(id)
-	re := wantCode(t, mustErr(e.Tenants.ResetWork(e.Ctx, id, "", nil)), resources.CodeSchemaInvalidValue)
-	if strings.Join(re.Details["unknown"].([]string), ",") != "meridian" || e.Gen(id) != gen || e.Spec(id).Work.Incarnation != inc+4 {
-		t.Fatalf("deleted item %v gen %d", re.Details, e.Gen(id))
+	e.Exec(`UPDATE software_items SET position = 0 WHERE name = 'meridian'`)
+	lacks(t, mustErr(e.Tenants.ResetWork(e.Ctx, id, "")), "meridian", "nodejs")
+	if e.Gen(id) != gen || e.Spec(id).Work.Incarnation != inc+1 {
+		t.Fatalf("a refused reset changed %+v", e.Spec(id).Work)
 	}
-	// An old agent refuses a non-empty list, kept or given.
+	e.OrderSoftware("nodejs", "meridian", "tool")
+
+	// An old agent does not take items; without any it does.
 	e.SetAgentRevision("metal-a", resources.RevisionAccessPoint)
-	re = wantCode(t, mustErr(e.Tenants.ResetWork(e.Ctx, id, "", list("nodejs"))), resources.CodeConflict)
+	re := wantCode(t, mustErr(e.Tenants.ResetWork(e.Ctx, id, "")), resources.CodeConflict)
 	if re.Details["reason"] != tenants.ReasonAgentTooOld || e.Gen(id) != gen {
 		t.Fatalf("old agent %v", re.Details)
 	}
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", list()); err != nil {
+	e.NoSoftware()
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
 		t.Fatalf("no items on an old agent: %v", err)
+	}
+	if spec = e.Spec(id); spec.Work.Incarnation != inc+2 || spec.Work.Software != nil || minRev(t, e, id) != resources.RevisionBase {
+		t.Fatalf("none %+v", spec.Work)
 	}
 }

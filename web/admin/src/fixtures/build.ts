@@ -75,7 +75,7 @@ export function conditions(kind: Kind, o: ConditionsOptions): Condition[] {
 export const softwareCatalog: Record<string, { verify: string; timeoutSeconds: number }> = {
   node: { verify: "node --version && npm --version", timeoutSeconds: 600 },
   meridian: { verify: "meridian --version", timeoutSeconds: 900 },
-  "old-tool": { verify: "old-tool --version", timeoutSeconds: 300 },
+  ripgrep: { verify: "rg --version", timeoutSeconds: 120 },
 };
 
 /** A made-up SHA-256 per item and revision: 64 hex digits, obviously not real. */

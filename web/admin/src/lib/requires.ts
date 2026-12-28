@@ -1,5 +1,4 @@
-// Install items that need others in front of them (03 §4.10). The same
-// file in both web apps (make tenant-same).
+// Install items that need others in front of them (03 §4.10).
 
 /**
  * The list with name at its end and what name requires in front of it, as

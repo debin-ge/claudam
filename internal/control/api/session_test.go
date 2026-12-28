@@ -835,6 +835,7 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// reauthentication, whoami and logout are not tiered.
 	doc := map[Tier][]string{
 		Tier1: {
+			"PUT /software",
 			"POST /tenants", "PUT /tenants/{id}/access-key",
 			"POST /tenants/{id}/actions/verify", "POST /tenants/{id}/actions/restart-gateway-services",
 			"POST /tenants/{id}/actions/undelete",
@@ -939,9 +940,9 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// ports, M14-05's four (the SMTP account and registration), M14-06's
 	// two (the Google client), M14-07's eight (users, requests, the
 	// owner of a tenant, announcements) and M14-08A's one (the entrance to
-	// a Meridian).
-	if mutating != 72 {
-		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one, M13-06's one, M14-05's four, M14-06's two, M14-07's eight and M14-08A's one", mutating)
+	// a Meridian) and M14-17's one (the order of the install items).
+	if mutating != 73 {
+		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one, M13-06's one, M14-05's four, M14-06's two, M14-07's eight, M14-08A's one and M14-17's one", mutating)
 	}
 	// M9-06 opened tier 1, M9-07 tier 2, M9-08 tier 3 (10 M9-06 to M9-08);
 	// admin-only routes never open.

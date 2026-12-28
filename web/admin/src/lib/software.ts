@@ -114,12 +114,24 @@ export function lacking(items: Requiring[], list: string[]): Requiring | null {
   return null;
 }
 
-/** Whether an item requires another one, directly or through others. */
-export function leadsTo(items: Requiring[], from: string, to: string, above: string[] = []): boolean {
-  if (above.includes(from)) return false;
-  const requires = items.find((it) => it.name === from)?.requires ?? [];
-  return requires.includes(to) || requires.some((r) => leadsTo(items, r, to, [...above, from]));
+/**
+ * Why the item at i cannot change places with the one in front of it (-1)
+ * or behind it (1): the later of the two requires the earlier; null when it
+ * can. Only for places both in the list.
+ */
+export function moveProblem(items: Requiring[], order: string[], i: number, d: -1 | 1): string | null {
+  const first = order[Math.min(i, i + d)]!;
+  const second = order[Math.max(i, i + d)]!;
+  const requires = items.find((it) => it.name === second)?.requires ?? [];
+  return requires.includes(first) ? `${second} 要先装 ${first}` : null;
 }
+
+/** An order being changed, after the list itself changed: without what is gone, with what is new at the end. */
+export function keepUp(order: string[], names: string[]): string[] {
+  return [...order.filter((n) => names.includes(n)), ...names.filter((n) => !order.includes(n))];
+}
+
+export const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((n, i) => n === b[i]);
 
 /** The sums of a tenant's list, from the items as listed now. */
 export interface ListSums {
@@ -134,6 +146,36 @@ export function checkList(s: ListSums): string | null {
   if (s.scriptBytes > LIST_SCRIPT_MAX) return `各项脚本合计最多 64 KiB，现在 ${s.scriptBytes} 字节`;
   if (s.timeoutSeconds > LIST_TIMEOUT_MAX) return `各项时限合计最多 ${LIST_TIMEOUT_MAX} 秒，现在 ${s.timeoutSeconds} 秒`;
   return null;
+}
+
+interface Sized {
+  name: string;
+  scriptBytes: number;
+  timeoutSeconds: number;
+}
+
+export const sums = (items: Omit<Sized, "name">[]): ListSums => ({
+  count: items.length,
+  scriptBytes: items.reduce((a, i) => a + i.scriptBytes, 0),
+  timeoutSeconds: items.reduce((a, i) => a + i.timeoutSeconds, 0),
+});
+
+/**
+ * What storing the item would break for all of them together: every tenant
+ * gets all items (08 §5.24), so they have to fit one tenant's list. Items
+ * that are over already may be made smaller (03 §4.10).
+ */
+export function checkTogether(items: Sized[], f: ItemFields): Partial<Record<Field, string>> {
+  const out: Partial<Record<Field, string>> = {};
+  const was = items.find((i) => i.name === f.name);
+  const scriptBytes = utf8Bytes(f.script);
+  const timeoutSeconds = f.timeoutSeconds.trim() === "" ? TIMEOUT_DEFAULT : Number(f.timeoutSeconds.trim());
+  const all = sums([...items.filter((i) => i !== was), { scriptBytes, timeoutSeconds }]);
+  if (!was && all.count > LIST_MAX) out.name = `最多 ${LIST_MAX} 项，已经有 ${items.length} 项：每一组都装全部安装项`;
+  if (all.scriptBytes > LIST_SCRIPT_MAX && scriptBytes > (was?.scriptBytes ?? 0)) out.script = `全部安装项的脚本合计最多 64 KiB，存了就是 ${all.scriptBytes} 字节`;
+  if (all.timeoutSeconds > LIST_TIMEOUT_MAX && timeoutSeconds > (was?.timeoutSeconds ?? 0))
+    out.timeoutSeconds = `全部安装项的时限合计最多 ${LIST_TIMEOUT_MAX} 秒，存了就是 ${all.timeoutSeconds} 秒`;
+  return out;
 }
 
 /** 2048 → "2.0 KiB"; under a KiB in bytes. */

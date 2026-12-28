@@ -248,27 +248,19 @@ test("from the request to the environment, without touching the page", async ({ 
   await page.clock.install();
   api.login();
   api.on("POST /requests", (body) => {
-    api.requests = [{ ...request, purpose: String(body.purpose), software: body.software as string[] }];
+    api.requests = [{ ...request, purpose: String(body.purpose) }];
     return { status: 201, body: api.requests[0] };
   });
   await page.goto("/environments");
   await page.getByLabel("用来做什么").fill("  给一个小网站做构建和测试 ");
-  await page.getByRole("checkbox", { name: /^meridian/ }).click();
-  // What it needs comes along and stays while it is wanted.
-  const nodejs = page.getByRole("checkbox", { name: /^nodejs/ });
-  await expect(nodejs).toBeChecked();
-  await expect(nodejs).toBeDisabled();
-  await expect(page.getByText("meridian 要用它，会一起装")).toBeVisible();
+  // What every environment comes with, in install order: nothing to choose (08 §5.24).
+  await expect(page.getByText("会装好这些")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "最新版" })).toHaveText([/^nodejs/, /^meridian/]);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
   await looksRight(page);
-  await page.getByRole("checkbox", { name: /^meridian/ }).click();
-  await expect(nodejs).not.toBeChecked();
-  await expect(nodejs).toBeEnabled();
-  await page.getByRole("checkbox", { name: /^meridian/ }).click();
-  await page.getByRole("checkbox", { name: /^golang/ }).click();
   await page.getByRole("button", { name: "提交申请" }).click();
   await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
-  // In the order of the list, not of the clicks, but nodejs in front of the meridian that needs it.
-  expect(api.changes).toEqual(['POST /requests {"purpose":"给一个小网站做构建和测试","software":["golang","nodejs","meridian"]}']);
+  expect(api.changes).toEqual(['POST /requests {"purpose":"给一个小网站做构建和测试"}']);
   await looksRight(page);
 
   api.requests = [approved];
@@ -278,6 +270,7 @@ test("from the request to the environment, without touching the page", async ({ 
   api.environments = [{ ...queued, state: "Preparing" }];
   await page.clock.runFor(6_000);
   await expect(page.getByRole("heading", { name: "正在准备你的环境" })).toBeVisible();
+  await expect(page.getByText("建虚拟机，再装 nodejs、meridian")).toBeVisible();
   api.environments = [environment];
   await page.clock.runFor(6_000);
   await expect(page.getByRole("heading", { name: environment.id })).toBeVisible();

@@ -15,9 +15,8 @@ test("from registering to leaving", async ({ page }) => {
   const email = address("someone");
   await register(page, email);
   await page.getByLabel("用来做什么").fill("给一个小网站做构建和测试");
-  // Ticked alone; nodejs comes with it (08 §5.23).
-  await page.getByRole("checkbox", { name: /^meridian/ }).click();
-  await expect(page.getByRole("checkbox", { name: /^nodejs/ })).toBeChecked();
+  // Every environment gets all install items (08 §5.24).
+  await expect(page.getByRole("listitem").filter({ hasText: /^(nodejs|meridian)/ })).toHaveText([/^nodejs/, /^meridian/]);
   await page.getByRole("button", { name: "提交申请" }).click();
   await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
 

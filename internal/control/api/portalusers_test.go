@@ -124,7 +124,7 @@ func TestUserRoutes(t *testing.T) {
 
 func TestEnvironmentRequestRoutes(t *testing.T) {
 	x := newPortalAdmin(t)
-	x.e.Request("r1", "a", "nodejs")
+	x.e.Request("r1", "a")
 	x.e.Advance(time.Second)
 	x.e.Request("r2", "b")
 	if st := x.want("GET", "/status/brief", "", 200, "")["portal"].(map[string]any); st["pendingRequests"] != 2.0 || st["enabled"] != false {
@@ -143,15 +143,15 @@ func TestEnvironmentRequestRoutes(t *testing.T) {
 	}
 	x.want("GET", "/environment-requests?state=Open", "", 400, "SchemaInvalidValue")
 	r := x.want("GET", "/environment-requests?user=a", "", 200, "")["items"].([]any)[0].(map[string]any)
-	if r["purpose"] != "what a wants it for" || fmt.Sprint(r["software"]) != "[nodejs]" || r["tenant"] != nil || r["decidedBy"] != "" || r["user"].(map[string]any)["email"] != "a"+"@example.com" {
+	if r["purpose"] != "what a wants it for" || r["software"] != nil || r["tenant"] != nil || r["decidedBy"] != "" || r["user"].(map[string]any)["email"] != "a"+"@example.com" {
 		t.Fatalf("%v", r)
 	}
 
 	x.want("POST", "/environment-requests/zz/approve", `{}`, 404, "NotFound")
-	x.want("POST", "/environment-requests/r1/approve", `{"software":["nope"]}`, 400, "SchemaInvalidValue")
+	x.want("POST", "/environment-requests/r1/approve", `{"software":["nodejs"]}`, 400, "SchemaUnknownField")
 	first := x.want("POST", "/environment-requests/r1/approve", `{}`, 200, "")["tenant"].(map[string]any)
 	id := first["id"].(string)
-	if again := x.want("POST", "/environment-requests/r1/approve", `{"software":[]}`, 200, "")["tenant"].(map[string]any); again["id"] != id {
+	if again := x.want("POST", "/environment-requests/r1/approve", `{}`, 200, "")["tenant"].(map[string]any); again["id"] != id {
 		t.Fatalf("%v, then %v", first, again)
 	}
 	x.want("POST", "/environment-requests/r1/reject", `{}`, 409, "Conflict/AlreadyDecided")

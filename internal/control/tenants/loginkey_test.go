@@ -164,7 +164,7 @@ func TestLoginKeyLifecycle(t *testing.T) {
 
 	// reset-work keeps it: once the new incarnation is delivered and
 	// reports its host key, the account comes back with the same key.
-	if _, err := e.Tenants.ResetWork(e.Ctx, id, "", nil); err != nil {
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
 	e.Deliver("metal-a")

@@ -364,8 +364,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What can be installed in a new environment
-         * @description Names and descriptions, by name.
+         * What every new environment comes with
+         * @description Names and descriptions, in install order. Not for the user to choose.
          */
         get: operations["listSoftware"];
         put?: never;
@@ -814,16 +814,12 @@ export interface components {
         SoftwareItem: {
             name: string;
             description: string;
-            /** @description Items a request must have in front of this one. */
-            requires: string[];
         };
         EnvironmentRequest: {
             id: string;
             /** @enum {string} */
             state: "Pending" | "Approved" | "Rejected" | "Withdrawn";
             purpose: string;
-            /** @description What the user chose; the operator may have installed something else. */
-            software: string[];
             /** Format: date-time */
             createdAt: string;
             /**
@@ -867,7 +863,7 @@ export interface components {
                 memoryMiB: number;
                 diskGiB: number;
             } | null;
-            /** @description Before the delivery what was chosen, afterwards what was installed. Whether it runs is not looked at. */
+            /** @description Before the delivery what is going to be installed (empty while Queued), afterwards what was installed. Whether it runs is not looked at. */
             software: string[];
             /** Format: date-time */
             deliveredAt: string | null;
@@ -1582,8 +1578,6 @@ export interface operations {
                 "application/json": {
                     /** @description What it is for. */
                     purpose: string;
-                    /** @description Names from GET /software in install order, each after the ones it requires; may be empty. */
-                    software: string[];
                 };
             };
         };

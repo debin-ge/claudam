@@ -270,18 +270,16 @@ func TestResolve(t *testing.T) {
 	if _, err := software.Resolve(e.Ctx, e.DB.Pool, "software", many); err == nil {
 		t.Fatal("17 accepted")
 	}
-	// Four items of 1800 s add up past 3600.
-	n := 1800
-	for _, name := range []string{"t1", "t2", "t3"} {
-		put(t, e, name, software.Input{Script: "x", Verify: "true", TimeoutSeconds: &n})
-	}
+	// Three items of 1800 s add up past 3600.
+	e.Exec(`INSERT INTO software_items (name, revision, script, verify, timeout_seconds) SELECT 't' || n, 1, 'x', 'true', 1800 FROM generate_series(1, 3) n`)
 	_, err = software.Resolve(e.Ctx, e.DB.Pool, "software", []string{"t1", "t2", "t3"})
 	if f, _ := field(t, err); f != "software" {
 		t.Fatalf("timeouts %v", err)
 	}
 }
 
-// usedBy counts tenants not purged that chose the item.
+// usedBy counts tenants not purged that have the item; the list is in
+// install order.
 func TestUsedBy(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	if _, err := e.DB.Pool.Exec(e.Ctx, `INSERT INTO tenants (id, phase, software) VALUES
@@ -293,10 +291,10 @@ func TestUsedBy(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := software.List(e.Ctx, e.DB.Pool)
-	if err != nil || len(list) != 2 || list[0].Name != "meridian" || list[1].Name != "nodejs" {
+	if err != nil || len(list) != 2 || list[0].Name != "nodejs" || list[1].Name != "meridian" {
 		t.Fatalf("%v %+v", err, list)
 	}
-	if list[0].UsedBy != 1 || list[1].UsedBy != 2 || list[0].Script != nil || list[1].ScriptBytes == 0 ||
+	if list[0].UsedBy != 2 || list[1].UsedBy != 1 || list[0].Script != nil || list[1].ScriptBytes == 0 ||
 		len(list[1].ScriptSHA256) != 64 {
 		t.Fatalf("%+v", list)
 	}
@@ -305,6 +303,9 @@ func TestUsedBy(t *testing.T) {
 		t.Fatalf("%v %d", err, n)
 	}
 }
+
+// minute keeps the items of a test within one tenant's 3600 s.
+var minute = 60
 
 func tryPut(e *ctltest.Env, name string, in software.Input) error {
 	return e.DB.Tx(context.Background(), func(tx pgx.Tx) error {
@@ -325,7 +326,7 @@ func tryDelete(e *ctltest.Env, name string) error {
 func TestResolveRequires(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	in := func(requires ...string) software.Input {
-		return software.Input{Requires: requires, Script: "x", Verify: "true"}
+		return software.Input{Requires: requires, Script: "x", Verify: "true", TimeoutSeconds: &minute}
 	}
 	put(t, e, "a", in())
 	put(t, e, "b", in("a"))
@@ -361,11 +362,12 @@ func TestResolveRequires(t *testing.T) {
 }
 
 // What an item requires: kept as given and without a new revision, only
-// items there are, never in a circle; an item others require is not deleted.
+// items there are and that are in front of it, so never in a circle; an item
+// others require is not deleted.
 func TestRequires(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	in := func(requires ...string) software.Input {
-		return software.Input{Requires: requires, Script: "x", Verify: "true"}
+		return software.Input{Requires: requires, Script: "x", Verify: "true", TimeoutSeconds: &minute}
 	}
 	if it, ch := put(t, e, "a", in()); ch != software.Created || it.Requires == nil || len(it.Requires) != 0 {
 		t.Fatalf("%s %+v", ch, it)
@@ -394,13 +396,14 @@ func TestRequires(t *testing.T) {
 	if f != "requires" || strings.Join(d["unknown"].([]string), ",") != "nope,gone" {
 		t.Fatalf("unknown: %s %v", f, d)
 	}
-	for name, c := range map[string]struct{ requires, cycle string }{
-		"a":      {"c", "a,c,b,a"},
-		"b":      {"nodejs,c", "b,c,b"},
-		"nodejs": {"c", "nodejs,c,nodejs"},
+	// The order is nodejs, meridian, a, b, c.
+	for name, c := range map[string]struct{ requires, behind string }{
+		"a":      {"nodejs,c,b", "c,b"},
+		"b":      {"nodejs,c", "c"},
+		"nodejs": {"meridian", "meridian"},
 	} {
 		f, d := field(t, tryPut(e, name, in(strings.Split(c.requires, ",")...)))
-		if cycle, _ := d["cycle"].([]string); f != "requires" || strings.Join(cycle, ",") != c.cycle {
+		if behind, _ := d["behind"].([]string); f != "requires" || strings.Join(behind, ",") != c.behind {
 			t.Errorf("%s: %s %v", name, f, d)
 		}
 	}
@@ -427,7 +430,7 @@ func TestRequires(t *testing.T) {
 func TestConcurrentRequires(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
 	in := func(requires ...string) software.Input {
-		return software.Input{Requires: requires, Script: "x", Verify: "true"}
+		return software.Input{Requires: requires, Script: "x", Verify: "true", TimeoutSeconds: &minute}
 	}
 	for i := range 10 {
 		put(t, e, "a", in())
@@ -456,5 +459,143 @@ func TestConcurrentRequires(t *testing.T) {
 			t.Fatalf("round %d: %d refused", i, refused)
 		}
 		put(t, e, "a", in())
+	}
+}
+
+func order(t *testing.T, e *ctltest.Env) string {
+	t.Helper()
+	list, err := software.List(e.Ctx, e.DB.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, v := range list {
+		out = append(out, v.Name)
+	}
+	names, items, err := software.All(e.Ctx, e.DB.Pool)
+	if err != nil || len(items) != len(names) || strings.Join(names, ",") != strings.Join(out, ",") {
+		t.Fatalf("a tenant gets %v (%v), the list says %v", names, err, out)
+	}
+	return strings.Join(out, ",")
+}
+
+func tryOrder(e *ctltest.Env, names ...string) error {
+	return e.DB.Tx(e.Ctx, func(tx pgx.Tx) error { return software.Reorder(e.Ctx, tx, names) })
+}
+
+// The order (03 §4.10): a new item goes last; all items are named once,
+// every one after what it requires; nothing else about an item changes.
+func TestReorder(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	put(t, e, "b", software.Input{Script: "x", Verify: "true"})
+	put(t, e, "a", software.Input{Script: "x", Verify: "true"})
+	if got := order(t, e); got != "nodejs,meridian,b,a" {
+		t.Fatal(got)
+	}
+	before, _, err := software.Get(e.Ctx, e.DB.Pool, "meridian")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tryOrder(e, "a", "nodejs", "b", "meridian"); err != nil {
+		t.Fatal(err)
+	}
+	if got := order(t, e); got != "a,nodejs,b,meridian" {
+		t.Fatal(got)
+	}
+	if after, _, err := software.Get(e.Ctx, e.DB.Pool, "meridian"); err != nil || after.Revision != before.Revision || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("%v %+v", err, after)
+	}
+
+	for list, want := range map[string]struct{ detail, names string }{
+		"a,nodejs,b":                 {"missing", "meridian"},
+		"":                           {"missing", "a,nodejs,b,meridian"},
+		"a,nodejs,b,meridian,gone":   {"unknown", "gone"},
+		"a,nodejs,b,meridian,nodejs": {"", ""},
+		"meridian,a,nodejs,b":        {"requires", "nodejs"},
+	} {
+		names := strings.Split(list, ",")
+		if list == "" {
+			names = nil
+		}
+		f, d := field(t, tryOrder(e, names...))
+		if got, _ := d[want.detail].([]string); f != "order" || strings.Join(got, ",") != want.names {
+			t.Errorf("%s: %s %v", list, f, d)
+		}
+	}
+	if got := order(t, e); got != "a,nodejs,b,meridian" {
+		t.Fatalf("a refused order was kept: %s", got)
+	}
+
+	// A change keeps the place; one deleted and made again goes last.
+	put(t, e, "a", software.Input{Script: "y", Verify: "true"})
+	if err := tryDelete(e, "b"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, e, "b", software.Input{Script: "x", Verify: "true"})
+	if got := order(t, e); got != "a,nodejs,meridian,b" {
+		t.Fatal(got)
+	}
+	// Once it is in front, it can be required.
+	needsB := software.Input{Requires: []string{"b"}, Script: "y", Verify: "true"}
+	if f, _ := field(t, tryPut(e, "a", needsB)); f != "requires" {
+		t.Fatal(f)
+	}
+	if err := tryOrder(e, "b", "a", "nodejs", "meridian"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, e, "a", needsB)
+}
+
+// Every tenant gets all items, so together they stay within one tenant's
+// list (02 §4.3); items already over a limit may only shrink.
+func TestTogetherWithinLimits(t *testing.T) {
+	n := func(i int) *int { return &i }
+	in := func(bytes, timeout int) software.Input {
+		return software.Input{Script: strings.Repeat("x", bytes), Verify: "true", TimeoutSeconds: n(timeout)}
+	}
+	refused := func(e *ctltest.Env, name string, i software.Input, want string) {
+		t.Helper()
+		if f, _ := field(t, tryPut(e, name, i)); f != want {
+			t.Fatalf("%s: field %q want %q", name, f, want)
+		}
+	}
+	e := ctltest.New(t, 3, 4)
+	e.NoSoftware()
+	put(t, e, "a", in(1, 1800))
+	put(t, e, "b", in(1, 1800)) // 3600 s: the limit
+	refused(e, "c", in(1, 60), "timeoutSeconds")
+	put(t, e, "b", in(1, 1700))
+	put(t, e, "c", in(1, 60))
+	refused(e, "b", in(1, 1800), "timeoutSeconds")
+
+	e.NoSoftware()
+	for _, name := range []string{"a", "b", "c"} {
+		put(t, e, name, in(16*1024, 60))
+	}
+	put(t, e, "d", in(16*1024-1, 60))
+	refused(e, "e", in(2, 60), "script")
+	put(t, e, "e", in(1, 60)) // 64 KiB: the limit
+	refused(e, "d", in(16*1024, 60), "script")
+
+	e.NoSoftware()
+	for i := range 16 {
+		put(t, e, "x"+string(rune('a'+i)), in(1, 60))
+	}
+	refused(e, "y", in(1, 60), "name")
+	put(t, e, "xa", in(2, 60))
+
+	// Stored when a tenant could still choose: 2 * 1800 + 1200 s.
+	e.NoSoftware()
+	e.Exec(`INSERT INTO software_items (name, revision, script, verify, timeout_seconds, position) VALUES
+		('a', 1, 'x', 'true', 1800, 1), ('b', 1, 'x', 'true', 1800, 2), ('c', 1, 'x', 'true', 1200, 3)`)
+	if _, _, err := software.All(e.Ctx, e.DB.Pool); err == nil {
+		t.Fatal("over the limit and resolved")
+	}
+	refused(e, "c", in(1, 1300), "timeoutSeconds")
+	put(t, e, "c", in(5, 1200)) // the script may grow: that is not over
+	put(t, e, "b", in(1, 700))  // still over, but less
+	put(t, e, "c", in(5, 1100))
+	if got := order(t, e); got != "a,b,c" {
+		t.Fatal(got)
 	}
 }

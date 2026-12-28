@@ -226,14 +226,13 @@ const installFailed = tenant({
   ],
 });
 
-/** Not scheduled yet, waiting for a host; one of its items was deleted meanwhile (skipped once it is scheduled, 03 §3.2). */
-const softwareDeleted = tenant({
+/** Not scheduled yet, waiting for a host: its items are taken then (08 §5.24). */
+const waitingForHost = tenant({
   id: "sWunsc",
   slot: next(),
   controlPhase: "Unschedulable",
   reason: "NoSchedulableHost",
   host: null,
-  software: [{ name: "node", revision: 0 }, { name: "old-tool", revision: 0 }],
 });
 
 const declared = tenant({ id: "pN0new", slot: next(), controlPhase: "Declared" });
@@ -371,7 +370,7 @@ export const allTenants: TenantDetail[] = [
   deleted,
   installing,
   installFailed,
-  softwareDeleted,
+  waitingForHost,
   servicesPlain,
   servicesOldTemplate,
   servicesOldAgent,

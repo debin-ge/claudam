@@ -1,7 +1,8 @@
 // Package software keeps the install items (03 §4.10, 05 §2.3): what the
 // agent installs in a work VM before delivery. Items live only in the
-// control plane; a tenant's chosen names are copied into its declaration,
-// with the scripts, when it is scheduled, patched or reset (05 §2.6).
+// control plane. Every tenant gets all of them, in the one order kept here
+// (08 rule 5.24): they are copied into its declaration, with the scripts,
+// when it is scheduled or reset (05 §2.6).
 package software
 
 import (
@@ -86,12 +87,12 @@ func (it *Item) dest() []any {
 	return []any{&it.Name, &it.Revision, &it.Description, &it.Requires, &it.Script, &it.Verify, &it.TimeoutSeconds, &it.CreatedAt, &it.UpdatedAt}
 }
 
-// usedBy counts the tenants not purged that chose the item.
+// usedBy counts the tenants not purged whose declaration has the item.
 const usedBy = `(SELECT count(*) FROM tenants t WHERE t.purged_at IS NULL AND t.software @> jsonb_build_array(s.name))`
 
-// List returns every item by name, with usedBy.
+// List returns every item in install order, with usedBy.
 func List(ctx context.Context, q Querier) ([]View, error) {
-	rows, err := q.Query(ctx, `SELECT `+prefixed("s.", itemCols)+`, `+usedBy+` FROM software_items s ORDER BY s.name`)
+	rows, err := q.Query(ctx, `SELECT `+prefixed("s.", itemCols)+`, `+usedBy+` FROM software_items s ORDER BY s.position, s.name`)
 	if err != nil {
 		return nil, err
 	}
@@ -226,69 +227,97 @@ func validRequires(name string, names []string) error {
 }
 
 // lockItems lets one transaction at a time change the items: whether a
-// required item exists and whether the requirements run in a circle
-// depends on all of them (05 §2.3).
+// required item is there and in front, and whether all of them still fit
+// in one tenant, depends on the whole table (05 §2.3).
 func lockItems(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('software_items'))`)
 	return err
 }
 
-// requirements reads what every item requires.
-func requirements(ctx context.Context, q Querier) (map[string][]string, error) {
-	rows, err := q.Query(ctx, `SELECT name, requires FROM software_items ORDER BY name`)
+// entry is what the checks across items need of one.
+type entry struct {
+	name           string
+	requires       []string
+	scriptBytes    int
+	timeoutSeconds int
+}
+
+// catalogue reads every item in install order.
+func catalogue(ctx context.Context, q Querier) ([]entry, error) {
+	rows, err := q.Query(ctx, `SELECT name, requires, octet_length(script), timeout_seconds FROM software_items ORDER BY position, name`)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]string{}
-	var name string
-	var requires []string
-	_, err = pgx.ForEachRow(rows, []any{&name, &requires}, func() error {
-		out[name] = slices.Clone(requires)
-		return nil
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (entry, error) {
+		var e entry
+		err := r.Scan(&e.name, &e.requires, &e.scriptBytes, &e.timeoutSeconds)
+		return e, err
 	})
-	return out, err
+}
+
+func indexOf(all []entry, name string) int {
+	return slices.IndexFunc(all, func(e entry) bool { return e.name == name })
 }
 
 // checkRequires checks what an item requires against the other items: they
-// exist, and none of them comes back to it.
-func checkRequires(all map[string][]string, name string, names []string) error {
-	unknown := []string{}
+// exist and are in front of it. With every required item in front, the
+// items cannot require each other in a circle.
+func checkRequires(all []entry, name string, names []string) error {
+	at := indexOf(all, name)
+	if at < 0 {
+		at = len(all) // a new item goes last
+	}
+	unknown, behind := []string{}, []string{}
 	for _, n := range names {
-		if _, ok := all[n]; !ok {
+		switch i := indexOf(all, n); {
+		case i < 0:
 			unknown = append(unknown, n)
+		case i > at:
+			behind = append(behind, n)
 		}
 	}
 	if len(unknown) > 0 {
 		return badRequires("no install item named %s", strings.Join(unknown, ", ")).WithDetail("unknown", unknown)
 	}
-	seen := map[string]bool{}
-	// back finds a way from n to the item, n first.
-	var back func(n string) []string
-	back = func(n string) []string {
-		if n == name {
-			return []string{n}
-		}
-		if seen[n] {
-			return nil
-		}
-		seen[n] = true
-		for _, next := range all[n] {
-			if way := back(next); way != nil {
-				return append([]string{n}, way...)
-			}
-		}
-		return nil
-	}
-	for _, n := range names {
-		if way := back(n); way != nil {
-			cycle := append([]string{name}, way...)
-			return badRequires("the items require each other: %s", strings.Join(cycle, " -> ")).WithDetail("cycle", cycle)
-		}
+	if len(behind) > 0 {
+		return badRequires("%s must be in front of %s; change the order first", strings.Join(behind, ", "), name).WithDetail("behind", behind)
 	}
 	return nil
 }
 
-// Put creates or replaces an item (03 §4.10). A new item takes the next
+// checkFits refuses a change that takes the items together over what one
+// tenant's list may hold (02 §4.3): every tenant gets all of them, so no
+// tenant could be opened. Items already over a limit may still shrink.
+func checkFits(all []entry, it Item) error {
+	was, now := entry{}, entry{scriptBytes: len(it.Script), timeoutSeconds: it.TimeoutSeconds}
+	count, scripts, timeouts := len(all), 0, 0
+	for _, e := range all {
+		scripts += e.scriptBytes
+		timeouts += e.timeoutSeconds
+	}
+	if i := indexOf(all, it.Name); i >= 0 {
+		was = all[i]
+	} else {
+		count++
+	}
+	scripts += now.scriptBytes - was.scriptBytes
+	timeouts += now.timeoutSeconds - was.timeoutSeconds
+	over := func(field, format string, args ...any) error {
+		return resources.Errf(resources.CodeSchemaInvalidValue, field+": every tenant gets all install items; "+format, args...).WithDetail("field", field)
+	}
+	switch {
+	case count > resources.SoftwareMaxItems && count > len(all):
+		return over("name", "there can be at most %d", resources.SoftwareMaxItems)
+	case scripts > resources.SoftwareScriptsMaxBytes && now.scriptBytes > was.scriptBytes:
+		return over("script", "their scripts must add up to at most %d bytes, got %d", resources.SoftwareScriptsMaxBytes, scripts)
+	case timeouts > resources.SoftwareTimeoutsMaxSeconds && now.timeoutSeconds > was.timeoutSeconds:
+		return over("timeoutSeconds", "their timeouts must add up to at most %d seconds, got %d", resources.SoftwareTimeoutsMaxSeconds, timeouts)
+	}
+	return nil
+}
+
+// Put creates or replaces an item (03 §4.10). A new item goes last in the
+// install order and takes the next
 // revision its name has used (1 the first time); a change of script,
 // verify or timeout takes the next one; the description and the required
 // items alone keep it: neither is in a declaration.
@@ -300,11 +329,14 @@ func Put(ctx context.Context, tx pgx.Tx, name string, in Input) (Item, Change, e
 	if err := lockItems(ctx, tx); err != nil {
 		return want, "", err
 	}
-	all, err := requirements(ctx, tx)
+	all, err := catalogue(ctx, tx)
 	if err != nil {
 		return want, "", err
 	}
 	if err := checkRequires(all, name, want.Requires); err != nil {
+		return want, "", err
+	}
+	if err := checkFits(all, want); err != nil {
 		return want, "", err
 	}
 	cur, err := scanItem(tx.QueryRow(ctx, `SELECT `+itemCols+` FROM software_items WHERE name = $1 FOR UPDATE`, name))
@@ -333,10 +365,70 @@ func Put(ctx context.Context, tx pgx.Tx, name string, in Input) (Item, Change, e
 			name, rev, want.Description, want.Requires, want.Script, want.Verify, want.TimeoutSeconds))
 		return out, Revised, err
 	}
-	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO software_items (name, revision, description, requires, script, verify, timeout_seconds)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+itemCols,
+	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO software_items (name, revision, description, requires, script, verify, timeout_seconds, position)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT coalesce(max(position), 0) + 1 FROM software_items)) RETURNING `+itemCols,
 		name, rev, want.Description, want.Requires, want.Script, want.Verify, want.TimeoutSeconds))
 	return out, Created, err
+}
+
+// Reorder sets the install order (03 §4.10): names are all the items, each
+// once, every one after the ones it requires. Revisions and declarations
+// stay as they are.
+func Reorder(ctx context.Context, tx pgx.Tx, names []string) error {
+	const field = "order"
+	bad := func(format string, args ...any) *resources.Error {
+		return resources.Errf(resources.CodeSchemaInvalidValue, field+": "+format, args...).WithDetail("field", field)
+	}
+	if err := lockItems(ctx, tx); err != nil {
+		return err
+	}
+	all, err := catalogue(ctx, tx)
+	if err != nil {
+		return err
+	}
+	unknown, missing := []string{}, []string{}
+	seen := map[string]bool{}
+	for _, n := range names {
+		if seen[n] {
+			return bad("%q appears more than once", n)
+		}
+		seen[n] = true
+		if indexOf(all, n) < 0 {
+			unknown = append(unknown, n)
+		}
+	}
+	for _, e := range all {
+		if !seen[e.name] {
+			missing = append(missing, e.name)
+		}
+	}
+	if len(unknown)+len(missing) > 0 {
+		return bad("must name every install item once").WithDetail("unknown", unknown).WithDetail("missing", missing)
+	}
+	if err := checkOrder(field, names, func(n string) []string { return all[indexOf(all, n)].requires }); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE software_items s SET position = o.n
+		FROM unnest($1::text[]) WITH ORDINALITY AS o (name, n) WHERE s.name = o.name`, names)
+	return err
+}
+
+// checkOrder refuses a list with an item whose required items are missing
+// or behind it: details.item, with their names in details.requires.
+func checkOrder(field string, names []string, requires func(name string) []string) error {
+	for i, n := range names {
+		late := []string{}
+		for _, first := range requires(n) {
+			if !slices.Contains(names[:i], first) {
+				late = append(late, first)
+			}
+		}
+		if len(late) > 0 {
+			return resources.Errf(resources.CodeSchemaInvalidValue, "%s: %s needs %s in front of it", field, n, strings.Join(late, ", ")).
+				WithDetail("field", field).WithDetail("item", n).WithDetail("requires", late)
+		}
+	}
+	return nil
 }
 
 // ReasonRequiredByOthers is details.reason when an item is not deleted
@@ -350,18 +442,17 @@ func Delete(ctx context.Context, tx pgx.Tx, name string) (Item, bool, error) {
 	if err := lockItems(ctx, tx); err != nil {
 		return Item{}, false, err
 	}
-	all, err := requirements(ctx, tx)
+	all, err := catalogue(ctx, tx)
 	if err != nil {
 		return Item{}, false, err
 	}
 	by := []string{}
-	for n, requires := range all {
-		if slices.Contains(requires, name) {
-			by = append(by, n)
+	for _, e := range all {
+		if slices.Contains(e.requires, name) {
+			by = append(by, e.name)
 		}
 	}
 	if len(by) > 0 {
-		slices.Sort(by)
 		return Item{}, false, resources.Errf(resources.CodeConflict, "%s is required by %s; change them first", name, strings.Join(by, ", ")).
 			WithDetail("reason", ReasonRequiredByOthers).WithDetail("requiredBy", by)
 	}
@@ -394,32 +485,20 @@ func CheckNames(field string, names []string) error {
 	return nil
 }
 
-// Existing splits names into those that name an item now and those that
-// do not, both in their order (03 §3.2: scheduling skips deleted items).
-func Existing(ctx context.Context, q Querier, names []string) (kept, deleted []string, err error) {
-	if len(names) == 0 {
-		return nil, nil, nil
-	}
-	rows, err := q.Query(ctx, `SELECT name FROM software_items WHERE name = ANY($1)`, names)
+// All reads what a tenant opened or reset now gets (08 rule 5.24): the
+// names of all items in install order and their content, checked as Resolve
+// checks a list.
+func All(ctx context.Context, q Querier) ([]string, []resources.SoftwareItem, error) {
+	all, err := catalogue(ctx, q)
 	if err != nil {
 		return nil, nil, err
 	}
-	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, nil, err
+	names := make([]string, 0, len(all))
+	for _, e := range all {
+		names = append(names, e.name)
 	}
-	have := map[string]bool{}
-	for _, n := range found {
-		have[n] = true
-	}
-	for _, n := range names {
-		if have[n] {
-			kept = append(kept, n)
-		} else {
-			deleted = append(deleted, n)
-		}
-	}
-	return kept, deleted, nil
+	items, err := Resolve(ctx, q, "software", names)
+	return names, items, err
 }
 
 // Resolve reads the current content of names, in their order, and checks
@@ -461,17 +540,8 @@ func Resolve(ctx context.Context, q Querier, field string, names []string) ([]re
 		return nil, resources.Errf(resources.CodeSchemaInvalidValue, "%s: no install item named %s", field, strings.Join(unknown, ", ")).
 			WithDetail("field", field).WithDetail("unknown", unknown)
 	}
-	for i, n := range names {
-		late := []string{}
-		for _, first := range byName[n].Requires {
-			if !slices.Contains(names[:i], first) {
-				late = append(late, first)
-			}
-		}
-		if len(late) > 0 {
-			return nil, resources.Errf(resources.CodeSchemaInvalidValue, "%s: %s needs %s in front of it", field, n, strings.Join(late, ", ")).
-				WithDetail("field", field).WithDetail("item", n).WithDetail("requires", late)
-		}
+	if err := checkOrder(field, names, func(n string) []string { return byName[n].Requires }); err != nil {
+		return nil, err
 	}
 	if err := resources.ValidateSoftware(field, out); err != nil {
 		return nil, err

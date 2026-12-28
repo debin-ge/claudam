@@ -1,16 +1,18 @@
-// A tenant's install items (11 §5 "组详情", M10-07): the names it chose,
-// what its declaration holds of each (revision, script SHA-256), the
+// A tenant's install items (11 §5 "组详情", M10-07): what its declaration
+// holds of each (revision, script SHA-256), the
 // progress the agent reports, the failure with the log's tail, and
-// changing the list (first tier, 11 §6). The log's tail is a third-party
+// changing the list (first tier, 11 §6), only to get a tenant going whose
+// install is stuck: every tenant gets all items (08 §5.24). The log's tail is a third-party
 // program's output in the work VM: text only, never markup (11 §4.1).
 import { useState } from "react";
 import { patchTenantSoftware } from "../api/ops";
 import { useSoftwareList } from "../api/queries";
 import type { Condition, SoftwareItem, SoftwareProgress, TenantDetail } from "../api/types";
-import { listProblem, sameList, SoftwarePicker } from "../components/SoftwarePicker";
+import { listProblem, SoftwarePicker } from "../components/SoftwarePicker";
 import { OpBar, OpOutcome, useOps, useWriteGate } from "../components/ops";
 import { Code, None } from "../components/status";
 import { Button } from "../components/ui/button";
+import { sameList } from "../lib/software";
 import { cn } from "../lib/utils";
 import { PencilIcon } from "lucide-react";
 
@@ -29,13 +31,12 @@ const DELETING = new Set(["PendingDeletion", "Deleting", "Deleted", "Purged"]);
 
 /**
  * Why PATCH with software would be refused (tenants.Apply): from
- * PendingDeletion on, and before there is a spec, except that an
- * Unschedulable tenant's list is replaced where it waits.
+ * PendingDeletion on, and before there is a spec: the items are taken
+ * when the tenant is scheduled.
  */
 export function softwareUnchangeable(t: TenantDetail): string | undefined {
   if (DELETING.has(t.phase ?? "")) return `${t.phase} 的组不能改`;
-  if (t.phase === "Unschedulable") return undefined;
-  if (t.spec == null) return "还没放到宿主机上";
+  if (t.spec == null) return "还没放到宿主机上，调度时自动装那时的全部安装项";
   return undefined;
 }
 
@@ -71,56 +72,51 @@ export function TenantSoftware({ t }: { t: TenantDetail }) {
   const declared = declaredSoftware(t);
   const progress = new Map((t.status?.work?.software ?? []).map((p) => [p.name, p]));
   const cond = (t.status?.conditions ?? []).find((c) => c.type === STEP);
-  const rows: Declared[] = t.spec != null ? declared : chosen.map((name) => ({ name, revision: 0 }));
   return (
     <div className="space-y-3 text-sm">
-      {rows.length === 0 ? (
-        <None text="这一组没有选安装项" />
+      {t.spec == null ? (
+        <None text="还没调度：调度时自动装那时的全部安装项" />
+      ) : declared.length === 0 ? (
+        <None text="这一组的声明里没有安装项" />
       ) : (
-        <>
-          {t.spec == null && <p className="text-muted-foreground">还没调度：调度时把这几项那时的内容抄进声明</p>}
-          <ol className="divide-y rounded-lg border" aria-label="这一组的安装项">
-            {rows.map((d, i) => (
-              <Row key={d.name} n={i + 1} d={d} now={current.get(d.name)} listed={list.isSuccess} p={progress.get(d.name)} copied={t.spec != null} />
-            ))}
-          </ol>
-        </>
+        <ol className="divide-y rounded-lg border" aria-label="这一组的安装项">
+          {declared.map((d, i) => (
+            <Row key={d.name} n={i + 1} d={d} now={current.get(d.name)} listed={list.isSuccess} p={progress.get(d.name)} />
+          ))}
+        </ol>
       )}
       <Failure cond={cond} generation={t.generation} />
-      <EditSoftware t={t} items={items} chosen={chosen} />
+      <EditSoftware t={t} items={items} chosen={chosen} installed={cond?.status === "True" && cond.observedGeneration === t.generation} />
     </div>
   );
 }
 
-function Row({ n, d, now, listed, p, copied }: { n: number; d: Declared; now: SoftwareItem | undefined; listed: boolean; p: SoftwareProgress | undefined; copied: boolean }) {
+function Row({ n, d, now, listed, p }: { n: number; d: Declared; now: SoftwareItem | undefined; listed: boolean; p: SoftwareProgress | undefined }) {
   return (
     <li className="space-y-1 px-3 py-2.5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="w-5 text-right text-xs text-muted-foreground tabular-nums">{n}.</span>
         <span className="font-mono font-medium">{d.name}</span>
-        {copied && <span>声明里第 {d.revision} 版</span>}
-        {listed && !now && <span className="text-warning-text">{copied ? "安装项已删除" : "安装项已删除：调度时跳过它"}</span>}
-        {copied && now && now.revision !== d.revision && <span className="text-muted-foreground">（安装项现在第 {now.revision} 版）</span>}
-        {!copied && now && <span className="text-muted-foreground">安装项现在第 {now.revision} 版</span>}
+        <span>声明里第 {d.revision} 版</span>
+        {listed && !now && <span className="text-warning-text">安装项已删除</span>}
+        {now && now.revision !== d.revision && <span className="text-muted-foreground">（安装项现在第 {now.revision} 版）</span>}
         {d.timeoutSeconds !== undefined && <span className="text-muted-foreground">时限 {d.timeoutSeconds} 秒</span>}
         <span className="ml-auto">
           <Progress p={p} />
         </span>
       </div>
-      {copied && (
-        <div className="space-y-0.5 pl-8 text-xs text-muted-foreground">
-          {d.verify !== undefined && (
-            <div>
-              核对 <code className="break-all text-foreground">{d.verify}</code>
-            </div>
-          )}
-          {d.scriptSha256 !== undefined && (
-            <div>
-              脚本 SHA-256 <code className="break-all">{d.scriptSha256}</code>
-            </div>
-          )}
-        </div>
-      )}
+      <div className="space-y-0.5 pl-8 text-xs text-muted-foreground">
+        {d.verify !== undefined && (
+          <div>
+            核对 <code className="break-all text-foreground">{d.verify}</code>
+          </div>
+        )}
+        {d.scriptSha256 !== undefined && (
+          <div>
+            脚本 SHA-256 <code className="break-all">{d.scriptSha256}</code>
+          </div>
+        )}
+      </div>
     </li>
   );
 }
@@ -174,8 +170,8 @@ function Failure({ cond, generation }: { cond: Condition | undefined; generation
   );
 }
 
-/** PATCH {software}: a generation, or null for a tenant not scheduled yet. */
-function EditSoftware({ t, items, chosen }: { t: TenantDetail; items: SoftwareItem[] | undefined; chosen: string[] }) {
+/** PATCH {software}; `installed`: the step is done for this generation, a change comes too late. */
+function EditSoftware({ t, items, chosen, installed }: { t: TenantDetail; items: SoftwareItem[] | undefined; chosen: string[]; installed: boolean }) {
   const id = t.id ?? "";
   const gate = useWriteGate({ host: t.host });
   const ops = useOps();
@@ -202,17 +198,18 @@ function EditSoftware({ t, items, chosen }: { t: TenantDetail; items: SoftwareIt
           <PencilIcon />
           改安装项
         </Button>
-        {why ? <span className="text-xs text-muted-foreground">现在不能改：{why}</span> : <span className="text-xs text-muted-foreground">改这一组以后装哪些、按什么次序</span>}
+        {why ? <span className="text-xs text-muted-foreground">现在不能改：{why}</span> : <span className="text-xs text-muted-foreground">只在这一组卡在装安装项时用：去掉装不上的一项，或者改好脚本之后再存一次</span>}
       </OpBar>
       {editing && !gate.disabled && !why && (
         <div className="space-y-3 rounded-lg border bg-canvas/60 p-3">
           <SoftwarePicker items={items} value={value} onChange={setValue} />
           <ul className="list-disc space-y-0.5 pl-5 text-xs">
-            {t.deliveredAt ? (
-              <li className="text-warning-text">这一组交付过了：改了不会进它现在的工作 VM，要到下次重装工作 VM 才用到</li>
+            {installed ? (
+              <li className="text-warning-text">这一组已经装完：改了不会进它的工作 VM。重装工作 VM 时又是自动装全部安装项，不用这里的列表</li>
             ) : (
-              <li>还没装完的话，下一次做这一步时按新列表装；已经装好的项不会卸掉</li>
+              <li>下一次做这一步时按新列表装；已经装好的项不会卸掉</li>
             )}
+            <li>只改这一组，别的组和以后开通的组照旧装全部安装项</li>
             <li>每一项按它现在的内容抄进声明，同样的列表再存一次也会抄</li>
           </ul>
           <div className="flex flex-wrap items-center gap-2">
@@ -225,8 +222,6 @@ function EditSoftware({ t, items, chosen }: { t: TenantDetail; items: SoftwareIt
                 setEditing(false);
                 void ops.run("改安装项", async () => {
                   const r = await patchTenantSoftware(id, sent);
-                  if (r.generation == null)
-                    return { kind: "done", body: <p className="text-success-text">已改：这一组还没调度，调度时按 {sent.join("、") || "空的列表"} 装</p> };
                   return { kind: "generation", generation: r.generation };
                 });
               }}

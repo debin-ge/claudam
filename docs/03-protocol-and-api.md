@@ -164,7 +164,7 @@ PUT /v1/resources/Tenant/aB3xQ9      generation=1
 
 网络错误时原样重发：三个请求都是幂等的。收到 4xx 不重试，记事件，那一组在控制面侧标为 `Failed`，原因是 agent 给的错误码。
 
-**带安装项的组。** `spec.work.software` 是修订号 3 才认识的字段（02 第 4.3 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 3，不带的仍记 1。调度时，修订号不到 3 的宿主机对带安装项的组不算可调度；一台都没有时这一组是 `Unschedulable`，原因 `AgentTooOld`，每分钟重新调度时自己过去。宿主机的 agent 升级还没确认（试用期内，`GET /v1/agent/release` 的 `running` 不等于 `lastConfirmed`）时，同样不算可调度，已经调度到这台而还没下发的带安装项的组也先不发，确认后再发：试用期里被回滚的话，旧版本会忽略安装项直接交付（04 第 13 节第 30 项）。「确认过」在两处各看一样东西：调度时看 `HostConfig` 状态里的 `agent`，`state` 为 `Running` 且 `version` 等于 `lastConfirmed`（没有这一段也算没确认；它最多晚一次重新收敛，每分钟的重新调度会补上）；下发前现问一次 `GET /v1/agent/release`，`state` 为 `Running` 且 `running` 等于 `lastConfirmed`，并且控制面自己没在升级这台。因为没确认而调度不了时，原因同样是 `AgentTooOld`：确认之前，控制面按上一个确认过的版本看待这台。几个原因同时有时取 `NoFreeProxy`、`InsufficientCapacity`（修订号够又确认过的宿主机放不下）、`AgentTooOld`、`NoSchedulableHost` 中靠前的那个。不带安装项的组不受影响。已经调度到一台旧 agent 上的组不能加安装项：`PATCH` 和 `reset-work` 返回 409（第 4.6 节）。脚本的内容在调度成功的那个事务里按这一组选的名字抄进声明（05 第 2.6 节）；之后改安装项不影响已经有声明的组，直到 `PATCH` 带 `software` 或重装。还没调度的组选的项在等的时候被删了：调度时跳过它，其余的照常抄进声明、照常开通；在同一个事务里把它从这一组选的列表里去掉（以后 `reset-work` 沿用列表时不会因它返回 400），并记一条 `CP_TENANT_SOFTWARE_SKIPPED`（02 第 8 节）。全部被删时就是不带安装项的组。跳过只在调度成功的那一刻发生：没调度上的组列表不动，那一项在这之前按原名建回来，调度时照样抄进去。按现在的内容超出 02 第 4.3 节的上限（合计的脚本字节、合计的超时）时，或者跳过之后剩下的项缺了「要先装」的、次序不对（第 4.10 节）时，调度不了，这一组是 `Unschedulable`，原因 `SoftwareInvalid`；不替它挑掉哪一项，用 `PATCH` 改 `software`（第 4.6 节）或改那一项，下一次重新调度就过去。（负责人定，2026-12-17：删掉的项跳过照常开通，原来是 `SoftwareInvalid` 等着。）
+**带安装项的组。** `spec.work.software` 是修订号 3 才认识的字段（02 第 4.3 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 3，不带的仍记 1。调度时，修订号不到 3 的宿主机对带安装项的组不算可调度；一台都没有时这一组是 `Unschedulable`，原因 `AgentTooOld`，每分钟重新调度时自己过去。宿主机的 agent 升级还没确认（试用期内，`GET /v1/agent/release` 的 `running` 不等于 `lastConfirmed`）时，同样不算可调度，已经调度到这台而还没下发的带安装项的组也先不发，确认后再发：试用期里被回滚的话，旧版本会忽略安装项直接交付（04 第 13 节第 30 项）。「确认过」在两处各看一样东西：调度时看 `HostConfig` 状态里的 `agent`，`state` 为 `Running` 且 `version` 等于 `lastConfirmed`（没有这一段也算没确认；它最多晚一次重新收敛，每分钟的重新调度会补上）；下发前现问一次 `GET /v1/agent/release`，`state` 为 `Running` 且 `running` 等于 `lastConfirmed`，并且控制面自己没在升级这台。因为没确认而调度不了时，原因同样是 `AgentTooOld`：确认之前，控制面按上一个确认过的版本看待这台。几个原因同时有时取 `NoFreeProxy`、`InsufficientCapacity`（修订号够又确认过的宿主机放不下）、`AgentTooOld`、`NoSchedulableHost` 中靠前的那个。不带安装项的组不受影响。已经调度到一台旧 agent 上的组不能加安装项：`PATCH` 和 `reset-work` 返回 409（第 4.6 节）。安装项不按组选（08 第 5.24 条）：调度成功的那个事务里，把当时的全部安装项按次序（第 4.10 节）连同内容抄进声明（05 第 2.6 节），名字记进 `tenants.software`；之后改安装项或次序不影响已经有声明的组，直到 `PATCH` 带 `software` 或重装。还没调度的组没有自己的列表，等的时候加了、删了、改了、重排了，都以调度那一刻的为准。一项都没有时就是不带安装项的组。全部安装项合起来超出 02 第 4.3 节的上限，或者次序不合「要先装」时，调度不了，这一组是 `Unschedulable`，原因 `SoftwareInvalid`；存的时候已经挡住这两种情况（第 4.10 节），只有以前存下来的数据会这样，在安装项页改好，下一次重新调度就过去。
 
 **开了服务端口的组**（M13，08 第 5.20 条）。`gateway.services` 是修订号 7 才认识的字段（02 第 4.4 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 7；同时带安装项的也是 7（取两者里大的）；端口关光之后按剩下的字段重新算。端口只能给交付过的组开，所以它不影响调度。宿主机的 agent 升级还没确认时不收（第 4.6 节），已经改了声明而还没下发的先不发，「确认过」的判断和安装项同一套。
 
@@ -354,15 +354,15 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 | 接口 | 请求 | 说明 |
 |---|---|---|
-| `POST /api/v1/tenants` | 头 `Idempotency-Key`；`{count: 3, host?: "pve01", note?, software?: ["nodejs", "meridian"]}` | 逐个调度。201：`{tenants: [{id, phase}], unschedulable: n}`。`software` 是安装项的名字（第 4.10 节），对这一批的每一组都生效，次序就是安装的次序；不给或给空列表就是不装。有不存在的名字、重名、超过 02 第 4.3 节的上限、缺了「要先装」的项或次序不对时返回 400 `SchemaInvalidValue`，不存在的名字列在 `details.unknown`，后一种见第 4.10 节。幂等键的比对包含这个字段。调度上的每一组同时生成登录密钥（08 第 5.18 条，01 第 8.2 节），响应里**不带**私钥：这个响应原样存进 `idempotency_keys`（05 第 2.3 节）；私钥只经下面的 `credentials/access-key` 取。`note` 和改备注（第 4.9 节）是同一个规则：最多 200 个字符，不能有控制字符，否则 400 `SchemaInvalidValue`，`details.field` 为 `note` |
+| `POST /api/v1/tenants` | 头 `Idempotency-Key`；`{count: 3, host?: "pve01", note?}` | 逐个调度。201：`{tenants: [{id, phase}], unschedulable: n}`。装什么不在请求里：每一组都装全部安装项（第 3.2、4.10 节）；带 `software` 的 400（不认识的字段）。全部安装项合起来超出上限或次序不对时返回 400 `SchemaInvalidValue`，`details.field` 为 `software`，一组也不开。调度上的每一组同时生成登录密钥（08 第 5.18 条，01 第 8.2 节），响应里**不带**私钥：这个响应原样存进 `idempotency_keys`（05 第 2.3 节）；私钥只经下面的 `credentials/access-key` 取。`note` 和改备注（第 4.9 节）是同一个规则：最多 200 个字符，不能有控制字符，否则 400 `SchemaInvalidValue`，`details.field` 为 `note` |
 | `GET /api/v1/tenants?phase=&host=` | — | 列表：`{id, host, slot, phase, reason, egressIP, deliveredAt, attention}`；M9 加 `note`、`createdAt`、`accessState`（组详情里 `access.state` 的值）、`generation`、`observedGeneration`。`attention` 在阶段为 `Failed`、`Blocked`、`Degraded`、`Unschedulable` 时为真，在阶段为 `Deleting` 而原因以 `Delete/` 开头（agent 报删除用完重试次数或被删除额度挡住，01 第 5.6 节）时为真，在 agent 报的 `status.waiting.overdue` 为真时也为真，这时 `reason` 是 `waiting.message`。删除失败那条错误的第一行在组详情的 `status.failed.message`（02 第 4.2 节）。`reason` 平时是阶段原因；`Degraded` 时是第一个为假的健康条件，写成 `<条件>/<原因>`，如 `ProxyHealthy/ProxyUnreachable`（01 第 5.6 节）。`GET /api/v1/status` 的 `attention` 同样（现在那里漏了 `Unschedulable`，M9 补上，第 4.9 节） |
-| `GET /api/v1/tenants/{id}` | — | `{id, host, slot, phase, proxySwaps, deleteAfter, software, spec, status, proxy: {id, address, port, state}, access, history: [{at, from, to, reason}]}`。不含任何密码。`access` 见下。`software` 是这一组选的安装项的名字（`tenants.software`），还没调度的组也有。`spec.work.software` 的每一项不带 `script`，换成 `scriptSha256`（脚本内容经 `GET /api/v1/software/{name}` 看当前的那一版）；`status.work.software` 和 `WorkSoftwareInstalled` 条件的 `details`（含 `logTail`）照给。M13 加 `services`，见下。M9 起 `history` 只带最近 20 条（第 4.9 节） |
-| `PATCH /api/v1/tenants/{id}` | `{proxy: {id}|"auto", work: {power}, diskLimits: {...}, limits: {...}, software: [名字…]}`，各项可选 | 版本加一下发。`software` 替换这一组选的安装项，并按各项当前的内容重抄进声明；列表和原来一样也重抄（改了脚本之后用它让一组用上新内容）；空列表表示不装。校验同开通。它在 agent 那边是「仅创建时」的字段：只对还没做完安装那一步的组、或下一次重装起作用，交付过的组不会因此被装东西。组所在宿主机的 agent 修订号不到 3 而列表不空时返回 409 `Conflict`，`details.reason` 为 `AgentTooOld`。还没调度的组只改 `tenants.software` |
+| `GET /api/v1/tenants/{id}` | — | `{id, host, slot, phase, proxySwaps, deleteAfter, software, spec, status, proxy: {id, address, port, state}, access, history: [{at, from, to, reason}]}`。不含任何密码。`access` 见下。`software` 是抄进这一组声明的安装项的名字（`tenants.software`），还没调度的组是空的。`spec.work.software` 的每一项不带 `script`，换成 `scriptSha256`（脚本内容经 `GET /api/v1/software/{name}` 看当前的那一版）；`status.work.software` 和 `WorkSoftwareInstalled` 条件的 `details`（含 `logTail`）照给。M13 加 `services`，见下。M9 起 `history` 只带最近 20 条（第 4.9 节） |
+| `PATCH /api/v1/tenants/{id}` | `{proxy: {id}|"auto", work: {power}, diskLimits: {...}, limits: {...}, software: [名字…]}`，各项可选 | 版本加一下发。`software` 只用来补救装不上的一组（08 第 5.24 条）：替换这一组的列表，并按各项当前的内容重抄进声明；列表和原来一样也重抄（改了脚本之后用它让一组用上新内容）；空列表表示不装。有不存在的名字、重名、超过 02 第 4.3 节的上限、缺了「要先装」的项或次序不对时返回 400 `SchemaInvalidValue`（第 4.10 节），不存在的名字列在 `details.unknown`。它在 agent 那边是「仅创建时」的字段：只对还没做完安装那一步的组起作用；交付过的组不会因此被装东西，下一次重装又是全部安装项。组所在宿主机的 agent 修订号不到 3 而列表不空时返回 409 `Conflict`，`details.reason` 为 `AgentTooOld`。还没调度的组和别的字段一样是 409：它到调度时才取安装项 |
 | `POST …/{id}/actions/verify` | `{includeWork: false}` | |
 | `POST …/{id}/actions/restart-gateway-services` | — | |
 | `POST …/{id}/actions/retry` | `{scope}`：`Steps`（默认）、`Flapping`、`DeleteQuota` | |
 | `POST …/{id}/actions/rebuild-gateway` | `{template?: 名字}` | 网关代次加一；可同时换模板版本。这一组有开放的服务端口、而选的模板是配方 4 以前的，返回 409 `Conflict`，`details.reason` 为 `GatewayTemplateTooOld`（M13）：先关掉端口，或者选新模板 |
-| `POST …/{id}/actions/reset-work` | `{confirm: "<编号>", template?, software?: [名字…]}` | 工作 VM 代次加一，生成新密码；计入删除额度。`software` 不给就沿用这一组现在选的；给了就替换。两种情况都按各项当前的内容重抄进声明。沿用的列表里有已经被删掉的安装项时返回 400，`details.unknown` 列出来，代次不加；沿用的列表缺了「要先装」的项也是 400（第 4.10 节）。agent 修订号的检查同 `PATCH` |
+| `POST …/{id}/actions/reset-work` | `{confirm: "<编号>", template?}` | 工作 VM 代次加一，生成新密码；计入删除额度。安装项换成当时的全部，按次序、按各项当前的内容重抄进声明，这一组以前用 `PATCH` 改过的列表不沿用（08 第 5.24 条）。全部安装项超出上限或次序不对时返回 400，代次不加。agent 修订号的检查同 `PATCH` |
 | `GET …/{id}/credentials?confirm=<编号>` | — | 返回工作 VM 的 root 密码明文（只在 PVE 控制台上应急登录时有用）。每次调用都记审计。平台私钥、这一组在接入点上的主机私钥都没有取用接口：它们只下发给 agent、写进接入点（04 第 14.7 节）。平台替租户生成的登录私钥另有下一行的接口 |
 | `GET …/{id}/credentials/access-key?confirm=<编号>` | — | 2026-12-18 加（08 第 5.18 条）。返回平台替这一组生成的登录私钥：`{id, fingerprint, fileName, privateKey}`。`privateKey` 是 OpenSSH 格式（`-----BEGIN OPENSSH PRIVATE KEY-----`）、不带口令，注释 `claudam-<编号>`；`fingerprint` 是对应公钥的 SHA256 指纹；`fileName` 是建议的文件名 `claudam-<编号>`。`confirm` 缺或不对 400 `ConfirmationRequired`；组不存在 404 `NotFound`；没有存着的私钥（公钥是你登记的、私钥已删掉、组已清除）404 `NotFound`，`details.reason` 为 `NoStoredKey`。可以反复取。每次调用都记审计，摘要是固定的 `{"credentials":"accessKey","fingerprint":…}`，不经通用的脱敏；`read` 范围的会话 403。只读时照常可用（它是读接口，同 `credentials`） |
 | `DELETE …/{id}/credentials/access-key?confirm=<编号>` | — | 2026-12-18 加。删掉存着的登录私钥，登记的公钥和接入不受影响；之后上一行返回 404。没有存着的也返回 204。`confirm` 同上。返回 204 |
@@ -510,26 +510,33 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 | 接口 | 请求 | 说明 |
 |---|---|---|
-| `GET /api/v1/software` | — | 列表，按名字排：`{name, revision, description, requires, verify, timeoutSeconds, scriptSha256, scriptBytes, usedBy, updatedAt}`。不带脚本内容。`usedBy` 是选了这一项、还没清除的组数 |
+| `GET /api/v1/software` | — | 列表，按安装的次序排：`{name, revision, description, requires, verify, timeoutSeconds, scriptSha256, scriptBytes, usedBy, updatedAt}`。不带脚本内容。`usedBy` 是声明里有这一项、还没清除的组数 |
 | `GET /api/v1/software/{name}` | — | 上面各项加 `script`。不存在返回 404 |
-| `PUT /api/v1/software/{name}` | `{description?, requires?, script, verify, timeoutSeconds?}` | 新建或整份替换。`requires` 是「要先装」的安装项的名字，不给就是没有，见下。`timeoutSeconds` 缺省 600；`description` 最长 200 字节，可以是中文，要是合法的 UTF-8、不能有控制字符，只存在控制面。新建时 `revision` 为 1；`script`、`verify`、`timeoutSeconds` 有一样变了就加一；只改说明或 `requires` 不加；内容全没变返回 200、什么也不改；新建返回 201，其余 200。名字删掉后再建，修订号从删之前的接着加，不回到 1：VM 里的状态文件按名字和修订号认（04 第 7.3a 节）。返回这一项（不带 `script`） |
-| `DELETE /api/v1/software/{name}?confirm=<名字>` | — | 删除。已经抄进各组声明的不受影响；还选着它的组，下次 `PATCH` 重抄或重装时报这一项不存在。别的安装项还「要先装」它时不删，409 `Conflict`，`details.reason` 为 `RequiredByOthers`，`details.requiredBy` 列出那几项：先改掉它们。返回 204；不存在也返回 204 |
+| `PUT /api/v1/software/{name}` | `{description?, requires?, script, verify, timeoutSeconds?}` | 新建或整份替换。`requires` 是「要先装」的安装项的名字，不给就是没有，见下。`timeoutSeconds` 缺省 600；`description` 最长 200 字节，可以是中文，要是合法的 UTF-8、不能有控制字符，只存在控制面。新建时 `revision` 为 1；`script`、`verify`、`timeoutSeconds` 有一样变了就加一；只改说明或 `requires` 不加；内容全没变返回 200、什么也不改；新建返回 201，其余 200。名字删掉后再建，修订号从删之前的接着加，不回到 1：VM 里的状态文件按名字和修订号认（04 第 7.3a 节）。返回这一项（不带 `script`）。新建的排在最后。这一次改动让全部安装项合起来超出 02 第 4.3 节的上限（16 项、脚本合计、时限合计）时 400，见下 |
+| `PUT /api/v1/software` | `{order: [名字…]}` | 排安装的次序（2026-12-28 加，08 第 5.24 条）。要正好是现有的全部安装项，各一次。返回和 `GET` 一样的列表。次序没变也是 200。不动修订号，不影响已经有声明的组 |
+| `DELETE /api/v1/software/{name}?confirm=<名字>` | — | 删除。已经抄进各组声明的不受影响；声明里有它的组，下次用同样的列表 `PATCH` 重抄时报这一项不存在，重装时不再装它。别的安装项还「要先装」它时不删，409 `Conflict`，`details.reason` 为 `RequiredByOthers`，`details.requiredBy` 列出那几项：先改掉它们。返回 204；不存在也返回 204 |
 
 **校验。** 字段不合 02 第 4.3 节的返回 400 `SchemaInvalidValue`，`details.field` 写明是哪个。
 
 **要先装（`requires`）**（2026-12-27 加，08 第 5.23 条）。一项的脚本要用到别的安装项装的东西时，写上它们的名字，如 `meridian` 写 `["nodejs"]`。
 
-- 存的时候核：名字合规、不重复、至多 15 个、不是它自己、都是现有的安装项（不存在的列在 `details.unknown`）、绕不回自己（甲要先装乙、乙又要先装甲，隔几项也算；`details.cycle` 按次序列出这一圈）。不对的 400 `SchemaInvalidValue`，`details.field` 为 `requires`。它的次序没有含义，存的时候按给的存。
-- 用的时候核：凡是收下一份列表的地方（开通、`PATCH`、`reset-work`、批准申请、用户提交申请），列表里每一项「要先装」的都要在列表里、排在它前面。不对的 400 `SchemaInvalidValue`，`details.field` 为 `software`，`details.item` 是哪一项，`details.requires` 列出它缺的或者排在它后面的（用户端的接口只给 `details.field`）。控制面不补、不改次序；页面在你点选时把它们一起带上、排到前面。
-- 改 `requires` 不影响已经有声明的组：它不在声明里，不动任何组，那一组下次改安装项或重装时才按新的核。
+- 存的时候核：名字合规、不重复、至多 15 个、不是它自己、都是现有的安装项（不存在的列在 `details.unknown`）、都排在它前面（排在后面的列在 `details.behind`：先调次序再存）。不对的 400 `SchemaInvalidValue`，`details.field` 为 `requires`。要先装的总在前面，所以绕不回自己，不另外查。`requires` 自己的次序没有含义，存的时候按给的存。
+- 排次序和用的时候核：排次序（`PUT /api/v1/software`）、`PATCH` 一组的 `software`、开通、重装、批准申请，列表里每一项「要先装」的都要在列表里、排在它前面。不对的 400 `SchemaInvalidValue`，`details.field` 为 `software`（排次序时为 `order`），`details.item` 是哪一项，`details.requires` 列出它缺的或者排在它后面的。控制面不补、不改次序。
+- 改 `requires` 不影响已经有声明的组：它不在声明里，不动任何组，那一组下次改安装项时才按新的核。
+
+**次序和合计**（2026-12-28 加，08 第 5.24 条）。每一组都装全部安装项，所以次序和上限管的是整张表：
+
+- 排次序：`order` 里有不存在的、漏了的、重复的，都是 400 `SchemaInvalidValue`，`details.field` 为 `order`，`details.unknown`、`details.missing` 列出名字（多半是别人刚加了或删了一项：刷新再排）。
+- 新建、修改：存了之后的项数、脚本合计、时限合计超出 02 第 4.3 节的上限，而且比存之前多了，就是 400，`details.field` 分别为 `name`、`script`、`timeoutSeconds`。已经超了的只许往下改。
+
 
 **密钥写法的检查。** `script` 和 `verify` 里出现下面几种写法时拒收，返回 400 `SchemaInvalidValue`，`details.field` 为 `script` 或 `verify`，`details.pattern` 写命中的是哪一种，不回显内容：PEM 私钥的头（`-----BEGIN … PRIVATE KEY-----`，`PEMPrivateKey`）；`sk-ant-` 开头的串（`AnthropicKey`）；`ghp_`、`github_pat_` 开头的串（`GitHubToken`）；`AKIA` 加 16 位大写字母数字（`AWSAccessKeyID`）；`xoxb-`、`xoxp-`、`xoxa-`、`xoxs-` 开头的串（`SlackToken`）。「开头」指前面不是字母、数字或下划线，后面至少还有一个字母、数字、连字符或下划线（`AKIA` 那种要正好 16 位）。安装项里不能放密钥（脚本在声明、历史、备份里都是明文），这个检查只是提醒，挡不住所有写法。
 
-**审计。** 记名字、修订号、`requires`、`scriptSha256`，不记脚本内容。审计按请求体记摘要的时候（不经这两条接口自己的摘要），名为 `script` 的字段一律换成 `[redacted]`（按字段名整个比较，`description` 不受影响）。`POST /api/v1/tenants`、`PATCH`、`reset-work` 的审计里 `software` 照记（只是名字）。
+**审计。** 记名字、修订号、`requires`、`scriptSha256`，不记脚本内容。审计按请求体记摘要的时候（不经这两条接口自己的摘要），名为 `script` 的字段一律换成 `[redacted]`（按字段名整个比较，`description` 不受影响）。`PATCH` 的审计里 `software` 照记，排次序的记 `order`（都只是名字）。
 
 **仓库里带的两项。** `nodejs`、`meridian`（09 第 12 节），在加这张表的迁移里各插入一次。之后改、删都由你定，以后的版本不会改回去，也不会再插入。加 `requires` 的迁移 18 另给 `meridian` 写上 `["nodejs"]`（两项都还在的话），只此一次，别的内容和修订号都不动。
 
-**会话。** 两条读接口对会话放开，包括只读的会话。`PUT`、`DELETE` 在第二档（11 第 6 节）：改安装项等于决定以后每台新开的工作 VM 里以 root 执行什么。
+**会话。** 两条读接口对会话放开，包括只读的会话。`PUT`、`DELETE` 在第二档（11 第 6 节）：改安装项等于决定以后每台新开的工作 VM 里以 root 执行什么。排次序在第一档：执行的还是那几段脚本，排错了能排回来。
 
 ### 4.11 服务网址
 
@@ -626,8 +633,8 @@ M14（08 第 8.13 条，《12-user-portal.md》）。下面的都有了；开关
 | `DELETE …/session`；`GET …/sessions`、`DELETE …/sessions/{id}` | 退出；登录中的设备、撤销 |
 | `POST …/reauth/code`、`POST …/reauth` | 发验证码，202，只给没有密码的账号，有密码的和没配置 SMTP 时 409（`NotAvailable`）；`{password}` 或 `{code}`，只给一样，对了从现在起 10 分钟有效 |
 | `PUT …/me/password`、`DELETE …/me/google`、`PUT …/me/terms` | 设或改密码（`{password}`，200 返回和 `GET …/me` 一样的）、解绑 Google（200，返回同上；没绑过 404）（都要重新验证）；同意新版条款 |
-| `GET …/software` | 能选的安装项：`{items:[{name, description, requires}]}`。`requires` 是要先装的项，页面据此一起勾上 |
-| `GET …/requests`、`POST …/requests`、`DELETE …/requests/{id}` | 自己的申请，新的在前，最近 50 条；提交 `{purpose, software}`，201 返回申请；`software` 按安装的次序，缺了要先装的项或次序不对的 400（第 4.10 节）；撤回，204，不是待批的 409（`AlreadyDecided`）。用途 1 到 500 个字符，除了换行和制表不许有控制字符 |
+| `GET …/software` | 会装好的安装项，按安装的次序：`{items:[{name, description}]}`。只给看，不能选（08 第 5.24 条） |
+| `GET …/requests`、`POST …/requests`、`DELETE …/requests/{id}` | 自己的申请，新的在前，最近 50 条；提交 `{purpose}`，201 返回申请；撤回，204，不是待批的 409（`AlreadyDecided`）。用途 1 到 500 个字符，除了换行和制表不许有控制字符 |
 | `GET …/environments`、`GET …/environments/{id}` | 自己的组。环境对象字段见下表。申请、准备、已交付、删除中的可用信息分别显示 |
 | `GET …/environments/{id}/meridian` | `{state, baseUrl, maxKeys}`，见下文。没有标记过端口也返回 |
 | `GET …/environments/{id}/subscriptions` | `{observedAt, items}`，见下文。没有能用的入口，或者连不上、读不成，都是 503 `Unavailable`（`MeridianUnavailable`）；确认没有订阅才返回空列表 |
@@ -647,7 +654,7 @@ M14（08 第 8.13 条，《12-user-portal.md》）。下面的都有了；开关
 
 | 项 | 用户端返回 |
 |---|---|
-| 基本 | `id, state, power, egressIP, resources:{cores,memoryMiB,diskGiB}, software, deliveredAt, deleteAfter?`。状态取 12 第 6 节。未分配时电源、出口、规格或交付时间可为 null。安装项只给名称数组：没交付时是选了的，交付后是这台工作 VM 里真装成的，管理员后来改了选择、还没重装的不算 |
+| 基本 | `id, state, power, egressIP, resources:{cores,memoryMiB,diskGiB}, software, deliveredAt, deleteAfter?`。状态取 12 第 6 节。未分配时电源、出口、规格或交付时间可为 null。安装项只给名称数组：没交付时是声明里的（还没调度的是空的），交付后是这台工作 VM 里真装成的，管理员后来改了、还没重装的不算 |
 | 连接 | `access:{state,login,knownHosts,keyFingerprint,keySource,privateKeyStored}`。状态为 `Connectable`、`Preparing`、`Unavailable`。没有连接资料时 login、knownHosts 为 null，没交付的也是。来源为 `generated`、`own` 或 null，撤销后指纹为 null、私钥标记为假 |
 | 服务 | `services:[{port,protocol,plainHttp,note,url,live}]`、`canManage,canOpenPorts,plainHttpAvailable`。未开端口为空数组。没设 `CLAUDAM_SERVICE_DOMAIN` 时 `url` 为 null。首期前两个开关为假。停着的端口 `live` 为假，标成 Meridian 的另有 `meridian: true` |
 | 后续 | 开放重装后才给 `resetsLeft,resetAvailableAt?`，未返回不能解释为次数耗尽 |
@@ -683,7 +690,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 | `PATCH /api/v1/users/{id}` | `{disabled?, tenantLimit?}`。停用在同一个事务里作废全部会话和他名下各组的 Meridian 密钥，这些组的 Meridian 入口停着。恢复账号不恢复旧密钥。组数上限 0 到 20 |
 | `DELETE /api/v1/users/{id}?confirm=<用户标识>` | 删除账号，规则同用户自己注销 |
 | `GET /api/v1/environment-requests?state=&user=&before=&limit=` | 申请，新的在前：`{id, user:{id, email}|null, purpose, software, state, reason, tenant, createdAt, decidedAt, decidedBy}`。注销了的用户，`user` 是 `null`，用途和理由是空的 |
-| `POST /api/v1/environment-requests/{id}/approve` | `{software?}`。建组、写归属、改申请在一个事务里，返回 `{tenant:{id, phase}}`。已经批准过的返回同一组；首次批准复核停用（409 `UserDisabled`）和配额（409 `TenantLimitReached`），再按现在的目录核安装项：申请里的项已经删掉的，400，`details.unknown` 列出名字，缺了要先装的项或次序不对的也是 400（第 4.10 节），带上 `software` 重新批准；拒绝、撤回过的 409（`AlreadyDecided`） |
+| `POST /api/v1/environment-requests/{id}/approve` | `{}`。建组、写归属、改申请在一个事务里，返回 `{tenant:{id, phase}}`。已经批准过的返回同一组；首次批准复核停用（409 `UserDisabled`）和配额（409 `TenantLimitReached`），装什么和开通一样，是全部安装项；拒绝、撤回过的 409（`AlreadyDecided`） |
 | `POST /api/v1/environment-requests/{id}/reject` | `{reason?}`，给用户看，最多 500 个字符 |
 | `PUT /api/v1/tenants/{id}/owner` | `{user: <用户标识>或 null}`。手动指派不受组数上限限制，不能给停用用户。相同归属幂等。现在没有归属的直接生效，200。跨用户转交或解除进入交接，202；重复提交相同目标返回进度，换目标 409 `OwnershipPending`；完成后再提交是 200。交接中只能把目标改成 `null`。`user` 必须给，不给的 400。返回 `{owner, ownership}`，同组详情。待删除、正在删除、已清除的组 409。这一组的内容怎么处理见 05 第 2.8 节 |
 | 组的 Meridian 入口 | 在第 4.6 节：`PUT …/services` 里标记，`PUT …/meridian/frozen` 停掉和恢复，`services.meridianKeys` 看有几把。没有管理员创建、查看、删除用户密钥的接口 |
@@ -934,3 +941,5 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 2026-12-26：Meridian 按 13 的新做法改（08 第 8.16 条）：第 4.6 节 `PUT …/services` 加 `meridian`、`held`，加 `PUT …/meridian/frozen`；第 4.11 节加第二次问的 `GET /internal/service-key` 和 `path_not_open`、`invalid_key`；第 4.12 节的密钥接口改成当场做完，去掉配对、绑定和操作核对；第 4.13 节 `cleanup` 去掉 `meridian`；第 4.14 节的管理协议作废。
 
 2026-12-27：安装项加「要先装」（`requires`，08 第 5.23 条）：第 4.10 节的读写、校验和删除时的 409，第 3.2、4.6、4.12、4.13 节里收列表的地方跟着核。第一次开通停在 `meridian` 前面没装 `nodejs`（07 第 2.41 节）之后加的。
+
+2026-12-28：安装项改为每一组全部装，次序在控制面排（08 第 5.24 条）：第 4.10 节加排次序的 `PUT /api/v1/software` 和合计的检查，去掉 `details.cycle`、加 `details.behind`；第 4.6 节开通和重装去掉 `software`，`PATCH` 的留作补救；第 4.12 节用户提交申请、第 4.13 节批准申请去掉 `software`；第 3.2 节跟着改。

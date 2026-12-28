@@ -1,6 +1,6 @@
 // A tenant's install items (11 §5, M10-07): installing, installed and
 // failed; the log's tail shown as text, never markup; changing the list in
-// the first tier, for a delivered tenant and for one not scheduled yet.
+// the first tier, for a stuck tenant.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,35 +85,33 @@ describe("TenantSoftware", () => {
     expect(container.querySelector("script, img")).toBeNull();
   });
 
-  it("a delivered tenant: the new list waits for the next reset, and is sent only with what its items require", async () => {
+  it("a stuck tenant: an item taken out, sent only with what its items require", async () => {
     const sent = serve();
-    show(tenant("aB3xQ9"));
+    show(tenant("sWfAil"));
     fireEvent.click(screen.getByRole("button", { name: "改安装项" }));
-    expect(screen.getByText(/要到下次重装工作 VM 才用到/)).toBeTruthy();
+    expect(screen.getByText(/下一次做这一步时按新列表装/)).toBeTruthy();
     await screen.findByTestId("software-sums");
     fireEvent.click(screen.getByRole("button", { name: "node 往后" }));
     expect(screen.getByText("meridian 要先装 node：选上，排到它前面")).toBeTruthy();
     expect(screen.getByRole("button", { name: "存安装项" })).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("checkbox", { name: "meridian" }));
     fireEvent.click(screen.getByRole("button", { name: "存安装项" }));
-    await waitFor(() => expect(writes(sent)).toEqual([{ method: "PATCH", url: "/api/v1/tenants/aB3xQ9", body: { software: ["node"] } }]));
+    await waitFor(() => expect(writes(sent)).toEqual([{ method: "PATCH", url: "/api/v1/tenants/sWfAil", body: { software: ["node"] } }]));
     expect(await screen.findByTestId("follow-generation")).toBeTruthy();
   });
 
-  it("not scheduled: a deleted item is marked and must go; the answer has no generation", async () => {
-    const sent = serve();
-    show(tenant("sWunsc"));
-    expect(screen.getByText(/还没调度/)).toBeTruthy();
-    await waitFor(() => expect(rows()[1]!.textContent).toContain("安装项已删除"));
+  it("an installed tenant: a change comes too late, and a reset installs all items", () => {
+    serve();
+    show(tenant("aB3xQ9"));
     fireEvent.click(screen.getByRole("button", { name: "改安装项" }));
-    await screen.findByTestId("software-sums");
-    const save = () => screen.getByRole("button", { name: "存安装项" }) as HTMLButtonElement;
-    expect(save().disabled).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox", { name: "old-tool" }));
-    expect(save().disabled).toBe(false);
-    fireEvent.click(save());
-    await screen.findByText("已改：这一组还没调度，调度时按 node 装");
-    expect(writes(sent)).toEqual([{ method: "PATCH", url: "/api/v1/tenants/sWunsc", body: { software: ["node"] } }]);
+    expect(screen.getByText(/改了不会进它的工作 VM/).textContent).toContain("自动装全部安装项");
+  });
+
+  it("not scheduled: says when the items are taken, and nothing to change", () => {
+    serve();
+    show(tenant("sWunsc"));
+    expect(screen.getByText("还没调度：调度时自动装那时的全部安装项")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "改安装项" })).toHaveProperty("disabled", true);
   });
 
   it("a refusal for an old agent names the reason", async () => {
@@ -127,9 +125,9 @@ describe("TenantSoftware", () => {
     expect(alert.textContent).toContain("agent 太旧");
   });
 
-  it("no items chosen and none to choose: says so", () => {
+  it("no items in the declaration: says so", () => {
     serve();
     show(tenant("pN0new"));
-    expect(screen.getByText("这一组没有选安装项")).toBeTruthy();
+    expect(screen.getByText("这一组的声明里没有安装项")).toBeTruthy();
   });
 });
