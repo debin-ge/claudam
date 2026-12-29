@@ -133,6 +133,8 @@ var allowList = map[string]allowRow{
 	"GET /api/v1/tenants/{id}/credentials":  reauth(Tier2),
 
 	// Tier 1.
+	"POST /api/v1/proxies/{id}/test":                             fixed(Tier1),
+	"POST /api/v1/proxies/{id}/quality":                          fixed(Tier1),
 	"POST /api/v1/tenants":                                       fixed(Tier1),
 	"PUT /api/v1/tenants/{id}/access-key":                        fixed(Tier1),
 	"POST /api/v1/tenants/{id}/actions/verify":                   fixed(Tier1),
@@ -165,6 +167,7 @@ var allowList = map[string]allowRow{
 	"POST /api/v1/hosts/{h}/access-point/actions/retry": byScope,
 
 	// Tier 2.
+	"DELETE /api/v1/proxies/{id}":                       fixed(Tier2),
 	"DELETE /api/v1/tenants/{id}":                       fixed(Tier2),
 	"POST /api/v1/tenants/{id}/actions/reset-work":      fixed(Tier2),
 	"POST /api/v1/tenants/{id}/actions/rebuild-gateway": fixed(Tier2),

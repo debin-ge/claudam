@@ -272,6 +272,39 @@ components:
         issuedAt: {type: string, format: date-time}
         expiresAt: {type: string, format: date-time}
         finishedAt: {type: [string, "null"], format: date-time}
+    Proxy:
+      type: object
+      properties:
+        id: {type: integer}
+        address: {type: string}
+        port: {type: integer}
+        username: {type: string}
+        originalHost: {type: [string, "null"], description: The domain name it was imported with}
+        state: {type: string}
+        inUse: {type: boolean, description: Assigned or still referenced by a live tenant}
+        stateReason: {type: string, description: "The self-check's error class and the like; may be empty"}
+        tenantId: {type: [string, "null"]}
+        egressIP: {type: [string, "null"]}
+        lastCheckedAt: {type: [string, "null"], format: date-time}
+        note: {type: string}
+    ProxyCheck:
+      type: object
+      required: [ok, handshakeMs]
+      properties:
+        ok: {type: boolean}
+        handshakeMs: {type: integer, description: TCP connection plus SOCKS5 authentication in milliseconds}
+        reason: {type: string, enum: [ProxyUnreachable, ProxyAuthFailed, Inconclusive]}
+        egressIP: {type: string, description: Public IPv4 returned by both targets}
+        targets:
+          type: array
+          description: Only for a quality check after a successful handshake
+          items:
+            type: object
+            required: [target, ms]
+            properties:
+              target: {type: string}
+              ms: {type: integer}
+              egressIP: {type: string, description: Absent on failure}
     ProxyHistoryEntry:
       type: object
       properties:
@@ -871,6 +904,8 @@ paths:
                     type: object
                     properties:
                       byState: {type: object, additionalProperties: {type: integer}}
+                      available: {type: integer, description: Unoccupied Free proxies available in this round}
+                      reusable: {type: integer, description: Unoccupied Used proxies eligible for the next round}
                   held:
                     type: array
                     description: Resources a takeover held back (03 §3.7)
@@ -2451,23 +2486,11 @@ paths:
                 properties:
                   proxies:
                     type: array
-                    items:
-                      type: object
-                      properties:
-                        id: {type: integer}
-                        address: {type: string}
-                        port: {type: integer}
-                        username: {type: string}
-                        originalHost: {type: [string, "null"], description: The domain name it was imported with}
-                        state: {type: string}
-                        stateReason: {type: string, description: "The self-check's error class and the like; may be empty"}
-                        tenantId: {type: [string, "null"]}
-                        egressIP: {type: [string, "null"]}
-                        lastCheckedAt: {type: [string, "null"], format: date-time}
-                        note: {type: string}
+                    items: {$ref: "#/components/schemas/Proxy"}
   /api/v1/proxies/{id}:
     patch:
-      summary: Disable or free a proxy
+      summary: Edit, disable or free a proxy
+      description: Only the note may change while in use. A new address or port requires a password. Other changes may omit it to keep the stored password.
       parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
       requestBody:
         required: true
@@ -2476,11 +2499,55 @@ paths:
             schema:
               type: object
               properties:
-                state: {type: string, enum: [Disabled, Free], description: "Disabled: not while Assigned. Free: only from Suspect, Bad, Duplicate or Disabled"}
-                note: {type: string}
+                state: {type: string, enum: [Disabled, Free], description: "Only when unoccupied. Free restores Suspect, Bad or Duplicate to the pool. Re-enabling a Disabled proxy restores Used if it was disabled while Used, otherwise Free."}
+                address: {type: string, description: Public IPv4 or a name resolved once}
+                port: {type: integer, minimum: 1, maximum: 65535}
+                username: {type: string, minLength: 1, maxLength: 255}
+                password: {type: string, minLength: 1, maxLength: 255, writeOnly: true}
+                note: {type: string, maxLength: 200}
       responses:
-        "200": {description: The proxy}
+        "200":
+          description: Updated proxy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Proxy"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Delete an unused proxy and its history
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: confirm, in: query, required: true, schema: {type: string}, description: The proxy id}
+      responses:
+        "204": {description: Deleted}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /api/v1/proxies/{id}/test:
+    post:
+      summary: Test the saved SOCKS5 connection and authentication
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses:
+        "200":
+          description: Operator check only. Does not change proxy or tenant state.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyCheck"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /api/v1/proxies/{id}/quality:
+    post:
+      summary: Check authentication, latency and exit IPv4 using two fixed HTTPS targets
+      parameters: [{name: id, in: path, required: true, schema: {type: integer}}]
+      responses:
+        "200":
+          description: Operator check only. Does not change proxy or tenant state.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxyCheck"}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
   /api/v1/proxies/{id}/history:
     get:
       summary: A proxy's state changes, newest first (never its password)
@@ -2734,7 +2801,8 @@ paths:
         writes are stopped; with other fields it is set in the same transaction. proxy null counts as absent. 409
         for a purged tenant. Checks run in this order: 404 for an unknown tenant, 400 for the body, then the
         tenant's and host's state. A proxy change marks
-        the old proxy Used; "auto" takes the lowest Free proxy (409 when the pool has none). software is the way
+        the old proxy Used. When there are no Free proxies, released Used proxies become Free for a new round
+        before either automatic or explicit selection. "auto" takes the lowest Free proxy (409 if none). software is the way
         out for a tenant that does not get through installing: it replaces the tenant's list and copies the items'
         current content into the declaration, the same list again included; an empty list removes them. It is used
         only while the install step is not done yet; a reset-work takes all items again. Unknown names (listed in

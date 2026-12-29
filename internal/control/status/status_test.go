@@ -372,3 +372,45 @@ func TestDeliveryNotice(t *testing.T) {
 		t.Fatal("not the mail about the delivery")
 	}
 }
+
+func TestBreakerIgnoresReassignedProxy(t *testing.T) {
+	e := ctltest.New(t, 4, 2)
+	e.AddHost("metal-a", 1, big)
+	e.AddProxies(10, 5)
+	ids := provision(t, e, "old", 2)
+	e.Deliver("metal-a")
+	for _, id := range ids {
+		e.ReportTenant(id, ctltest.Report{Phase: resources.TenantProvisioning})
+	}
+	old := *e.Tenant(ids[0]).ProxyID
+	failProxy(e, ids[0], gwapi.VerdictProxyUnreachable)
+	free := proxies.Free
+	if _, err := proxies.Patch(e.Ctx, e.DB, old, &free, nil); err != nil {
+		t.Fatal(err)
+	}
+	next := provision(t, e, "new", 1)[0]
+	if *e.Tenant(next).ProxyID != old {
+		t.Fatal("expected the operator-restored proxy")
+	}
+	failProxy(e, ids[1], gwapi.VerdictProxyUnreachable)
+	e.WantPhase(ids[1], tenants.Blocked, tenants.ReasonProxySwapSuspended)
+	if p := e.Proxy(old); p.State != proxies.Assigned || p.TenantID == nil || *p.TenantID != next {
+		t.Fatalf("breaker disturbed another assignment: %+v", p)
+	}
+}
+
+// Before live references were checked, a restored proxy could be assigned
+// again while a blocked tenant still pointed to it.
+func TestProxyStaleFailureCannotChangeNewAssignment(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	e.AddHost("metal-a", 1, big)
+	e.AddProxies(10, 3)
+	id := provision(t, e, "old", 1)[0]
+	e.Deliver("metal-a")
+	pid := *e.Tenant(id).ProxyID
+	e.Exec(`UPDATE proxies SET tenant_id = 'other' WHERE id = $1`, pid)
+	failProxy(e, id, gwapi.VerdictProxyUnreachable)
+	if e.Proxy(pid).State != proxies.Assigned || e.Tenant(id).ProxySwaps != 0 {
+		t.Fatal("stale failure marked another assignment bad")
+	}
+}

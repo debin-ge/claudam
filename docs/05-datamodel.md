@@ -229,13 +229,15 @@
 | `last_checked_at` | timestamptz，可空 | |
 | `note` | text | |
 
-约束：`state = 'Assigned'` 的行里 `egress_ip` 唯一（部分唯一索引）。这是「不同组的出口 IP 不能相同」的最后一道保证。
+约束：`state = 'Assigned'` 的行里 `egress_ip` 唯一（部分唯一索引）。两个组同时上报相同的出口 IP 时，唯一索引冲突按出口重复处理，外层事务仍可继续换代理。
 
 `last_checked_at` 在每次分配时清空，在控制面第一次看到这次分配的自检通过时写上（同时写 `egress_ip`）。「第一次看到」就是熔断计数里说的「有一组通过」（01 第 8.3 节）；已经 `Ready` 的组反复回报的状态不算。
 
 `hosts.proxy_fail_streak` 是这台宿主机上连续被判为代理一侧问题的代理个数，有一组通过时清零；`hosts.proxy_swap_suspended` 是熔断标志，`resume-proxy-swap` 清掉它并把计数清零。
 
-**`proxy_history`**（只追加）：`proxy_id`、`at`、`from_state`、`to_state`、`tenant_id`、`reason`、`details`（jsonb，自检结果）。
+轮换只改 `Used`，在分配事务里一次重置，重置历史记为 `RoundReset`。重新启用时按最后一条停用历史的 `from_state` 恢复本轮已用标记。分配时清除旧自检。编辑连接参数也清除旧自检。修改连接参数、改状态或删除前锁住代理行，并检查未清除组的 `proxy_id`。已清除组的旧引用只作历史。若旧组引用的代理已经分配给其他组，旧组详情不再展示它，旧组的状态上报、换代理、清除或接管也不能更改它。删除代理时同一事务先删该代理的状态历史，审计记录保留。
+
+**`proxy_history`**（代理存续期间只追加）：`proxy_id`、`at`、`from_state`、`to_state`、`tenant_id`、`reason`、`details`（jsonb，自检结果）。
 
 ### 2.5 程序、事件、审计
 
@@ -661,3 +663,7 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-29：迁移 21 更新未定制的 Meridian 安装项，新增 `meridian_ports` 记录新建工作 VM 各端口最近受保护的代次。`tenants.meridian_ready_inc` 对已有 VM 留空，不回填。新建工作 VM 时启用保护，0 表示尚未首次就绪，正数是最近确认就绪的代次。实例密钥使用加密 secrets 表。
 
 2026-12-29 · 迁移 21 的 meridian_ca 单独保管加密签发密钥和公开根证书。受管入口就绪须有本代安装证明。
+
+2026-12-29：第 2.4 节补代理轮换、编辑和删除的事务边界。
+
+2026-12-29 · 补充同时上报相同出口和停用后恢复轮换标记的处理。

@@ -80,6 +80,19 @@ func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) (
 	case pstate == proxies.Assigned && ptenant != nil && *ptenant != id:
 		return nil, fmt.Errorf("%w: proxy %s is assigned to %s", ErrImportConflict, endpoint, *ptenant)
 	}
+	if pid != nil {
+		// A blocked tenant may still own a failed proxy. Recheck after
+		// acquiring the proxy lock so a concurrent import is visible.
+		var owner string
+		err = tx.QueryRow(ctx, `SELECT id FROM tenants
+			WHERE proxy_id = $1 AND purged_at IS NULL AND id <> $2 LIMIT 1`, *pid, id).Scan(&owner)
+		if err == nil {
+			return nil, fmt.Errorf("%w: proxy %s is in use by %s", ErrImportConflict, endpoint, owner)
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
 
 	t, err := Lock(ctx, tx, id)
 	switch {
@@ -95,13 +108,17 @@ func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) (
 	case err != nil:
 		return nil, err
 	default:
-		if t.ProxyID != nil && (pid == nil || *t.ProxyID != *pid) {
+		// A purged tenant's old proxy may already belong to a new tenant.
+		if t.PurgedAt == nil && t.ProxyID != nil && (pid == nil || *t.ProxyID != *pid) {
 			// The tenant moved to another proxy after the backup: the old
 			// one is no longer used; leave it for the operator to check.
-			if err := proxies.Release(ctx, tx, *t.ProxyID, proxies.Suspect, "takeover: the tenant uses another proxy", nil); err != nil {
+			changed, err := proxies.Release(ctx, tx, *t.ProxyID, t.ID, proxies.Suspect, "takeover: the tenant uses another proxy", nil)
+			if err != nil {
 				return nil, err
 			}
-			changes = append(changes, ProxyChange{Tenant: id, Proxy: fmt.Sprintf("#%d", *t.ProxyID), Change: "OldProxySuspect"})
+			if changed {
+				changes = append(changes, ProxyChange{Tenant: id, Proxy: fmt.Sprintf("#%d", *t.ProxyID), Change: "OldProxySuspect"})
+			}
 		}
 		if t.Slot != nil && (*t.Slot != spec.Slot || t.HostName() != host) {
 			if _, err := tx.Exec(ctx, `UPDATE slots SET tenant_id = NULL, released_at = now() WHERE host = $1 AND slot = $2 AND tenant_id = $3`,

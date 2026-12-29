@@ -93,7 +93,13 @@ export const importProxies = (text: string) =>
     raw: { body: text, type: text.trimStart().startsWith("[") ? "application/json" : "text/csv" },
   });
 
-export const setProxyState = (id: number, state: "Disabled" | "Free") => request<void>("PATCH", `/api/v1/proxies/${id}`, { body: { state } });
+export type ProxyPatch = JSONBody<"/api/v1/proxies/{id}", "patch">;
+export type ProxyCheck = JSONAnswer<"/api/v1/proxies/{id}/test", "post", 200>;
+
+export const editProxy = (id: number, body: ProxyPatch) =>
+  request<JSONAnswer<"/api/v1/proxies/{id}", "patch", 200>>("PATCH", `/api/v1/proxies/${id}`, { body });
+export const checkProxy = (id: number, mode: "test" | "quality") => request<ProxyCheck>("POST", `/api/v1/proxies/${id}/${mode}`);
+export const deleteProxy = (id: number, confirm: string) => request<void>("DELETE", `/api/v1/proxies/${id}?confirm=${e(confirm)}`);
 
 // ---------- system ----------
 
@@ -133,7 +139,7 @@ export const resetWork = (id: string, confirm: string, template?: string) =>
 export const rebuildGateway = (id: string, template?: string) =>
   request<{ generation: number }>("POST", `/api/v1/tenants/${e(id)}/actions/rebuild-gateway`, { body: template ? { template } : {} });
 
-/** "auto" takes the lowest Free proxy; the old one becomes Used. */
+/** "auto" takes the lowest Free proxy, starting a new round if necessary. */
 export const swapProxy = (id: string, proxy: "auto" | { id: number }) =>
   request<{ generation: number }>("PATCH", `/api/v1/tenants/${e(id)}`, { body: { proxy } });
 

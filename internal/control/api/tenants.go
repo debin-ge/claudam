@@ -51,6 +51,9 @@ func (s *Server) routesTenants() {
 	s.handle("POST /api/v1/proxies/import", s.importProxies)
 	s.handle("GET /api/v1/proxies", s.listProxies)
 	s.handle("PATCH /api/v1/proxies/{id}", s.patchProxy)
+	s.handle("DELETE /api/v1/proxies/{id}", s.deleteProxy)
+	s.handle("POST /api/v1/proxies/{id}/test", s.checkProxy(false))
+	s.handle("POST /api/v1/proxies/{id}/quality", s.checkProxy(true))
 	s.handle("POST /api/v1/hosts/{h}/actions/resume-proxy-swap", s.resumeProxySwap)
 }
 
@@ -243,8 +246,8 @@ func (s *Server) getTenant(w http.ResponseWriter, r *http.Request) error {
 			v["status"] = st
 		}
 	}
-	if t.ProxyID != nil {
-		if p, err := proxies.GetDB(ctx, s.DB, *t.ProxyID); err == nil {
+	if t.PurgedAt == nil && t.ProxyID != nil {
+		if p, err := proxies.GetDB(ctx, s.DB, *t.ProxyID); err == nil && p.BelongsTo(t.ID) {
 			v["proxy"] = proxyRef{ID: p.ID, Address: p.Address, Port: p.Port, State: p.State}
 		}
 	}
@@ -881,26 +884,67 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-type patchProxyReq struct {
-	State *string `json:"state" claudam:"optional"`
-	Note  *string `json:"note" claudam:"optional"`
+func proxyID(r *http.Request) (int64, error) {
+	Target(r, "Proxy", r.PathValue("id"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		return 0, pg.ErrNotFound
+	}
+	return id, nil
 }
 
 func (s *Server) patchProxy(w http.ResponseWriter, r *http.Request) error {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := proxyID(r)
 	if err != nil {
-		return Errorf(http.StatusNotFound, resources.CodeNotFound, "no proxy %s", r.PathValue("id"))
+		return err
 	}
-	Target(r, "Proxy", r.PathValue("id"))
-	var req patchProxyReq
+	var req proxies.Changes
+	if !utf8.Valid(Body(r)) {
+		return invalid("body", "expected UTF-8")
+	}
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
-	p, err := proxies.Patch(r.Context(), s.DB, id, req.State, req.Note)
+	if req.Note != nil && !validNote(*req.Note) {
+		return invalid("note", "note must be at most 200 characters without control characters")
+	}
+	p, err := proxies.Edit(r.Context(), s.DB, s.Keys.Master, id, req, s.Resolve)
 	if err != nil {
 		return err
 	}
 	return OK(w, p)
+}
+
+func (s *Server) checkProxy(quality bool) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := proxyID(r)
+		if err != nil {
+			return err
+		}
+		if err := DecodeJSON(r, &struct{}{}); err != nil {
+			return err
+		}
+		result, err := proxies.Check(r.Context(), s.DB, s.Keys.Master, id, quality)
+		if err != nil {
+			return err
+		}
+		return OK(w, result)
+	}
+}
+
+func (s *Server) deleteProxy(w http.ResponseWriter, r *http.Request) error {
+	id, err := proxyID(r)
+	if err != nil {
+		return err
+	}
+	if err := RequireConfirm(r.URL.Query().Get("confirm"), strconv.FormatInt(id, 10)); err != nil {
+		return err
+	}
+	if err := proxies.Delete(r.Context(), s.DB, id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (s *Server) resumeProxySwap(w http.ResponseWriter, r *http.Request) error {

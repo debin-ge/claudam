@@ -204,3 +204,54 @@ func TestImmutableSlot(t *testing.T) {
 		t.Fatalf("slot change: %v", err)
 	}
 }
+
+// Swapping, scheduling and purging share the same pool, including rows
+// marked Used before a controller restart.
+func TestProxyReuseAcrossTenants(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	e.AddHost("metal-a", 1, big)
+	ids := e.AddProxies(10, 3)
+	disabled := proxies.Disabled
+	if _, err := proxies.Patch(e.Ctx, e.DB, ids[2], &disabled, nil); err != nil {
+		t.Fatal(err)
+	}
+	first := ready(t, e)
+	if _, err := e.Tenants.Apply(e.Ctx, first, tenants.Patch{Proxy: &tenants.ProxyChoice{Auto: true}}); err != nil {
+		t.Fatal(err)
+	}
+	e.Deliver("metal-a")
+	if e.Proxy(ids[0]).State != proxies.Used || *e.Tenant(first).ProxyID != ids[1] {
+		t.Fatal("swap did not release the old proxy")
+	}
+	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "next-round", Count: 2})
+	if err != nil || r.Unschedulable != 1 {
+		t.Fatalf("capacity after swap: %v %+v", err, r)
+	}
+	second := r.Tenants[0].ID
+	if *e.Tenant(second).ProxyID != ids[0] || e.Proxy(ids[2]).State != proxies.Disabled {
+		t.Fatal("wrong proxy in the next round")
+	}
+	if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error { return tenants.Purge(e.Ctx, tx, "metal-a", second) }); err != nil {
+		t.Fatal(err)
+	}
+	if e.Proxy(ids[0]).State != proxies.Used || e.Proxy(ids[0]).InUse {
+		t.Fatal("purge did not release the proxy")
+	}
+	r, err = e.Sched.Provision(e.Ctx, scheduler.Request{Key: "after-purge", Count: 1})
+	if err != nil || r.Unschedulable != 0 || *e.Tenant(r.Tenants[0].ID).ProxyID != ids[0] {
+		t.Fatalf("purged proxy not reusable: %v %+v", err, r)
+	}
+}
+
+func TestProxyStalePurgeCannotReleaseNewAssignment(t *testing.T) {
+	e := setup(t)
+	id := ready(t, e)
+	pid := *e.Tenant(id).ProxyID
+	e.Exec(`UPDATE proxies SET tenant_id = 'other' WHERE id = $1`, pid)
+	if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error { return tenants.Purge(e.Ctx, tx, "metal-a", id) }); err != nil {
+		t.Fatal(err)
+	}
+	if e.Proxy(pid).State != proxies.Assigned {
+		t.Fatal("purge released another assignment")
+	}
+}

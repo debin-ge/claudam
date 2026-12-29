@@ -667,7 +667,7 @@ export function TenantTier2({ t }: { t: TenantDetail }) {
                   有保留期：工作 VM 关机，组进 <code>PendingDeletion</code>，到期才删，期间可以「取消删除」
                 </li>
                 <li className="font-medium text-danger-text">保留期填 0：马上删，网关、工作 VM 和上面的数据都删掉，不能撤销</li>
-                <li>接入点上这一组的账号撤掉；代理标为 Used，不再分给别的组；计入删除额度</li>
+                <li>接入点上这一组的账号撤掉；代理标为本轮已用，下一轮可复用；计入删除额度</li>
                 {t.phase === "PendingDeletion" && <li>已经在保留期里：这次的保留期从现在重新算，填 0 就是马上删</li>}
               </ul>
             )
@@ -1025,7 +1025,7 @@ function SwapProxy({ t, ops, gate }: { t: TenantDetail; ops: Ops; gate: Gate }) 
       gate={gate}
       label="换一个代理（出口 IP 会变）"
       verb="换代理"
-      hint="网络中断几十秒，出口 IP 会变；旧代理作废，以后不再分给任何组"
+      hint="网络中断几十秒，出口 IP 会变；旧代理在下一轮可复用"
       api="PATCH /api/v1/tenants/{id} · proxy"
       name={id}
       what="组编号"
@@ -1035,12 +1035,12 @@ function SwapProxy({ t, ops, gate }: { t: TenantDetail; ops: Ops; gate: Gate }) 
         setPick("auto");
         setNoneFree(false);
       }}
-      invalid={pick === "auto" && noneFree ? "代理池里没有空闲的代理，先导入" : null}
+      invalid={pick === "auto" && noneFree ? "代理池里没有空闲或可复用的代理" : null}
       consequences={
         <ul className="list-disc pl-5">
           <li>网络中断几十秒，出口 IP 会变</li>
           <li className="text-warning-text">
-            旧代理{t.proxy ? <> #{t.proxy.id}</> : null} 标为 Used，以后不能再分给任何组
+            旧代理{t.proxy ? <> #{t.proxy.id}</> : null} 标为本轮已用，下一轮可复用
           </li>
         </ul>
       }
@@ -1054,11 +1054,13 @@ function SwapProxy({ t, ops, gate }: { t: TenantDetail; ops: Ops; gate: Gate }) 
   );
 }
 
-/** The Free proxies, fetched only while the box that shows them is open. */
+/** Show the next round only when this one is exhausted. The server rechecks at assignment. */
 function ProxyPick({ value, onChange, onNoneFree }: { value: string; onChange: (v: string) => void; onNoneFree: (none: boolean) => void }) {
-  const free = useProxies("Free");
-  const rows = free.data ?? [];
-  const none = free.isSuccess && rows.length === 0;
+  const pool = useProxies("");
+  const available = (pool.data ?? []).filter((p) => !p.inUse && p.state === "Free");
+  const nextRound = pool.isSuccess && available.length === 0;
+  const rows = nextRound ? pool.data.filter((p) => !p.inUse && p.state === "Used") : available;
+  const none = pool.isSuccess && rows.length === 0;
   useEffect(() => onNoneFree(none), [none, onNoneFree]);
   return (
     <ChooseField
@@ -1066,10 +1068,10 @@ function ProxyPick({ value, onChange, onNoneFree }: { value: string; onChange: (
       value={value}
       onValueChange={onChange}
       items={[
-        { value: "auto", label: "自动：编号最小的空闲代理" },
+        { value: "auto", label: nextRound ? "自动开启下一轮，取编号最小的可复用代理" : "自动：编号最小的空闲代理" },
         ...rows.map((p) => ({ value: String(p.id), label: <span className="font-mono">{`#${p.id} ${p.address}:${p.port}`}</span> })),
       ]}
-      hint={`空闲 ${free.isSuccess ? rows.length : "…"} 个`}
+      hint={nextRound ? `本轮已用完，下一轮可复用 ${rows.length} 个` : `空闲 ${pool.isSuccess ? rows.length : "…"} 个`}
     />
   );
 }

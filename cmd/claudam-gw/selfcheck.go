@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 	"time"
 
 	"claudam/internal/guest/gwapi"
+	"claudam/internal/socks5"
 )
 
 // Targets are the self-check's probe targets (04 §6.5). They are part of
@@ -33,7 +32,7 @@ func DefaultTargets() Targets {
 	return Targets{
 		DirectBlocked: "1.1.1.1:443",
 		TCP:           [2]string{"1.1.1.1:443", "8.8.8.8:443"},
-		EgressIP:      [2]string{"https://1.1.1.1/cdn-cgi/trace", "https://checkip.amazonaws.com/"},
+		EgressIP:      socks5.EgressTargets(),
 		UDP:           [2]string{"1.1.1.1:53", "8.8.8.8:53"},
 		DNSNames:      [2]string{"example.com", "www.gstatic.com"},
 		DNSServer:     net.JoinHostPort("127.0.0.1", strconv.Itoa(gwapi.PortDNS)),
@@ -211,10 +210,10 @@ func checkRound(ctx context.Context, e *env, cfg gwConfig, timeout time.Duration
 		c.DirectBlocked.OK = true
 	}
 
-	proxy := &socksClient{proxy: cfg.proxy, user: cfg.user, pass: cfg.pass, timeout: timeout}
+	proxy := socks5.New(cfg.proxy, cfg.user, cfg.pass, timeout)
 	// proxyHandshake: greeting and authentication only.
 	hsStart := time.Now()
-	hsConn, hsErr := proxy.handshake(ctx)
+	hsConn, hsErr := proxy.Handshake(ctx)
 	if hsErr == nil {
 		hsConn.Close()
 		c.ProxyHandshake = gwapi.Check{OK: true, Ms: time.Since(hsStart).Milliseconds()}
@@ -231,7 +230,7 @@ func checkRound(ctx context.Context, e *env, cfg gwConfig, timeout time.Duration
 	c.TCP.Targets = make([]gwapi.Target, 2)
 	for i, tg := range t.TCP {
 		s := time.Now()
-		conn, err := proxy.connect(ctx, tg)
+		conn, err := proxy.Connect(ctx, tg)
 		if err == nil {
 			conn.Close()
 			c.TCP.Targets[i] = gwapi.Target{Target: tg, OK: true, Ms: time.Since(s).Milliseconds()}
@@ -246,10 +245,10 @@ func checkRound(ctx context.Context, e *env, cfg gwConfig, timeout time.Duration
 		return r
 	}
 	// egressIP through the local self inbound (the real outbound path).
-	self := &socksClient{proxy: t.SelfProxy, timeout: timeout}
+	self := socks5.New(t.SelfProxy, "", "", timeout)
 	c.EgressIP.Targets = make([]gwapi.Target, 2)
 	for i, u := range t.EgressIP {
-		ip, err := fetchIP(ctx, self, u, timeout)
+		ip, err := self.FetchIP(ctx, u)
 		if err == nil {
 			c.EgressIP.Targets[i] = gwapi.Target{Target: u, OK: true, IP: ip}
 		} else {
@@ -280,16 +279,6 @@ func notRun(c *gwapi.Checks, t Targets, tcp bool, why string) {
 		{Name: t.DNSNames[1], Answers: []string{}, Error: why}}}
 }
 
-// until is now plus d, or ctx's deadline when that comes first: no wait
-// outlasts the self-check's budget.
-func until(ctx context.Context, d time.Duration) time.Time {
-	t := time.Now().Add(d)
-	if dl, ok := ctx.Deadline(); ok && dl.Before(t) {
-		return dl
-	}
-	return t
-}
-
 // verdict is the ordered table of 04 §6.5 for one round.
 func verdict(c *gwapi.Checks, hsErr error, udpDetail string) (string, string) {
 	both := func(ts []gwapi.Target) (all, none bool) {
@@ -303,9 +292,9 @@ func verdict(c *gwapi.Checks, hsErr error, udpDetail string) (string, string) {
 		return gwapi.VerdictLocalFault, gwapi.DetailNoGateway
 	case !c.DirectBlocked.OK:
 		return gwapi.VerdictLocalFault, gwapi.DetailDirectNotBlocked
-	case hsErr != nil && socksKind(hsErr) == socksConnect:
+	case hsErr != nil && socks5.Kind(hsErr) == socks5.Dial:
 		return gwapi.VerdictProxyUnreachable, gwapi.DetailConnectFailed
-	case hsErr != nil && socksKind(hsErr) == socksAuth:
+	case hsErr != nil && socks5.Kind(hsErr) == socks5.Auth:
 		return gwapi.VerdictProxyAuthFailed, ""
 	case hsErr != nil:
 		return gwapi.VerdictInconclusive, "proxyHandshake"
@@ -337,12 +326,12 @@ func verdict(c *gwapi.Checks, hsErr error, udpDetail string) (string, string) {
 
 // checkUDP fills the udpRelay check and returns a ProxyNoUDP detail when
 // the relay is refused, sits on another IP, or answers neither target.
-func checkUDP(ctx context.Context, cfg gwConfig, proxy *socksClient, t Targets, timeout time.Duration, out *gwapi.UDPCheck) string {
+func checkUDP(ctx context.Context, cfg gwConfig, proxy *socks5.Client, t Targets, timeout time.Duration, out *gwapi.UDPCheck) string {
 	out.Targets = []gwapi.Target{{Target: t.UDP[0]}, {Target: t.UDP[1]}}
-	ctrl, relay, err := proxy.udpAssociate(ctx)
+	ctrl, relay, err := proxy.UDPAssociate(ctx)
 	if err != nil {
 		out.Error = scrubError(cfg, err)
-		if socksKind(err) == socksReply {
+		if socks5.Kind(err) == socks5.Reply {
 			return gwapi.DetailRefused
 		}
 		return "" // the handshake verdict covers connect/auth failures
@@ -366,7 +355,7 @@ func checkUDP(ctx context.Context, cfg gwConfig, proxy *socksClient, t Targets, 
 	defer uc.Close()
 	for i, tg := range t.UDP {
 		q, id, _ := dnsQuery("example.com", typeA)
-		pkt, err := udpPacket(tg, q)
+		pkt, err := socks5.UDPPacket(tg, q)
 		if err != nil {
 			out.Targets[i].Error = err.Error()
 			continue
@@ -374,7 +363,7 @@ func checkUDP(ctx context.Context, cfg gwConfig, proxy *socksClient, t Targets, 
 		s := time.Now()
 		ok := false
 		for attempt := 0; attempt < 2 && !ok; attempt++ {
-			_ = uc.SetDeadline(until(ctx, timeout/2))
+			_ = uc.SetDeadline(socks5.Deadline(ctx, timeout/2))
 			if _, err := uc.Write(pkt); err != nil {
 				break
 			}
@@ -384,7 +373,7 @@ func checkUDP(ctx context.Context, cfg gwConfig, proxy *socksClient, t Targets, 
 				if err != nil {
 					break
 				}
-				p, err := udpPayload(buf[:n])
+				p, err := socks5.UDPPayload(buf[:n])
 				if err != nil {
 					continue
 				}
@@ -450,7 +439,7 @@ func lookup(ctx context.Context, server, name string, qtype uint16, timeout time
 	defer conn.Close()
 	var lastErr error = errors.New("no reply")
 	for attempt := 0; attempt < 2; attempt++ {
-		_ = conn.SetDeadline(until(ctx, timeout/2))
+		_ = conn.SetDeadline(socks5.Deadline(ctx, timeout/2))
 		if _, err := conn.Write(q); err != nil {
 			return dnsAnswer{}, err
 		}
@@ -463,48 +452,6 @@ func lookup(ctx context.Context, server, name string, qtype uint16, timeout time
 		return dnsParse(buf[:n], id, qtype)
 	}
 	return dnsAnswer{}, lastErr
-}
-
-// fetchIP GETs a URL through a SOCKS5 proxy and reads an IPv4 address
-// from it: an "ip=" line (cdn-cgi/trace) or the whole body (checkip).
-func fetchIP(ctx context.Context, via *socksClient, url string, timeout time.Duration) (string, error) {
-	tr := &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return via.connect(ctx, addr)
-		},
-		TLSHandshakeTimeout: timeout,
-		DisableKeepAlives:   true,
-	}
-	defer tr.CloseIdleConnections()
-	cl := &http.Client{Transport: tr, Timeout: timeout}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := cl.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		return "", err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	for _, l := range strings.Split(string(body), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "ip="); ok {
-			if a, err := netip.ParseAddr(v); err == nil && a.Is4() {
-				return a.String(), nil
-			}
-		}
-	}
-	if a, err := netip.ParseAddr(strings.TrimSpace(string(body))); err == nil && a.Is4() {
-		return a.String(), nil
-	}
-	return "", errors.New("no IPv4 address in the reply")
 }
 
 func scrubError(cfg gwConfig, err error) string {

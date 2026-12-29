@@ -11,6 +11,7 @@ import { Code, Dot, Fields, Loaded, None, PageHeader, Phase, Section, Time, type
 import { Badge } from "../components/ui/badge";
 import { Card } from "../components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { proxyCapacity } from "../lib/proxies";
 import { ago, olderThanADay } from "../lib/time";
 import { cn } from "../lib/utils";
 import { BackupNow } from "./BackupNow";
@@ -61,7 +62,7 @@ function Stat({ label, value, note, tone, to }: { label: string; value: ReactNod
 
 function Stats({ s }: { s: Status }) {
   const total = s.tenants?.attentionTotal ?? (s.tenants?.attention ?? []).length;
-  const free = s.proxies?.byState?.Free ?? 0;
+  const { free, used } = proxyCapacity(s.proxies);
   const lastOk = s.backup?.lastOkAt ?? null;
   const unseen = useUnseenCritical();
   const all = unseen.data?.items ?? [];
@@ -76,7 +77,13 @@ function Stats({ s }: { s: Status }) {
         note={all.length > 0 ? "看过之后在事件页标为已看" : "都看过了"}
         to="/events?level=Critical&acknowledged=false"
       />
-      <Stat label="空闲的代理" value={free} tone={free === 0 ? "bad" : "good"} note={free === 0 ? "一个都没有：新开的组和换代理会调度不上" : "新开的组和换代理从这里分"} to="/proxies?state=Free" />
+      <Stat
+        label="空闲的代理"
+        value={free}
+        tone={free + used === 0 ? "bad" : "good"}
+        note={free > 0 ? "新开的组和换代理从这里分" : used > 0 ? `下一次分配自动换轮，可复用 ${used} 个` : "没有可分配的代理"}
+        to={free === 0 && used > 0 ? "/proxies?state=Used" : "/proxies?state=Free"}
+      />
       <Stat
         label="上次备份成功"
         value={lastOk ? ago(lastOk) : "没有过"}
@@ -103,6 +110,7 @@ function PendingRequests({ n }: { n: number }) {
 }
 
 function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
+  const { free, used } = proxyCapacity(s.proxies);
   const attention = s.tenants?.attention ?? [];
   const total = s.tenants?.attentionTotal ?? attention.length;
   const held = s.held ?? [];
@@ -186,10 +194,10 @@ function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
         </Section>
         <Section title="代理池" description="各状态有几个代理；点一下看那些代理">
           <Counts counts={s.proxies?.byState} order={meta?.proxyStates} kind="state" link={(p) => `/proxies?state=${encodeURIComponent(p)}`} />
-          {(s.proxies?.byState?.Free ?? 0) === 0 && (
+          {free + used === 0 && (
             <p className="flex items-center gap-1.5 text-sm text-warning-text">
               <AlertTriangleIcon className="size-4 shrink-0" />
-              没有空闲的代理：新开的组和换代理都会调度不上
+              没有空闲或可复用的代理，暂时无法开组或换代理
             </p>
           )}
         </Section>

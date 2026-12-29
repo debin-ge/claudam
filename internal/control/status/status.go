@@ -270,7 +270,9 @@ func (d *Deriver) input(ctx context.Context, tx pgx.Tx, t tenants.Tenant) (Input
 		if err != nil {
 			return in, spec, err
 		}
-		in.CurrentProxy = p.Endpoint()
+		if p.BelongsTo(t.ID) {
+			in.CurrentProxy = p.Endpoint()
+		}
 	}
 	var obs int64
 	var phase string

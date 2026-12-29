@@ -70,7 +70,7 @@ func SwapProxy(ctx context.Context, tx pgx.Tx, v *vault.Vault, t *Tenant, spec *
 		return np, err
 	}
 	if t.ProxyID != nil {
-		if err := proxies.Release(ctx, tx, *t.ProxyID, releaseAs, reason, details); err != nil {
+		if _, err := proxies.Release(ctx, tx, *t.ProxyID, t.ID, releaseAs, reason, details); err != nil {
 			return np, err
 		}
 	}
@@ -551,7 +551,7 @@ func Purge(ctx context.Context, tx pgx.Tx, host, id string) error {
 		}
 	}
 	if t.ProxyID != nil {
-		if err := proxies.Release(ctx, tx, *t.ProxyID, proxies.Used, "TenantPurged", nil); err != nil {
+		if _, err := proxies.Release(ctx, tx, *t.ProxyID, t.ID, proxies.Used, "TenantPurged", nil); err != nil {
 			return err
 		}
 	}

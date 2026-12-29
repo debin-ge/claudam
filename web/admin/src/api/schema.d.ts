@@ -91,6 +91,10 @@ export interface paths {
                                 byState?: {
                                     [key: string]: number;
                                 };
+                                /** @description Unoccupied Free proxies available in this round */
+                                available?: number;
+                                /** @description Unoccupied Used proxies eligible for the next round */
+                                reusable?: number;
                             };
                             /** @description Resources a takeover held back (03 §3.7) */
                             held?: {
@@ -3371,22 +3375,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
-                            proxies?: {
-                                id?: number;
-                                address?: string;
-                                port?: number;
-                                username?: string;
-                                /** @description The domain name it was imported with */
-                                originalHost?: string | null;
-                                state?: string;
-                                /** @description The self-check's error class and the like; may be empty */
-                                stateReason?: string;
-                                tenantId?: string | null;
-                                egressIP?: string | null;
-                                /** Format: date-time */
-                                lastCheckedAt?: string | null;
-                                note?: string;
-                            }[];
+                            proxies?: components["schemas"]["Proxy"][];
                         };
                     };
                 };
@@ -3410,10 +3399,39 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete an unused proxy and its history */
+        delete: {
+            parameters: {
+                query: {
+                    /** @description The proxy id */
+                    confirm: string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+                409: components["responses"]["Error"];
+            };
+        };
         options?: never;
         head?: never;
-        /** Disable or free a proxy */
+        /**
+         * Edit, disable or free a proxy
+         * @description Only the note may change while in use. A new address or port requires a password. Other changes may omit it to keep the stored password.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -3427,25 +3445,114 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description Disabled: not while Assigned. Free: only from Suspect, Bad, Duplicate or Disabled
+                         * @description Only when unoccupied. Free restores Suspect, Bad or Duplicate to the pool. Re-enabling a Disabled proxy restores Used if it was disabled while Used, otherwise Free.
                          * @enum {string}
                          */
                         state?: "Disabled" | "Free";
+                        /** @description Public IPv4 or a name resolved once */
+                        address?: string;
+                        port?: number;
+                        username?: string;
+                        password?: string;
                         note?: string;
                     };
                 };
             };
             responses: {
-                /** @description The proxy */
+                /** @description Updated proxy */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Proxy"];
+                    };
                 };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
                 409: components["responses"]["Error"];
             };
         };
+        trace?: never;
+    };
+    "/api/v1/proxies/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test the saved SOCKS5 connection and authentication */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Operator check only. Does not change proxy or tenant state. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProxyCheck"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/proxies/{id}/quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check authentication, latency and exit IPv4 using two fixed HTTPS targets */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Operator check only. Does not change proxy or tenant state. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProxyCheck"];
+                    };
+                };
+                400: components["responses"]["Error"];
+                404: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/proxies/{id}/history": {
@@ -3913,7 +4020,7 @@ export interface paths {
         head?: never;
         /**
          * Change proxy, power, limits, install items, note
-         * @description Refused (409 Conflict) for Unschedulable tenants and from PendingDeletion on. The note lives in the control plane only: a body with only note adds no generation, sends nothing and is taken while the host's writes are stopped; with other fields it is set in the same transaction. proxy null counts as absent. 409 for a purged tenant. Checks run in this order: 404 for an unknown tenant, 400 for the body, then the tenant's and host's state. A proxy change marks the old proxy Used; "auto" takes the lowest Free proxy (409 when the pool has none). software is the way out for a tenant that does not get through installing: it replaces the tenant's list and copies the items' current content into the declaration, the same list again included; an empty list removes them. It is used only while the install step is not done yet; a reset-work takes all items again. Unknown names (listed in details.unknown), repeats, a list over the limits of 02 §4.3 or an item (details.item) without the ones it requires in front of it (details.requires) are 400 SchemaInvalidValue; a non-empty list on a host whose agent is below schema revision 3 is 409 Conflict with details.reason AgentTooOld. An item that asks for a port is treated as by reset-work.
+         * @description Refused (409 Conflict) for Unschedulable tenants and from PendingDeletion on. The note lives in the control plane only: a body with only note adds no generation, sends nothing and is taken while the host's writes are stopped; with other fields it is set in the same transaction. proxy null counts as absent. 409 for a purged tenant. Checks run in this order: 404 for an unknown tenant, 400 for the body, then the tenant's and host's state. A proxy change marks the old proxy Used. When there are no Free proxies, released Used proxies become Free for a new round before either automatic or explicit selection. "auto" takes the lowest Free proxy (409 if none). software is the way out for a tenant that does not get through installing: it replaces the tenant's list and copies the items' current content into the declaration, the same list again included; an empty list removes them. It is used only while the install step is not done yet; a reset-work takes all items again. Unknown names (listed in details.unknown), repeats, a list over the limits of 02 §4.3 or an item (details.item) without the ones it requires in front of it (details.requires) are 400 SchemaInvalidValue; a non-empty list on a host whose agent is below schema revision 3 is 409 Conflict with details.reason AgentTooOld. An item that asks for a port is treated as by reset-work.
          */
         patch: {
             parameters: {
@@ -4784,6 +4891,40 @@ export interface components {
             expiresAt?: string;
             /** Format: date-time */
             finishedAt?: string | null;
+        };
+        Proxy: {
+            id?: number;
+            address?: string;
+            port?: number;
+            username?: string;
+            /** @description The domain name it was imported with */
+            originalHost?: string | null;
+            state?: string;
+            /** @description Assigned or still referenced by a live tenant */
+            inUse?: boolean;
+            /** @description The self-check's error class and the like; may be empty */
+            stateReason?: string;
+            tenantId?: string | null;
+            egressIP?: string | null;
+            /** Format: date-time */
+            lastCheckedAt?: string | null;
+            note?: string;
+        };
+        ProxyCheck: {
+            ok: boolean;
+            /** @description TCP connection plus SOCKS5 authentication in milliseconds */
+            handshakeMs: number;
+            /** @enum {string} */
+            reason?: "ProxyUnreachable" | "ProxyAuthFailed" | "Inconclusive";
+            /** @description Public IPv4 returned by both targets */
+            egressIP?: string;
+            /** @description Only for a quality check after a successful handshake */
+            targets?: {
+                target: string;
+                ms: number;
+                /** @description Absent on failure */
+                egressIP?: string;
+            }[];
         };
         ProxyHistoryEntry: {
             id?: number;

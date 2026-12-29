@@ -101,3 +101,42 @@ func TestImportTenant(t *testing.T) {
 		t.Fatalf("not in pool: %v %+v", err, ch)
 	}
 }
+
+// Importing a previously purged tenant must not release another tenant's
+// assignment, even if the old database row still has its previous proxy ID.
+func TestTakeoverAfterProxyReuse(t *testing.T) {
+	e := setup(t)
+	id := ready(t, e)
+	old := e.Tenant(id)
+	current := e.Proxy(*old.ProxyID)
+	next := e.Proxy(e.AddProxies(70, 1)[0])
+	spec := specWith(t, e, id, *old.Slot, next.Address, next.Port)
+	if err := e.DB.Tx(e.Ctx, func(tx pgx.Tx) error { return tenants.Purge(e.Ctx, tx, "metal-a", id) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importIn(e, "other", specWith(t, e, id, 200, current.Address, current.Port)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := importIn(e, id, spec); err != nil {
+		t.Fatal(err)
+	}
+	if p := e.Proxy(current.ID); p.State != proxies.Assigned || p.TenantID == nil || *p.TenantID != "other" {
+		t.Fatal("takeover disturbed a recycled proxy")
+	}
+}
+
+func TestTakeoverCannotStealLiveProxy(t *testing.T) {
+	e := setup(t)
+	id := ready(t, e)
+	original := e.Proxy(*e.Tenant(id).ProxyID)
+	spec := specWith(t, e, id, 200, original.Address, original.Port)
+	for _, state := range []string{proxies.Suspect, proxies.Bad, proxies.Duplicate, proxies.Free} {
+		e.Exec(`UPDATE proxies SET state = $1 WHERE id = $2`, state, original.ID)
+		if _, err := importIn(e, "other", spec); !errors.Is(err, tenants.ErrImportConflict) {
+			t.Fatalf("%s: takeover should refuse a live reference, got %v", state, err)
+		}
+	}
+	if e.Count(`SELECT count(*) FROM tenants WHERE proxy_id = $1`, original.ID) != 1 {
+		t.Fatal("more than one tenant on the same proxy")
+	}
+}

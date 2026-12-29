@@ -15,6 +15,7 @@ import { Button } from "../components/ui/button";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { Textarea } from "../components/ui/textarea";
+import { proxyCapacity } from "../lib/proxies";
 import { REASON_MAX, requestStates, textProblem } from "../lib/portal";
 
 const pending: RequestFilter = { state: "Pending" };
@@ -70,11 +71,11 @@ function Room() {
   const s = useStatus().data;
   if (!s) return <>正在取还能放几组…</>;
   const fit = (s.hosts ?? []).filter((h) => h.schedulable).reduce((n, h) => n + (h.capacity?.tenantsFit ?? 0), 0);
-  const free = s.proxies?.byState?.Free ?? 0;
+  const { free, used } = proxyCapacity(s.proxies);
   return (
-    <span className={fit === 0 || free === 0 ? "text-warning-text" : undefined} data-testid="room">
-      现在还能放 {fit} 组，空闲的代理还有 {free} 个
-      {fit === 0 || free === 0 ? "：现在批准，会先排着，等有了位置和代理才开通；用户看到的是「排队中」" : ""}
+    <span className={fit === 0 || free + used === 0 ? "text-warning-text" : undefined} data-testid="room">
+      现在还能放 {fit} 组，空闲的代理还有 {free} 个{used > 0 && `，下一轮可复用 ${used} 个`}
+      {fit === 0 || free + used === 0 ? "：现在批准，会先排着，等有了位置和代理才开通；用户看到的是「排队中」" : ""}
     </span>
   );
 }

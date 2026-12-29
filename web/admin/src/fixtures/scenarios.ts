@@ -52,7 +52,6 @@ const reads: Record<string, Reply | Reply[]> = {
   "GET /api/v1/hosts/no-such-host": err(404, "NotFound", "no host no-such-host"),
   "GET /api/v1/templates": ok(templates),
   "GET /api/v1/proxies": ok(proxies),
-  // The proxy swap lists the Free ones.
   "GET /api/v1/proxies?state=Free&limit=1000": ok({ proxies: (proxies.proxies ?? []).filter((p) => p.state === "Free") }),
   "GET /api/v1/events": ok(events),
   // Two pages of Info events, for paging back.
@@ -111,6 +110,16 @@ export const scenarios = {
       ...reads,
       "GET /api/v1/tenants/aB3xQ9/credentials": err(403, "Forbidden", "not open to sessions", { reason: "ReadScope" }),
       "GET /api/v1/tenants/aB3xQ9/credentials/access-key?confirm=aB3xQ9": err(403, "Forbidden", "not open to sessions", { reason: "ReadScope" }),
+    },
+  },
+  proxyRound: {
+    title: "代理本轮用完，下一次分配可复用",
+    routes: {
+      ...operateReads,
+      ...tier1,
+      // A legacy Free row with a live reference must not block the next round.
+      "GET /api/v1/proxies": ok({ proxies: proxies.proxies?.map((p) => p.state === "Free" ? { ...p, inUse: true, tenantId: "uNsCh1" } : p) }),
+      "GET /api/v1/status": ok({ ...status, proxies: { byState: status.proxies?.byState, available: 0, reusable: 1 } }),
     },
   },
   followUp: {
@@ -194,7 +203,7 @@ export const scenarios = {
       ...operateReads,
       ...tier1,
       "GET /api/v1/system/registration": ok({ open: true, pilotEnabled: false }),
-      "GET /api/v1/status": ok({ ...status, proxies: { byState: { ...status.proxies?.byState, Free: 0 } } }),
+      "GET /api/v1/status": ok({ ...status, proxies: { byState: { ...status.proxies?.byState, Free: 0, Used: 0 } } }),
       "PUT /api/v1/system/registration": ok({ open: false, pilotEnabled: false }),
     },
   },

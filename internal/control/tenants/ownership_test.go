@@ -400,7 +400,7 @@ func TestHandoverDestroyed(t *testing.T) {
 	// One that never had a host is gone at once.
 	e.AddUser("d", 1)
 	e.AddUser("f", 1)
-	e.Exec(`UPDATE proxies SET state = 'Bad' WHERE state = 'Free'`)
+	e.Exec(`UPDATE proxies SET state = 'Bad' WHERE state IN ('Free', 'Used')`)
 	r, err := e.Sched.Provision(e.Ctx, scheduler.Request{Key: "k2", Count: 1})
 	if err != nil || r.Unschedulable != 1 {
 		t.Fatalf("%v %+v", err, r)

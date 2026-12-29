@@ -43,8 +43,18 @@ export const tier1: Record<string, Reply | Reply[]> = {
   "POST /api/v1/templates": { status: 201, body: { host: "metal-test01", name: "gw-2027.1.1", generation: 1, spec: {} } },
   "POST /api/v1/templates/work-2027-01/actions/retry?host=metal-test01": ok(actionRef),
   "POST /api/v1/proxies/import": ok({ imported: 2, skipped: [{ line: 3, reason: "Duplicate" }] }),
+  "POST /api/v1/proxies/100/test": ok({ ok: true, handshakeMs: 48 }),
+  "POST /api/v1/proxies/103/test": ok({ ok: false, handshakeMs: 63, reason: "ProxyAuthFailed" }),
+  "POST /api/v1/proxies/100/quality": ok({
+    ok: true, handshakeMs: 50, egressIP: "198.51.100.201",
+    targets: [
+      { target: "https://one.example.net/", ms: 130, egressIP: "198.51.100.201" },
+      { target: "https://two.example.net/", ms: 155, egressIP: "198.51.100.201" },
+    ],
+  }),
   "PATCH /api/v1/proxies/100": ok({ id: 100, state: "Disabled" }),
   "PATCH /api/v1/proxies/103": ok({ id: 103, state: "Free" }),
+  "PATCH /api/v1/proxies/106": ok({ id: 106, state: "Used" }),
   ...second.tier1,
   ...portalTier1,
   "PUT /api/v1/software": ok({ items: orderedSoftware }),
@@ -58,6 +68,7 @@ export const tier1: Record<string, Reply | Reply[]> = {
  * that one route themselves.
  */
 export const tier2: Record<string, Reply | Reply[]> = {
+  "DELETE /api/v1/proxies/100?confirm=100": { status: 204 },
   // The login key (08 rule 5.18). Reading the private key is not here either.
   "POST /api/v1/tenants/aB3xQ9/actions/generate-access-key": ok({
     access: { ...readyWithKey.access, state: "Pending", key: { ...readyWithKey.access!.key, fingerprint: "SHA256:regeneratedExample" } },

@@ -257,7 +257,7 @@ POST /v1/agent/release/confirm           → Running
 |---|---|
 | 代际号 | 第几次接管 n = max(密钥目录, 数据库, agent 报过的) 的接管次数 + 1，新值 = n × 2^32 + r，r 是这次随机取的 1 到 2^31−1。旧的小于 2^32 的值整个算作接管次数（比如 5 的下一次是 6 × 2^32 + r）。「agent 报过的」是 agent 以 `StaleController` 拒绝时在 `details.epoch` 里给的值，控制面记进 `instance.agent_epoch`，所以被另一个实例压过之后，再接管一次就够，不用连试几次；被拒时不会自动再接管，压不压过去由你决定。给人看的写法是「n-r 的 8 位十六进制」，比如 `6-1a2b3c4d`；小于 2^32 的旧值照原样写（`5`）；接口和事件里在 `epoch` 旁边带 `epochLabel`。先写密钥目录的 `instance.json`，再在一个事务里改数据库的代际号、把只读原因改成「接管进行中」、给每台已接入的宿主机挂上「接管待处理」的写入阻断 |
 | 每台宿主机 | 拿到清单后先清墓碑：墓碑对应、数据库里还没记清除的资源记为已清除；所有已记清除、还没释放的组（包括只读期间同步会话按墓碑记下的）释放号位和代理。这一步可重复，做完再导入，所以备份之后删掉的组让出的号位，可以给备份之后开的组用。然后在一个事务里做完：agent 版本更高（或数据库没有，或版本相同摘要不同）的资源，`GET` 回来核对摘要后原样写入，记为已送达；版本相同摘要相同的记为已送达；数据库版本更高的照常重发；数据库有而 agent 没有、又没有墓碑的，标记暂不下发；`Tenant` 的墓碑名登记进编号表，以后不再发出；agent 有而数据库没有的密钥版本，在数据库里占住版本号（标为已清除，不含内容），以后新版本从更大的号开始。然后从状态序号 0 拉一遍全部状态，清掉这台的写入阻断 |
-| 导回的 `Tenant` | 按 `spec` 补齐控制面的记录：编号登记、号位、`tenants` 行（没有的新建，阶段先记 `Declared`，原因 `ImportedByTakeover`，之后按状态推导）、代理（按 `spec` 里的地址和端口在代理池里找，改为 `Assigned` 给这一组；原来记在这一组名下、现在不用了的代理改为 `Suspect`，等你检查）。号位被数据库里另一组占着、或代理被另一组占着的，这一组不导入，列为冲突。工作 VM 的密码明文和平台私钥不在 agent 上，导回的组没有这两样。开放的服务端口按 `spec` 里的列表补回 `tenants.service_ports`：库里已有同一个端口的那一项照旧；没有的按缺省补（`protocol` 为 `http`，`plainHttp` 为假，备注空），这三样不在 agent 上；`spec` 里没有的端口从列里去掉（M13） |
+| 导回的 `Tenant` | 按 `spec` 补齐控制面的记录：编号登记、号位、`tenants` 行（没有的新建，阶段先记 `Declared`，原因 `ImportedByTakeover`，之后按状态推导）、代理（按 `spec` 里的地址和端口在代理池里找，改为 `Assigned` 给这一组；原来记在这一组名下、现在不用了的代理改为 `Suspect`，等你检查）。号位被数据库里另一组占着、或代理被另一组占着的，这一组不导入，列为冲突。即使代理标为故障或待复核，也要检查其他未清除组的引用。工作 VM 的密码明文和平台私钥不在 agent 上，导回的组没有这两样。开放的服务端口按 `spec` 里的列表补回 `tenants.service_ports`：库里已有同一个端口的那一项照旧；没有的按缺省补（`protocol` 为 `http`，`plainHttp` 为假，备注空），这三样不在 agent 上；`spec` 里没有的端口从列里去掉（M13） |
 | 导回的 `AccessPoint` | `hosts.ap_next_seq` 推到它的序号之后，agent 上 `AccessPoint` 的墓碑也一样，名字不再用。各账号里的租户公钥和工作 VM 主机公钥（连同代次）补回 `tenants` 里为空或代次更旧的那几列，免得下一次重算把备份之后登记的账号撤掉；公钥的注释不在 agent 上，补不回。补回的租户公钥来源记 `registered`：agent 上没有私钥，库里这一列原来为空，也就没有存着的登录私钥 |
 | 离线的宿主机 | 写入阻断「接管待处理」一直挂着，这台不下发；它连上时同步器先做这一步再对账 |
 | 恢复写入 | 所有宿主机都试过一遍后清掉全局只读，离线的宿主机仍各自阻断 |
@@ -290,7 +290,7 @@ POST /v1/agent/release/confirm           → Running
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/v1/status` | `{controller: {id, epoch, epochLabel, readOnly, version}, hosts: [{name, phase, connection, cordoned, schedulable, agentVersion, firewall, accessPoint: {phase, externalCheck: {result, failed: [编号…]}|null, accounts: {active, pending, failed, inactive}}|null}], tenants: {byPhase: {...}, attention: [{id, phase, reason}]}（`attention` 另列出 `status.waiting.overdue` 为真的组，`reason` 是 `waiting.message`）, proxies: {byState: {...}}, events: {criticalSince: […最近的严重事件]}, backup: {lastAt, lastResult, remote: {configured, lastAt, lastResult, lastObject}}, held: [{host, kind, name, generation, reason}]}` |
+| `GET /api/v1/status` | `{controller: {id, epoch, epochLabel, readOnly, version}, hosts: [{name, phase, connection, cordoned, schedulable, agentVersion, firewall, accessPoint: {phase, externalCheck: {result, failed: [编号…]}|null, accounts: {active, pending, failed, inactive}}|null}], tenants: {byPhase: {...}, attention: [{id, phase, reason}]}（`attention` 另列出 `status.waiting.overdue` 为真的组，`reason` 是 `waiting.message`）, proxies: {byState: {...}, available, reusable}, events: {criticalSince: […最近的严重事件]}, backup: {lastAt, lastResult, remote: {configured, lastAt, lastResult, lastObject}}, held: [{host, kind, name, generation, reason}]}` |
 | `GET /api/v1/events?after=&level=&host=&resource=` | 事件，含控制面自己的。按编号从小到大，`after` 是上一页的 `lastId`：编号是控制面收到的顺序，用来取「新到的」。M9 加按时间倒着翻页和几个筛选参数，见第 4.9 节 |
 | `GET /api/v1/actions/{id}` | 动作记录（控制面的副本，含 `Lost`） |
 | `POST /api/v1/system/backup` | 立即备份；返回文件路径、校验值、大小，加 `remote`：这一份的上传结果 `{object, result}`，没配置上传时为 `null` |
@@ -346,10 +346,15 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 
 | 接口 | 请求 | 说明 |
 |---|---|---|
-| `POST /api/v1/proxies/import` | `text/csv`：每行 `地址,端口,账号,密码`；或 JSON 数组 | 地址必须是公网 IPv4。是域名的，解析一次并固定，原域名记在备注里。账号、密码必须是合法的 UTF-8（经 JSON 送到网关，不合法的字节会被悄悄换掉），不是的跳过。重复的（地址加端口）跳过。返回 `{imported, skipped: [{line, reason}]}` |
-| `GET /api/v1/proxies?state=` | — | 不返回密码 |
-| `PATCH /api/v1/proxies/{id}` | `{state: "Disabled"|"Free", note}` | 手动停用；把 `Suspect`、`Bad` 的放回空闲重测 |
+| `POST /api/v1/proxies/import` | `text/csv`：每行 `地址,端口,账号,密码`；或 JSON 数组 | 地址必须是公网 IPv4。是域名的，解析一次并固定，原域名记在备注里。账号、密码必须是合法的 UTF-8（经 JSON 送到网关，不合法的字节会被悄悄换掉），不是的跳过。账号含空字符（NUL）的行、重复的（地址加端口）行也跳过。JSON 必须是单个数组。返回 `{imported, skipped: [{line, reason}]}` |
+| `GET /api/v1/proxies?state=` | — | 不返回密码。`inUse` 表示已分配或仍被未清除的组引用，`tenantId` 也可指上一次分配。总览的 `byState` 保留各状态总数，`available` 和 `reusable` 分别统计无人占用的 `Free` 和 `Used` |
+| `PATCH /api/v1/proxies/{id}` | `{address?, port?, username?, password?, note?, state?}` | 地址、端口和凭据按导入规则校验，更换地址或端口须重新提供密码，其他编辑省略密码则保留。可停用，或将待复核、故障、出口重复的代理放回空闲。对停用的代理提交 `Free` 表示重新启用，停用前是 `Used` 的恢复为 `Used`，其他恢复为 `Free`。占用中只能改备注。重复地址端口和占用冲突返回 409 |
+| `POST /api/v1/proxies/{id}/test` | — | 控制面连接已保存的公网地址，测 SOCKS5 握手、认证和耗时 |
+| `POST /api/v1/proxies/{id}/quality` | — | 先测连接，再通过该代理分别请求网关自检用的两个固定 HTTPS 出口查询地址。给出成功数、各次耗时、出口 IPv4 和一致性。两种检测均返回 200 和检测结论，不改分配、自检或熔断状态 |
+| `DELETE /api/v1/proxies/{id}?confirm={id}` | — | 确认编号后删除代理及状态历史，保留操作审计。成功返回 204，占用时返回 409 |
 | `POST /api/v1/hosts/{h}/actions/resume-proxy-swap` | — | 解除熔断 |
+
+开组及换代理都按 01 第 8.3 节轮换。有空闲时不能指定已用代理，空闲耗尽后可以指定下一轮的代理。
 
 ### 4.6 一组
 
@@ -958,3 +963,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 2026-12-29：受管 Meridian 的入口附带目标标识，第二次核对经受限 Unix 套接字。新建工作 VM 上已标记端口关闭后同代重开为普通端口仍报 409 MeridianPort。
 
 2026-12-29 · 受管端口使用带身份验证的 TLS，保护记录变动同步到 agent。
+
+2026-12-29：第 4.5 节补轮换、编辑、删除、连接测试和质量检测。
+
+2026-12-29 · 明确代理导入校验、重新启用的状态和接管时的占用检查。

@@ -10,6 +10,7 @@ export const proxies: ProxyList = {
     address: `203.0.113.${100 + i}`,
     port: 1080,
     state,
+    inUse: state === "Assigned",
     username: `user${i}`,
     originalHost: i === 1 ? "proxy.example.com" : null,
     stateReason: state === "Bad" ? "ProxyAuthFailed" : state === "Suspect" ? unknownReason : "",

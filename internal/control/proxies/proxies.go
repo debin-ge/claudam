@@ -10,7 +10,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -53,6 +52,7 @@ type Proxy struct {
 	Username      string     `json:"username"`
 	OriginalHost  *string    `json:"originalHost"`
 	State         string     `json:"state"`
+	InUse         bool       `json:"inUse"`
 	StateReason   string     `json:"stateReason"`
 	EgressIP      *string    `json:"egressIP"`
 	TenantID      *string    `json:"tenantId"`
@@ -63,11 +63,24 @@ type Proxy struct {
 // Endpoint is "address:port", as the agent reports details.proxy.
 func (p Proxy) Endpoint() string { return net.JoinHostPort(p.Address, strconv.Itoa(p.Port)) }
 
-const cols = `id, host(address), port, username, original_host, state, state_reason, host(egress_ip), tenant_id, last_checked_at, note`
+// BelongsTo checks the proxy side of a tenant reference. Older databases
+// can contain a stale tenant.proxy_id after reassignment.
+func (p Proxy) BelongsTo(tenant string) bool {
+	return p.TenantID != nil && *p.TenantID == tenant
+}
+
+// Pre-rotation controllers could put a failed proxy back in Free even
+// while a blocked tenant still referred to it.
+const liveReference = `EXISTS (SELECT 1 FROM tenants t WHERE t.proxy_id = proxies.id AND t.purged_at IS NULL)`
+const available = `state = 'Free' AND NOT ` + liveReference
+
+const cols = `id, host(address), port, username, original_host, state,
+    (state = 'Assigned' OR ` + liveReference + `),
+    state_reason, host(egress_ip), tenant_id, last_checked_at, note`
 
 func scan(r pgx.Row) (Proxy, error) {
 	var p Proxy
-	err := r.Scan(&p.ID, &p.Address, &p.Port, &p.Username, &p.OriginalHost, &p.State, &p.StateReason, &p.EgressIP, &p.TenantID, &p.LastCheckedAt, &p.Note)
+	err := r.Scan(&p.ID, &p.Address, &p.Port, &p.Username, &p.OriginalHost, &p.State, &p.InUse, &p.StateReason, &p.EgressIP, &p.TenantID, &p.LastCheckedAt, &p.Note)
 	return p, err
 }
 
@@ -99,6 +112,41 @@ func List(ctx context.Context, db *pg.DB, state string, after int64, limit int) 
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Proxy, error) { return scan(r) })
+}
+
+// Summary keeps the state totals separate from the actual capacity of
+// this round and the next. Use the same live references as allocation.
+type Summary struct {
+	ByState   map[string]int64 `json:"byState"`
+	Available int64            `json:"available"`
+	Reusable  int64            `json:"reusable"`
+}
+
+// Summarize computes all counts from one snapshot.
+func Summarize(ctx context.Context, db *pg.DB) (Summary, error) {
+	rows, err := db.Pool.Query(ctx, `SELECT state, count(*),
+		count(*) FILTER (WHERE state IN ('Free', 'Used') AND NOT `+liveReference+`)
+		FROM proxies GROUP BY state`)
+	if err != nil {
+		return Summary{}, err
+	}
+	defer rows.Close()
+	out := Summary{ByState: make(map[string]int64)}
+	for rows.Next() {
+		var state string
+		var total, eligible int64
+		if err := rows.Scan(&state, &total, &eligible); err != nil {
+			return Summary{}, err
+		}
+		out.ByState[state] = total
+		switch state {
+		case Free:
+			out.Available = eligible
+		case Used:
+			out.Reusable = eligible
+		}
+	}
+	return out, rows.Err()
 }
 
 // ---------- import ----------
@@ -140,16 +188,28 @@ type jsonEntry struct {
 // refused. The reasons never contain the password.
 func Parse(ctx context.Context, body []byte, contentType string, resolve Resolver) ([]Entry, []Skip, error) {
 	var raw []Entry
+	var skips []Skip
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
 	switch ct {
 	case "application/json":
-		var js []jsonEntry
-		dec := json.NewDecoder(bytes.NewReader(body))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&js); err != nil {
-			return nil, nil, fmt.Errorf("body must be a JSON array of {address, port, username, password}: %v", err)
+		// Keep each row's original bytes until UTF-8 validation. Decoding
+		// directly into strings would silently replace malformed passwords.
+		var rows []json.RawMessage
+		if err := json.Unmarshal(body, &rows); err != nil || rows == nil {
+			return nil, nil, errors.New("body must be one JSON array of {address, port, username, password}")
 		}
-		for i, e := range js {
+		for i, row := range rows {
+			if !utf8.Valid(row) {
+				skips = append(skips, Skip{i + 1, "row is not valid UTF-8"})
+				continue
+			}
+			var e jsonEntry
+			dec := json.NewDecoder(bytes.NewReader(row))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&e); err != nil {
+				// Decoder errors may include arbitrary input, including credentials.
+				return nil, nil, errors.New("expected {address, port, username, password} for each proxy")
+			}
 			raw = append(raw, Entry{Line: i + 1, Address: strings.TrimSpace(e.Address), Port: e.Port, Username: e.Username, Password: e.Password})
 		}
 	case "text/csv", "text/plain", "":
@@ -157,7 +217,6 @@ func Parse(ctx context.Context, body []byte, contentType string, resolve Resolve
 		r.FieldsPerRecord = -1
 		r.TrimLeadingSpace = true
 		line := 0
-		var skips []Skip
 		for {
 			rec, err := r.Read()
 			if errors.Is(err, io.EOF) {
@@ -181,13 +240,11 @@ func Parse(ctx context.Context, body []byte, contentType string, resolve Resolve
 			}
 			raw = append(raw, Entry{Line: line, Address: strings.TrimSpace(rec[0]), Port: port, Username: strings.TrimSpace(rec[2]), Password: rec[3]})
 		}
-		out, more := check(ctx, raw, resolve)
-		return out, append(skips, more...), nil
 	default:
-		return nil, nil, fmt.Errorf("content type must be text/csv or application/json")
+		return nil, nil, errors.New("content type must be text/csv or application/json")
 	}
-	out, skips := check(ctx, raw, resolve)
-	return out, skips, nil
+	out, more := check(ctx, raw, resolve)
+	return out, append(skips, more...), nil
 }
 
 func check(ctx context.Context, raw []Entry, resolve Resolver) ([]Entry, []Skip) {
@@ -213,27 +270,16 @@ func check(ctx context.Context, raw []Entry, resolve Resolver) ([]Entry, []Skip)
 			skips = append(skips, Skip{e.Line, "username or password is not valid UTF-8"})
 			continue
 		}
-		addr, err := netip.ParseAddr(e.Address)
-		if err != nil {
-			if resolve == nil {
-				resolve = DefaultResolver
-			}
-			rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			ips, rerr := resolve(rctx, e.Address)
-			cancel()
-			if rerr != nil || len(ips) == 0 {
-				skips = append(skips, Skip{e.Line, "address is neither an IPv4 address nor a resolvable name"})
-				continue
-			}
-			e.OriginalHost = e.Address
-			addr = ips[0]
-		}
-		addr = addr.Unmap()
-		if !addr.Is4() || !core.IsPublicUnicast(addr) {
-			skips = append(skips, Skip{e.Line, "address must be a public IPv4 address"})
+		if strings.ContainsRune(e.Username, 0) {
+			skips = append(skips, Skip{e.Line, "username cannot contain NUL"})
 			continue
 		}
-		e.Address = addr.String()
+		address, original, err := resolveAddress(ctx, e.Address, resolve)
+		if err != nil {
+			skips = append(skips, Skip{e.Line, err.Error()})
+			continue
+		}
+		e.Address, e.OriginalHost = address, original
 		k := net.JoinHostPort(e.Address, strconv.Itoa(e.Port))
 		if seen[k] {
 			skips = append(skips, Skip{e.Line, "duplicate address and port in the import"})
@@ -243,6 +289,31 @@ func check(ctx context.Context, raw []Entry, resolve Resolver) ([]Entry, []Skip)
 		out = append(out, e)
 	}
 	return out, skips
+}
+
+func resolveAddress(ctx context.Context, address string, resolve Resolver) (string, string, error) {
+	if address == "" || strings.ContainsRune(address, 0) || !utf8.ValidString(address) {
+		return "", "", errors.New("address must be a public IPv4 address or a resolvable name")
+	}
+	addr, err := netip.ParseAddr(address)
+	var original string
+	if err != nil {
+		if resolve == nil {
+			resolve = DefaultResolver
+		}
+		rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		ips, err := resolve(rctx, address)
+		if err != nil || len(ips) == 0 {
+			return "", "", errors.New("address is neither an IPv4 address nor a resolvable name")
+		}
+		original, addr = address, ips[0]
+	}
+	addr = addr.Unmap()
+	if !core.IsPublicUnicast(addr) {
+		return "", "", errors.New("address must be a public IPv4 address")
+	}
+	return addr.String(), original, nil
 }
 
 // Import stores entries as Free; existing address and port pairs are
@@ -263,11 +334,7 @@ func Import(ctx context.Context, db *pg.DB, v *vault.Vault, entries []Entry) (in
 			if err != nil {
 				return err
 			}
-			ct, nonce, kid, err := secrets.SealField(v, "proxies", strconv.FormatInt(id, 10), "password", []byte(e.Password))
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE proxies SET password_ct = $2, password_nonce = $3, key_id = $4 WHERE id = $1`, id, ct, nonce, kid); err != nil {
+			if err := setPassword(ctx, tx, v, id, e.Password); err != nil {
 				return err
 			}
 			if err := history(ctx, tx, id, "", Free, nil, "Imported", nil); err != nil {
@@ -304,6 +371,10 @@ func Password(ctx context.Context, tx pgx.Tx, v *vault.Vault, id int64) (string,
 	if err := tx.QueryRow(ctx, `SELECT password_ct, password_nonce, key_id FROM proxies WHERE id = $1`, id).Scan(&ct, &nonce, &kid); err != nil {
 		return "", err
 	}
+	return openPassword(v, id, ct, nonce, kid)
+}
+
+func openPassword(v *vault.Vault, id int64, ct, nonce []byte, kid string) (string, error) {
 	b, err := secrets.OpenField(v, "proxies", strconv.FormatInt(id, 10), "password", ct, nonce, kid)
 	if err != nil {
 		return "", err
@@ -343,63 +414,96 @@ func Transition(ctx context.Context, tx pgx.Tx, id int64, to, reason string, det
 	return history(ctx, tx, id, from, to, tenant, reason, details)
 }
 
-// Take assigns the lowest-numbered Free proxy to tenant.
+// startRound recycles only released proxies. A locked Free row is still
+// Free for this check: SKIP LOCKED alone cannot tell us the pool is empty.
+// The reset and its history roll back with the assignment.
+func startRound(ctx context.Context, tx pgx.Tx) error {
+	// Serialize only round changes. Concurrent UPDATEs of the same Used
+	// rows could otherwise hold locks on freshly recycled Free rows, hiding
+	// them from other allocators. Recheck after waiting in a new snapshot.
+	tag, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('claudam:proxy-round'))
+		WHERE NOT EXISTS (SELECT 1 FROM proxies WHERE `+available+`)`)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `WITH reset AS (
+		UPDATE proxies SET state = 'Free', state_reason = 'RoundReset'
+		WHERE state = 'Used' AND NOT EXISTS (SELECT 1 FROM proxies WHERE `+available+`)
+		  AND NOT `+liveReference+`
+		RETURNING id, tenant_id
+	)
+	INSERT INTO proxy_history (proxy_id, from_state, to_state, tenant_id, reason)
+	SELECT id, 'Used', 'Free', tenant_id, 'RoundReset' FROM reset`)
+	return err
+}
+
+// Take takes the lowest numbered available proxy in this round.
 func Take(ctx context.Context, tx pgx.Tx, tenant string) (Proxy, error) {
+	// Try the allocation first. A preflight check can see a last Free
+	// proxy that another transaction takes before we can lock it.
 	var id int64
-	err := tx.QueryRow(ctx, `SELECT id FROM proxies WHERE state = 'Free' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id)
+	take := func() error {
+		return tx.QueryRow(ctx, `SELECT id FROM proxies WHERE `+available+` ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id)
+	}
+	err := take()
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := startRound(ctx, tx); err != nil {
+			return Proxy{}, err
+		}
+		err = take()
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Proxy{}, ErrNoFreeProxy
 	}
 	if err != nil {
 		return Proxy{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE proxies SET state = 'Assigned', state_reason = '', tenant_id = $2, egress_ip = NULL, last_checked_at = NULL
-		WHERE id = $1`, id, tenant); err != nil {
-		return Proxy{}, err
-	}
-	t := tenant
-	if err := history(ctx, tx, id, Free, Assigned, &t, "Assigned", nil); err != nil {
-		return Proxy{}, err
-	}
-	return Get(ctx, tx, id)
+	return assign(ctx, tx, id, tenant)
 }
 
-// Assign assigns a chosen proxy (operator's choice, 03 §4.6). Only a Free
-// proxy can be assigned.
+// Assign honors the operator's choice under the same round rules as Take.
 func Assign(ctx context.Context, tx pgx.Tx, id int64, tenant string) (Proxy, error) {
-	p, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM proxies WHERE id = $1 FOR UPDATE`, id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return p, resources.Errf(resources.CodeNotFound, "no proxy %d", id)
+	if err := startRound(ctx, tx); err != nil {
+		return Proxy{}, err
+	}
+	p, err := lockProxy(ctx, tx, id)
+	if errors.Is(err, pg.ErrNotFound) {
+		return Proxy{}, resources.Errf(resources.CodeNotFound, "no proxy %d", id)
 	}
 	if err != nil {
-		return p, err
+		return Proxy{}, err
+	}
+	if p.InUse {
+		return Proxy{}, occupied(id)
 	}
 	if p.State != Free {
-		return p, resources.Errf(resources.CodeConflict, "proxy %d is %s, not Free", id, p.State)
+		return Proxy{}, resources.Errf(resources.CodeConflict, "proxy %d is %s, not Free", id, p.State)
 	}
+	return assign(ctx, tx, id, tenant)
+}
+
+// assign records an allocation after the caller has locked a Free proxy.
+func assign(ctx context.Context, tx pgx.Tx, id int64, tenant string) (Proxy, error) {
 	if _, err := tx.Exec(ctx, `UPDATE proxies SET state = 'Assigned', state_reason = '', tenant_id = $2, egress_ip = NULL, last_checked_at = NULL
 		WHERE id = $1`, id, tenant); err != nil {
-		return p, err
+		return Proxy{}, err
 	}
-	t := tenant
-	if err := history(ctx, tx, id, Free, Assigned, &t, "Assigned", nil); err != nil {
-		return p, err
+	if err := history(ctx, tx, id, Free, Assigned, &tenant, "Assigned", nil); err != nil {
+		return Proxy{}, err
 	}
 	return Get(ctx, tx, id)
 }
 
-// Release ends an assignment: a proxy still Assigned becomes to (Bad,
-// Duplicate, Used); one already re-marked (Suspect after the breaker) keeps
-// its state.
-func Release(ctx context.Context, tx pgx.Tx, id int64, to, reason string, details any) error {
-	var state string
-	if err := tx.QueryRow(ctx, `SELECT state FROM proxies WHERE id = $1 FOR UPDATE`, id).Scan(&state); err != nil {
-		return err
+// Release ends only the specified tenant's assignment. It reports false
+// for a stale reference or a proxy already re-marked by the breaker.
+func Release(ctx context.Context, tx pgx.Tx, id int64, tenant, to, reason string, details any) (bool, error) {
+	tag, err := tx.Exec(ctx, `SELECT id FROM proxies
+		WHERE id = $1 AND state = 'Assigned' AND tenant_id = $2 FOR UPDATE`, id, tenant)
+	if err != nil || tag.RowsAffected() == 0 {
+		return false, err
 	}
-	if state != Assigned {
-		return nil
-	}
-	return Transition(ctx, tx, id, to, reason, details)
+	err = Transition(ctx, tx, id, to, reason, details)
+	return err == nil, err
 }
 
 // RecordPass stores the egress IP of the first pass seen for the current
@@ -415,65 +519,17 @@ func RecordPass(ctx context.Context, tx pgx.Tx, id int64, egress string) (first,
 	if checked != nil || state != Assigned {
 		return false, false, nil
 	}
-	var other int64
-	err = tx.QueryRow(ctx, `SELECT id FROM proxies WHERE state = 'Assigned' AND egress_ip = $1::inet AND id <> $2 LIMIT 1`, egress, id).Scan(&other)
-	switch {
-	case err == nil:
-		return true, true, nil
-	case !errors.Is(err, pgx.ErrNoRows):
-		return false, false, err
-	}
-	_, err = tx.Exec(ctx, `UPDATE proxies SET egress_ip = $2::inet, last_checked_at = now() WHERE id = $1`, id, egress)
-	return true, false, err
-}
-
-// Patch applies an operator change (03 §4.5): Disabled, or Free to put a
-// Suspect, Bad, Duplicate or Disabled proxy back for a new test.
-func Patch(ctx context.Context, db *pg.DB, id int64, state *string, note *string) (Proxy, error) {
-	var out Proxy
-	err := db.Tx(ctx, func(tx pgx.Tx) error {
-		p, err := scan(tx.QueryRow(ctx, `SELECT `+cols+` FROM proxies WHERE id = $1 FOR UPDATE`, id))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return pg.ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if state != nil && *state != p.State {
-			switch *state {
-			case Disabled:
-				if p.State == Assigned {
-					return resources.Errf(resources.CodeConflict, "proxy %d is assigned to tenant %s; change that tenant's proxy first", id, deref(p.TenantID))
-				}
-			case Free:
-				switch p.State {
-				case Suspect, Bad, Duplicate, Disabled:
-				default:
-					return resources.Errf(resources.CodeConflict, "a %s proxy cannot be put back to Free", p.State)
-				}
-			default:
-				return resources.Errf(resources.CodeSchemaInvalidValue, "state must be Disabled or Free").WithDetail("field", "state")
-			}
-			if err := Transition(ctx, tx, id, *state, "Operator", nil); err != nil {
-				return err
-			}
-		}
-		if note != nil {
-			if _, err := tx.Exec(ctx, `UPDATE proxies SET note = $2 WHERE id = $1`, id, *note); err != nil {
-				return err
-			}
-		}
-		out, err = Get(ctx, tx, id)
+	// Let the partial unique index decide, even when another pass has
+	// not yet committed. Use a savepoint so a duplicate cannot abort
+	// the caller's status update or the resulting swap.
+	err = pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		_, err := sp.Exec(ctx, `UPDATE proxies SET egress_ip = $2::inet, last_checked_at = now() WHERE id = $1`, id, egress)
 		return err
 	})
-	return out, err
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
+	if pg.IsUniqueViolation(err) {
+		return true, true, nil
 	}
-	return *s
+	return true, false, err
 }
 
 // ---------- circuit breaker (01 §8.3) ----------
@@ -513,54 +569,43 @@ func CountFailure(ctx context.Context, tx pgx.Tx, host string, failed int64, lim
 	if _, err := tx.Exec(ctx, `UPDATE hosts SET proxy_swap_suspended = true WHERE name = $1`, host); err != nil {
 		return false, err
 	}
-	// The streak: the latest proxies of this host's tenants marked Bad,
-	// plus the one that just failed.
-	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (ph.proxy_id) ph.proxy_id, ph.at FROM proxy_history ph
+	// Only failures in this streak are candidates. An operator may have
+	// restored a proxy, or a different host may already have reused it.
+	// A duplicate counts toward the streak but keeps its own diagnosis.
+	rows, err := tx.Query(ctx, `SELECT ph.proxy_id, ph.id FROM proxy_history ph
 		JOIN tenants t ON t.id = ph.tenant_id
-		WHERE t.host = $1 AND ph.to_state = 'Bad' AND ph.proxy_id <> $2
-		ORDER BY ph.proxy_id, ph.at DESC`, host, failed)
+		WHERE t.host = $1 AND ph.to_state IN ('Bad', 'Duplicate') AND ph.proxy_id <> $2
+		ORDER BY ph.id DESC LIMIT $3`, host, failed, b.Streak-1)
 	if err != nil {
 		return false, err
 	}
-	type hit struct {
-		id int64
-		at time.Time
-	}
-	var hits []hit
-	for rows.Next() {
-		var h hit
-		if err := rows.Scan(&h.id, &h.at); err != nil {
-			rows.Close()
-			return false, err
-		}
-		hits = append(hits, h)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	type hit struct{ Proxy, History int64 }
+	hits, err := pgx.CollectRows(rows, pgx.RowToStructByPos[hit])
+	if err != nil {
 		return false, err
 	}
-	// Latest first.
-	for i := 1; i < len(hits); i++ {
-		for j := i; j > 0 && hits[j].at.After(hits[j-1].at); j-- {
-			hits[j], hits[j-1] = hits[j-1], hits[j]
-		}
-	}
-	ids := []int64{failed}
+	hits = append(hits, hit{Proxy: failed})
 	for _, h := range hits {
-		if len(ids) >= b.Streak {
-			break
-		}
-		ids = append(ids, h.id)
-	}
-	for _, id := range ids {
-		var state string
-		if err := tx.QueryRow(ctx, `SELECT state FROM proxies WHERE id = $1 FOR UPDATE`, id).Scan(&state); err != nil {
+		tag, err := tx.Exec(ctx, `SELECT id FROM proxies WHERE id = $1 AND state = 'Bad' FOR UPDATE`, h.Proxy)
+		if err != nil {
 			return false, err
 		}
-		if state == Bad || state == Assigned {
-			if err := Transition(ctx, tx, id, Suspect, "BreakerTripped", map[string]any{"host": host}); err != nil {
+		if tag.RowsAffected() == 0 {
+			continue
+		}
+		if h.History != 0 {
+			// Recheck after locking. Even a Bad proxy may have failed
+			// again on an unrelated assignment since the recorded failure.
+			var latest int64
+			if err := tx.QueryRow(ctx, `SELECT id FROM proxy_history WHERE proxy_id = $1 ORDER BY id DESC LIMIT 1`, h.Proxy).Scan(&latest); err != nil {
 				return false, err
 			}
+			if latest != h.History {
+				continue
+			}
+		}
+		if err := Transition(ctx, tx, h.Proxy, Suspect, "BreakerTripped", map[string]any{"host": host}); err != nil {
+			return false, err
 		}
 	}
 	return true, nil

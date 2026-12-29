@@ -169,6 +169,7 @@ export const reasonLabels: Record<string, string> = {
   HostNetworkFault: "宿主机网络故障",
   Inconclusive: "测不出结论",
   ProxyUnreachable: "代理连不上",
+  RoundReset: "新一轮",
   ProxyAuthFailed: "代理认证失败",
   ProxyNoUDP: "代理不支持 UDP",
   ProxyDNSFailed: "经代理解析域名失败",
@@ -250,7 +251,7 @@ export const stateLabels: Record<string, string> = {
   // proxies (05)
   Free: "空闲",
   Assigned: "已分配",
-  Used: "用过",
+  Used: "本轮已用",
   Bad: "坏的",
   Suspect: "可疑",
   Duplicate: "出口重复",

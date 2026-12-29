@@ -78,7 +78,7 @@ test("确认框: swap the proxy, picked from the Free ones", async ({ page, api 
   const label = "换一个代理（出口 IP 会变）";
   await opener(s, label).click();
   const b = box(page, label);
-  await expect(b.getByTestId("consequences")).toContainText("标为 Used，以后不能再分给任何组");
+  await expect(b.getByTestId("consequences")).toContainText("标为本轮已用，下一轮可复用");
   await b.getByRole("combobox", { name: "换成哪个代理" }).click();
   await expect(page.getByRole("listbox").getByRole("option").nth(1)).toBeVisible();
   const options = await page.getByRole("listbox").getByRole("option").allTextContents();

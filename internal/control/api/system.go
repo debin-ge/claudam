@@ -17,6 +17,7 @@ import (
 	"claudam/internal/control/accesspoint"
 	"claudam/internal/control/backup"
 	"claudam/internal/control/keys"
+	"claudam/internal/control/proxies"
 	"claudam/internal/control/status"
 	"claudam/internal/resources"
 	"claudam/internal/store/pg"
@@ -98,11 +99,11 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) error {
 	}
 	out["tenants"] = map[string]any{"byPhase": byPhase, "attention": attention, "attentionTotal": attentionTotal}
 
-	byState, err := countBy(ctx, s.DB, `SELECT state, count(*) FROM proxies GROUP BY state`)
+	pool, err := proxies.Summarize(ctx, s.DB)
 	if err != nil {
 		return err
 	}
-	out["proxies"] = map[string]any{"byState": byState}
+	out["proxies"] = pool
 
 	// The newest by event time, not the oldest by id (03 §4.2).
 	crit, err := s.DB.RecentEvents(ctx, resources.LevelCritical, s.Now().Add(-24*time.Hour), 20)

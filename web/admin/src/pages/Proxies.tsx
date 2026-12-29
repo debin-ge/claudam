@@ -46,7 +46,7 @@ export function ProxiesPage() {
 
   return (
     <>
-      <PageHeader title="代理池" description="分给各组的出口代理：每组一个，出口 IP 就是租户看到的 IP。这里看状态、导入新的、停用或放回坏的。" />
+      <PageHeader title="代理池" description="每组独占一个代理。释放后标为本轮已用，空闲代理用完后，下次分配自动开启新一轮。停用和异常代理不参与轮换。" />
       <Section title="导入代理" description="粘贴或从文件读进来；同一个地址和端口已经有的会跳过，结果逐行列出">
         <ImportProxies />
       </Section>
@@ -86,6 +86,7 @@ export function ProxiesPage() {
 
       <Section
         title="代理"
+        description="连接和质量检测从控制面发起，结果只在当前页面显示。网关自检和代理状态不受影响。"
         aside={proxies.data !== undefined && `${state ? `${stateLabel(state) ?? state}：` : "共 "}${proxies.data.length} 个`}
         actions={
           <div className="flex items-center gap-2 text-sm">
@@ -103,12 +104,10 @@ export function ProxiesPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>#</TableHead>
-                    <TableHead>地址</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>原因</TableHead>
-                    <TableHead>上次自检</TableHead>
-                    <TableHead>出口 IP</TableHead>
-                    <TableHead>分给</TableHead>
+                    <TableHead>地址 / 用户名</TableHead>
+                    <TableHead>状态 / 原因</TableHead>
+                    <TableHead>网关自检 / 出口 IP</TableHead>
+                    <TableHead>关联组</TableHead>
                     <TableHead>备注</TableHead>
                     <TableHead>操作</TableHead>
                   </TableRow>
@@ -120,33 +119,36 @@ export function ProxiesPage() {
                       <Fragment key={p.id}>
                         <TableRow className="align-top">
                           <TableCell className="text-muted-foreground tabular-nums">{p.id}</TableCell>
-                          <TableCell className="font-mono">
-                            {p.address}:{p.port}
-                            {p.originalHost && <div className="text-xs text-muted-foreground">{p.originalHost}</div>}
-                          </TableCell>
                           <TableCell>
-                            <Phase code={p.state} kind="state" />
+                            <div className="font-mono">{p.address}:{p.port}</div>
+                            <div className="mt-1 max-w-48 font-mono text-xs break-all whitespace-normal text-muted-foreground">
+                              {p.originalHost && <div>{p.originalHost}</div>}
+                              {p.username}
+                            </div>
                           </TableCell>
-                          <TableCell className="max-w-64 min-w-36 break-all whitespace-normal">
-                            <Code code={p.stateReason} kind="reason" />
+                          <TableCell className="max-w-52 whitespace-normal">
+                            <Phase code={p.state} kind="state" />
+                            {p.inUse && p.state !== "Assigned" && <div className="mt-1 text-xs text-warning-text">仍被组占用</div>}
+                            {p.stateReason && <div className="mt-1 text-xs break-all"><Code code={p.stateReason} kind="reason" /></div>}
                           </TableCell>
                           <TableCell>
                             <Time at={p.lastCheckedAt} />
+                            <div className="mt-1 font-mono text-xs text-muted-foreground">{p.egressIP ?? "—"}</div>
                           </TableCell>
-                          <TableCell className="font-mono">{p.egressIP ?? "—"}</TableCell>
                           <TableCell>
                             {p.tenantId ? (
                               <Link to={`/tenants/${encodeURIComponent(p.tenantId)}`} className="font-mono underline-offset-2 hover:underline">
+                                {!(p.inUse || p.state === "Assigned") && <span className="mr-1 text-xs text-muted-foreground">上次</span>}
                                 {p.tenantId}
                               </Link>
                             ) : (
                               <span className="text-muted-foreground">—</span>
                             )}
                           </TableCell>
-                          <TableCell className="max-w-72 min-w-44 break-all whitespace-pre-wrap">{p.note}</TableCell>
-                          <TableCell>
-                            <div className="flex flex-wrap items-start gap-1.5">
-                              <ProxyRowOps p={p} gate={gate} />
+                          <TableCell className="max-w-60 min-w-24 break-all whitespace-pre-wrap">{p.note}</TableCell>
+                          <TableCell className="w-96 min-w-72">
+                            <div className="flex items-start gap-1.5">
+                              <ProxyRowOps key={`${p.address}:${p.port}/${p.username}`} p={p} gate={gate} />
                               <Button
                                 type="button"
                                 size="sm"
@@ -164,7 +166,7 @@ export function ProxiesPage() {
                         {shown && (
                           <TableRow className="bg-muted/40 hover:bg-muted/40">
                             <TableCell />
-                            <TableCell colSpan={8} className="py-3 whitespace-normal">
+                            <TableCell colSpan={6} className="py-3 whitespace-normal">
                               <ProxyHistory id={p.id ?? 0} />
                             </TableCell>
                           </TableRow>
