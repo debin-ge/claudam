@@ -626,11 +626,19 @@ M14-02 已确认。下表是验收要求，核到哪里写在表后面。记录�
 | 只读 | 模拟 | 取监控对 fakepve 只有 `rrddata` 的读（和查 VM 在不在），没有写请求，不占执行队列，状态序号不变、不记事件；交付过的组也不调 Guest Agent |
 | 找不到 | 单元、模拟 | 组不存在、`Absent`、`Deleted`，工作 VM 不在 PVE 上，各回 03 第 2.1 节写的 404；`range` 不认识 400 |
 | 缓存和超时 | 单元 | 15 秒内同组同范围只读一次 PVE；PVE 不回时 10 秒内返回错误 |
-| 控制面转发 | 单元、PostgreSQL 容器 | 原样转回；没调度、已清除 404 `NoWorkVM`；没连上 503 `HostDisconnected`；旧 agent（路由不认识）409 `AgentTooOld`；只读会话能看；OpenAPI 和路由一致 |
+| 控制面转发 | 单元、PostgreSQL 容器 | 返回 `since`，只保留起点不早于组建立时间的桶，保留的值不变。未调度或已清除时返回 404 `NoWorkVM`，未连接时返回 503 `HostDisconnected`，旧 agent 不认识路由时返回 409 `AgentTooOld`。只读会话能看，OpenAPI 和路由一致 |
 | 页面 | 固定数据、浏览器 | 五个范围、五张图（CPU、内存、网络、磁盘读写、压力）；内存图下写明含义；有空缺、VM 停过、旧 agent、没连上时的写法；不显示磁盘使用 |
-| 真机 | 真机，由负责人发起 | 升级 agent 之后，一个交付过的组五个范围都看得到，和 PVE 自己的图对得上；07 第 2.43 节的两项待核有结论 |
+| 真机 | 真机，由负责人发起 | 复用号位的新组不显示前一台 VM 的历史，已有组保留范围内的历史。两个组的五个范围都与 PVE 记录对得上，07 第 2.43 节的两项待核有结论 |
 
-**核到哪里（2026-12-28）。** 范围和取数、只读、找不到、缓存和超时：通过，agent 的单元测试对着 fakepve（`internal/agent/metrics_internal_test.go`；fakepve 的 `rrddata` 按 07 第 2.43 节的源码写，分辨率和点数与真机是否一致待核）。控制面转发：通过，PostgreSQL 容器，agent 一侧用替身（`internal/control/api/metrics_test.go`），区分旧 agent 的那一段另在 `agentclient` 的测试里对着 TLS 服务核过；控制面经真的 agent 程序取一次没有做。页面：通过，`web-check`、`web-e2e`（`e2e/metrics.spec.ts`，没有内联样式、没有违反 CSP）。**真机的数据回放**（2026-12-28，负责人同意）：从真机只读取了一台工作 VM 的 `rrddata`（07 第 2.43 节），`make metricslab RRD=.local/rrd` 让模拟的 PVE 原样回放，经真的 agent 程序和本机的控制面（PostgreSQL 容器）取五个范围，都通过；控制面的回答放进 `web/admin/test-results/rrd/` 后截了图（`CLAUDAM_SHOTS` 的 `30-replayed-metrics-*`），图画得对。据此把 CPU 图的纵轴下限从 10% 改成 1%（空闲的 VM 在 10% 的轴上是一条平线）。真机上的 agent 和控制面没改，「真机」一行仍没做，要先升级，由负责人发起。**真机**（2026-12-28，负责人让我接着做）：控制面经 `make host-deploy` 从 `36f78b8` 升到 `fc3c462`，agent 经 `PUT /api/v1/hosts/{h}/agent-release`（SSH 转发加管理令牌）从 `bfc26e5` 升到 `fc3c462`，`AGENT_UPGRADE_CONFIRMED`、`CP_AGENT_UPGRADED`。两个交付过的组五个范围都取得到，控制面的 `1h` 和 `pvesh` 的 `rrddata` 逐点相同（07 第 2.43 节）；两项待核此前已有结论。没做：在浏览器里登录真的界面看图（数据和 `pvesh` 对过，画图在固定数据和回放上核过）。**发现一处没想到的**：PVE 删 VM 时不删 RRD，号位复用时新组的图里会出现前一个组那台 VM 的数据（07 第 2.43 节），还没处理，等负责人定。**之后**（同日，负责人同意按推荐）：控制面去掉组建立之前的时间桶、回答加 `since`，页面在范围里建的组写明从何时开始（08 第 5.26 条，03 第 4.6 节）；单元测试（`TestWorkMetricsSinceCreated`）、`web-check`、`web-e2e`、`make metricslab` 通过。这一改动只在控制面，不用再升 agent；真机的控制面还是 `fc3c462`，要升到带这一改动的版本才生效。
+**本机和模拟验证（2026-12-28）。** agent 的单元测试对着 fakepve 验证取数、只读、找不到、缓存和超时（`internal/agent/metrics_internal_test.go`）。控制面在 PostgreSQL 容器上用替身验证转发和错误处理（`internal/control/api/metrics_test.go`），另在 `agentclient` 对着 TLS 服务核过旧 agent。页面通过 `web-check` 和 `web-e2e`（`e2e/metrics.spec.ts`，无内联样式和 CSP 违规）。
+
+**回放和首次部署（2026-12-28）。** 经负责人同意，先只读取一台工作 VM 的 `rrddata`，用 `make metricslab RRD=.local/rrd` 经模拟 PVE、真的 agent 程序和本机控制面回放五个范围。浏览器截图（`CLAUDAM_SHOTS` 的 `30-replayed-metrics-*`）核过，空闲时 CPU 图纵轴下限从 10% 调到 1%。随后按负责人要求，用 `make host-deploy` 将控制面从 `36f78b8` 升到 `fc3c462`，经 `PUT /api/v1/hosts/{h}/agent-release` 将 agent 从 `bfc26e5` 升到同一版本，收到 `AGENT_UPGRADE_CONFIRMED` 和 `CP_AGENT_UPGRADED`。两个组的五个范围都能取数，1 小时的数据与 PVE 逐点相同。07 第 2.43 节的分辨率和字段已核实。
+
+**号位复用的修复。** 真机上删 VM 后 PVE 仍保留 RRD，复用号位的新组能看到前一台 VM 的历史。经负责人确认，控制面按组建立时间过滤，连跨过这一时刻的桶也去掉，返回 `since`（08 第 5.26 条、03 第 4.6 节）。`TestWorkMetricsSinceCreated`、`web-check`、`web-e2e` 和 `make metricslab` 通过。
+
+**真机复验通过（2026-12-29，UTC）。** 控制面升到 `0ae286a`，agent 保持 `fc3c462`。两个组各查五个范围，共 3,518 个点，逐点与 PVE 一致（07 第 2.43 节）。新组返回的点均不早于建组时间，已有组五个范围点数完整。另用只读会话经公网管理入口复查，10 次请求均返回 200，会话已撤销。
+
+**页面复验。** 从公网管理入口取到的 HTML、JS 和 CSS 与真机版本目录的文件摘要一致。在隔离的 Chromium 中加载这些文件，回放两个组的真机监控数据，其他接口使用固定数据。五个范围各有五张图，悬停读出的首点时间与接口一致。只有新组的 24 小时、3 天和 7 天显示建组时间提示。没有用浏览器登录真机。在 1440 像素宽的窗口里，部分图表最右侧的时间刻度文字显示不全，悬停可读。
 
 ---
 
@@ -962,3 +970,5 @@ M5 的验收里「断掉一组的代理」不在宿主机上做：在网页里�
 2026-12-28：M14-19 的「真机」一行做了：控制面和 agent 升到 `fc3c462`，五个范围取得到，和 `pvesh` 逐点相同；记下号位复用时会带上前一台 VM 的历史。
 
 2026-12-28：M14-19：号位复用带出上一台 VM 历史的问题，控制面按组的建立时刻截掉。
+
+2026-12-29：M14-19 的控制面升到 `0ae286a`，补上号位复用、已有组和页面的复验结果。
