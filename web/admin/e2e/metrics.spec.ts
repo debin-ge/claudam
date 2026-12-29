@@ -1,6 +1,7 @@
 // The work VM's monitoring tab (M14-19, 11 §5 "监控") in the built page:
 // opened only on request, five charts drawn without inline styles or a
 // policy violation, the ranges, the pointer readout, and an old agent.
+import { workMetrics } from "../src/fixtures/metrics";
 import { expect, noInlineStyles, test } from "./support";
 
 test.beforeEach(async ({ api }) => {
@@ -29,6 +30,33 @@ test("the charts, the ranges and the readout", async ({ page, api }) => {
   await expect(page.getByRole("img", { name: /^CPU.*平均、最大$/ })).toBeVisible();
   expect(seen).toContain("GET /api/v1/tenants/aB3xQ9/metrics/work?range=7d");
   await expect(page.getByText("不自动刷新。", { exact: false })).toBeVisible();
+});
+
+test.describe("time axis", () => {
+  test.use({ timezoneId: "UTC" });
+
+  test("keeps the final time and date labels inside the chart", async ({ page, api }) => {
+    await api.use("overview");
+    // End on a round tick at noon, right at the edge of the plot.
+    for (const range of ["1h", "24h"] as const) {
+      const data = workMetrics(range);
+      for (const point of data.points) point.t += data.stepSeconds;
+      await page.route(`**/metrics/work?range=${range}`, (route) => route.fulfill({ json: data }));
+    }
+    await page.goto("/tenants/aB3xQ9");
+    await page.getByRole("tab", { name: "工作 VM 监控" }).click();
+    const chart = page.getByRole("img", { name: "网络，收、发" });
+    for (const [range, label] of [["1 小时", "12:00"], ["24 小时", "12/16 12:00"]] as const) {
+      await page.getByRole("button", { name: range, exact: true }).click();
+      const tick = chart.getByText(label, { exact: true });
+      await expect(tick).toBeVisible();
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const overflow = await tick.evaluate((el) => el.getBoundingClientRect().right - el.closest("svg")!.getBoundingClientRect().right);
+        expect(overflow, `${label} at ${width}px`).toBeLessThanOrEqual(0);
+      }
+    }
+  });
 });
 
 test("an agent too old to answer", async ({ page, api }) => {

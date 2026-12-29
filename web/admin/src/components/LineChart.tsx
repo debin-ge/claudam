@@ -44,6 +44,9 @@ export function LineChart({ title, ts, step, series, max, format, limit, long, n
   const y = (v: number) => H - PAD.b - (Math.min(v, max) / max) * (H - PAD.t - PAD.b);
   const paths = series.map((s) => linePath(ts.map((t, i) => ({ t, v: s.values[i] ?? null })), x, y, step));
   const xticks = useMemo(() => timeTicks(from, to, 4), [from, to]);
+  // Allow half a label (4em for MM/DD HH:mm, 2em for HH:mm) in the SVG's
+  // coordinate system. Near the edge, end the text at its tick instead.
+  const tickHalfWidth = long ? 44 : 22;
   const yticks = [0, max / 2, max];
   const empty = series.every((s) => s.values.every((v) => v === null));
 
@@ -103,11 +106,14 @@ export function LineChart({ title, ts, step, series, max, format, limit, long, n
             </text>
           </g>
         ))}
-        {xticks.map((t) => (
-          <text key={t} x={x(t)} y={H - 6} textAnchor="middle" className="fill-muted-foreground text-[11px] tabular-nums">
-            {formatTick(t, long)}
-          </text>
-        ))}
+        {xticks.map((t) => {
+          const tx = x(t);
+          return (
+            <text key={t} x={tx} y={H - 6} textAnchor={tx + tickHalfWidth > W ? "end" : "middle"} className="fill-muted-foreground text-[11px] tabular-nums">
+              {formatTick(t, long)}
+            </text>
+          );
+        })}
         {limit && limit.value <= max && (
           <g>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(limit.value)} y2={y(limit.value)} className="stroke-muted-foreground" strokeDasharray="4 4" strokeWidth={1} />
