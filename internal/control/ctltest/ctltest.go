@@ -88,7 +88,7 @@ func New(t testing.TB, maxSwaps, breaker int) *Env {
 		APChanged: map[string]int{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	kick := func(h string) { e.mu.Lock(); e.kicks[h]++; e.mu.Unlock() }
-	e.Routes = &tenants.Routes{DB: db, Log: log}
+	e.Routes = &tenants.Routes{DB: db, Vault: k.Master, Log: log}
 	if err := e.Routes.Reload(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -241,10 +241,11 @@ func (e *Env) Deliver(host string) {
 
 // Report is one tenant status from the agent.
 type Report struct {
-	Generation int64 // 0 = the current generation
-	Phase      string
-	EverReady  bool
-	Blocked    string
+	VerifiedMeridian bool
+	Generation       int64 // 0 = the current generation
+	Phase            string
+	EverReady        bool
+	Blocked          string
 	// ProxyVerified: nil = absent. Its generation defaults to the
 	// report's.
 	ProxyVerified *resources.Condition
@@ -316,6 +317,16 @@ func (e *Env) ReportTenant(id string, r Report) {
 			inc = e.Spec(id).Work.Incarnation
 		}
 		st.Work = &resources.WorkStatus{Incarnation: inc, SSHHostKeys: r.WorkHostKeys}
+	}
+	if r.VerifiedMeridian {
+		w := e.Spec(id).Work
+		if st.Work == nil {
+			st.Work = &resources.WorkStatus{Incarnation: w.Incarnation}
+		}
+		for _, it := range w.Software {
+			st.Work.Software = append(st.Work.Software, resources.SoftwareProgress{Name: it.Name, Revision: it.Revision, State: resources.SoftwareDone})
+		}
+		st.Conditions = append(st.Conditions, resources.Condition{Type: resources.CondWorkSoftwareInstalled, Class: resources.ClassStep, ObservedGeneration: gen, Status: resources.CondTrue})
 	}
 	e.report(*t.Host, resources.KindTenant, id, gen, r.Phase, st)
 }

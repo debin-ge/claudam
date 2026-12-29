@@ -167,7 +167,7 @@ PUT /v1/resources/Tenant/aB3xQ9      generation=1
 
 **带安装项的组。** `spec.work.software` 是修订号 3 才认识的字段（02 第 4.3 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 3，不带的仍记 1。调度时，修订号不到 3 的宿主机对带安装项的组不算可调度；一台都没有时这一组是 `Unschedulable`，原因 `AgentTooOld`，每分钟重新调度时自己过去。宿主机的 agent 升级还没确认（试用期内，`GET /v1/agent/release` 的 `running` 不等于 `lastConfirmed`）时，同样不算可调度，已经调度到这台而还没下发的带安装项的组也先不发，确认后再发：试用期里被回滚的话，旧版本会忽略安装项直接交付（04 第 13 节第 30 项）。「确认过」在两处各看一样东西：调度时看 `HostConfig` 状态里的 `agent`，`state` 为 `Running` 且 `version` 等于 `lastConfirmed`（没有这一段也算没确认；它最多晚一次重新收敛，每分钟的重新调度会补上）；下发前现问一次 `GET /v1/agent/release`，`state` 为 `Running` 且 `running` 等于 `lastConfirmed`，并且控制面自己没在升级这台。因为没确认而调度不了时，原因同样是 `AgentTooOld`：确认之前，控制面按上一个确认过的版本看待这台。几个原因同时有时取 `NoFreeProxy`、`InsufficientCapacity`（修订号够又确认过的宿主机放不下）、`AgentTooOld`、`NoSchedulableHost` 中靠前的那个。不带安装项的组不受影响。已经调度到一台旧 agent 上的组不能加安装项：`PATCH` 和 `reset-work` 返回 409（第 4.6 节）。安装项不按组选（08 第 5.24 条）：调度成功的那个事务里，把当时的全部安装项按次序（第 4.10 节）连同内容抄进声明（05 第 2.6 节），名字记进 `tenants.software`；之后改安装项或次序不影响已经有声明的组，直到 `PATCH` 带 `software` 或重装。还没调度的组没有自己的列表，等的时候加了、删了、改了、重排了，都以调度那一刻的为准。一项都没有时就是不带安装项的组。全部安装项合起来超出 02 第 4.3 节的上限，或者次序不合「要先装」时，调度不了，这一组是 `Unschedulable`，原因 `SoftwareInvalid`；存的时候已经挡住这两种情况（第 4.10 节），只有以前存下来的数据会这样，在安装项页改好，下一次重新调度就过去。
 
-**开了服务端口的组**（M13，08 第 5.20 条）。`gateway.services` 是修订号 7 才认识的字段（02 第 4.4 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 7；同时带安装项的也是 7（取两者里大的）；端口关光之后按剩下的字段重新算。端口由你开时只能给交付过的组开。安装项要端口时（02 第 4.3 节，08 第 5.25 条）由控制面在调度的那个事务里开：在 20000 到 29999 里随机挑一个，`service_ports` 记一行（`http`，标成 Meridian），端口号写进第一份声明，脚本里的 `@SERVICE_PORT@` 换成它。端口从一开始就要密钥，网关不用交付后再改一次；没交付之前路由表里没有它。这样的组只调度到开得了端口的宿主机：没设服务域名是 `ServicesDisabled`；agent 修订号不到 7 或没确认是 `AgentTooOld`；缺省的网关模板早于配方 4 是 `GatewayTemplateTooOld`，在上面的次序里排在 `AgentTooOld` 后面。每分钟重新调度时自己过去。宿主机的 agent 升级还没确认时不收（第 4.6 节），已经改了声明而还没下发的先不发，「确认过」的判断和安装项同一套。
+**开了服务端口的组**（M13，08 第 5.20 条）。`gateway.services` 是修订号 7 才认识的字段（02 第 4.4 节），带它的 `Tenant` 的 `resources.min_schema_revision` 记 7；同时带一般安装项的也是 7。带 `work.meridian` 或 `work.meridianPorts` 的组及 `MeridianKey` 需要修订号 8。即使关闭所有端口，只要保留了保护记录就仍需修订号 8。新建工作 VM 自动申请端口时，非内置脚本或验证命令导致 `SoftwareInvalid`。端口由你开时只能给交付过的组开。安装项要端口时（02 第 4.3 节，08 第 5.25 条）由控制面在调度的那个事务里开：在 20000 到 29999 里随机挑一个，`service_ports` 记一行（`http`，标成 Meridian），端口号写进第一份声明，脚本里的 `@SERVICE_PORT@` 换成它。端口从一开始就要密钥，网关不用交付后再改一次；没交付之前路由表里没有它。这样的组只调度到开得了端口的宿主机：没设服务域名是 `ServicesDisabled`；agent 修订号不到 7 或没确认是 `AgentTooOld`；缺省的网关模板早于配方 4 是 `GatewayTemplateTooOld`，在上面的次序里排在 `AgentTooOld` 后面。每分钟重新调度时自己过去。宿主机的 agent 升级还没确认时不收（第 4.6 节），已经改了声明而还没下发的先不发，「确认过」的判断和安装项同一套。
 
 **清除。** 下发循环里，`spec.state` 为 `Absent`、状态镜像的版本对上、阶段是终态（`Tenant`、`AccessPoint` 的 `Deleted`，`Template` 的 `Retired`）的资源，同步器发 `DELETE /v1/resources/{kind}/{name}`；成功或 404 都记为已清除（`resources.deleted_at`），然后由控制面做清除后的收尾（01 第 5.6 节 `Deleted` → `Purged`）。
 
@@ -371,7 +371,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 | `POST …/{id}/actions/generate-access-key` | `{confirm: "<编号>"}` | 2026-12-18 加。平台替这一组生成一对新的登录密钥：公钥替换登记的那把（和 `PUT access-key` 是同一段：规范化、补生成主机私钥、重算账号列表），私钥加密存，替换存着的旧私钥。返回 `{access}`，**不返回私钥**，看私钥用 `credentials/access-key`。旧私钥从此登不进新连接，已经建立的会话不断（04 第 14.8 节）；怀疑泄露时先 `DELETE access-key` 断开会话再生成。已开好、没有平台生成的密钥的组也用它生成第一把。组已清除、在待删除或正在删除时 409 `Conflict`；还没调度的组只记下。审计只记类型和新公钥的指纹 |
 | `PUT …/{id}/access-key` | `{publicKey: "ssh-ed25519 AAAA… alice@laptop"}` | 登记这一组租户的 SSH 公钥，替换已有的那把（本期每组一把）。这一组还没有接入点主机私钥时（08 第 5.14 条之前开通的组）在同一个事务里补生成。一行 OpenSSH 公钥：不带选项；类型限 02 第 10.1 节那六种，不收 RSA（返回 400 `SchemaInvalidValue`，`details` 提示用 `ssh-keygen -t ed25519`）；内容按 base64 解开后里面写的类型要和开头一致；注释可选，最长 100 个字符，不能有控制字符，只存在控制面。同一把公钥可以登记给几组（用户名区分）。和已登记的相同（类型和内容）就不动账号列表，只有注释不同时改注释。登记之后来源是 `registered`，存着的登录私钥在同一个事务里删掉（和已登记的相同时也删：你登记它就表示租户自己保管）。组已清除、在待删除或正在删除时 409 `Conflict`。还没调度的组只记下公钥，主机私钥照常在调度时生成。返回 `{access}`；审计只记类型和公钥指纹 |
 | `DELETE …/{id}/access-key` | — | 撤销。接入点上这一组的账号被撤掉，正在进行的会话立即断开；存着的登录私钥一起删掉。没登记过也返回 204 |
-| `PUT …/{id}/services` | `{ports: [{port: 3456, protocol?: "http", plainHttp?: false, note?: "meridian"}]}` | M13 加。整份替换这一组开放的服务端口（02 第 4.4 节，08 第 5.20 条）；空列表就是全关。端口不合 02 第 4.4 节的范围、重复、超过 8 个，`protocol` 不认识，`note` 太长（100 个字符）或有控制字符：400 `SchemaInvalidValue`；有不认识的字段、缺 `port`，照别的接口回 `SchemaUnknownField`、`SchemaMissingField`；都在 `details.field` 写明是哪一项（如 `ports[1].port`）。列表不用排好序。现在开不了的返回 409 `Conflict`，`details.reason` 按 02 第 7.4 节的表。端口的集合变了，声明的版本加一下发；只改 `protocol`、`plainHttp`、`note` 不加版本，马上生效；什么都没变返回 200、什么也不改。返回 `{generation, services}`，还没调度的组 `generation` 为空，`services` 的写法见下。审计照记正文（里面没有密钥）。M14 起每一项另有两个可选的：`meridian: true` 把它标成 Meridian，要 `protocol` 是 `http`、不收明文，一组至多一个，否则 400；标了的不能改回去，给 `false` 是 409（`MeridianPort`），要当普通服务开就先关掉。`held: false` 放开恢复之后停着的端口（13 第 5 节），标成 Meridian 的同时放开。两个都不给就保持原样。标了的端口不在新列表里，就是关掉它，这一组的密钥全部作废 |
+| `PUT …/{id}/services` | `{ports: [{port: 3456, protocol?: "http", plainHttp?: false, note?: "meridian"}]}` | M13 加。整份替换这一组开放的服务端口（02 第 4.4 节，08 第 5.20 条）；空列表就是全关。端口不合 02 第 4.4 节的范围、重复、超过 8 个，`protocol` 不认识，`note` 太长（100 个字符）或有控制字符：400 `SchemaInvalidValue`；有不认识的字段、缺 `port`，照别的接口回 `SchemaUnknownField`、`SchemaMissingField`；都在 `details.field` 写明是哪一项（如 `ports[1].port`）。列表不用排好序。现在开不了的返回 409 `Conflict`，`details.reason` 按 02 第 7.4 节的表。端口的集合变了，声明的版本加一下发；新工作 VM 增加 Meridian 保护端口也加版本。只改 `protocol`、`plainHttp`、`note` 不加版本，马上生效；什么都没变返回 200、什么也不改。返回 `{generation, services}`，还没调度的组 `generation` 为空，`services` 的写法见下。审计照记正文（里面没有密钥）。M14 起每一项另有两个可选的：`meridian: true` 把它标成 Meridian，要 `protocol` 是 `http`、不收明文，一组至多一个，否则 400；标了的不能改回去，给 `false` 是 409（`MeridianPort`），新建工作 VM 上同代关闭后也不能当普通服务重开。`held: false` 放开恢复之后停着的端口（13 第 5 节），标成 Meridian 的同时放开。两个都不给就保持原样。标了的端口不在新列表里，就是关掉它，这一组的密钥全部作废 |
 | `PUT …/{id}/meridian/frozen` | `{frozen}` | M14 加。停掉或恢复这一组的 Meridian 入口，马上生效，不动密钥，不加版本，宿主机停止写入时也能做。没有标成 Meridian 的端口时 409（`NoMeridianPort`）。返回 `{services}` |
 | `DELETE /api/v1/tenants/{id}?confirm=<编号>&grace=<秒>` | — | 默认保留 86400 秒；`grace=0` 立即删除 |
 | `POST …/{id}/actions/undelete` | — | 保留期内撤销；工作 VM 的电源恢复为之前的设置 |
@@ -563,7 +563,9 @@ Caddy 总是用 `GET` 问，不带正文。这一问里客户端的头它一个�
 
 **Meridian 端口**（M14，08 第 8.16 条，13 第 3 节）。这种端口的 200 另带 `X-Claudam-Auth: meridian`，Caddy 看到它就再问一次。路径不在 13 第 3 节的清单里的，第一次就回 404 `path_not_open`。停用了的用户、你停掉的入口、恢复之后还没核对的端口，不在表里，回 404 `not_found`。各组密钥的摘要和路由读在同一张表里，用同一条 SQL 读。
 
-**内部接口** `GET /internal/service-key`。规矩同上一个，只对 Meridian 端口问：
+**受管实例**。第一问另回 `X-Claudam-Origin`（租户、目标、工作 VM 代次与凭据版本的非秘密标识）。Caddy 第二问只发往 `/run/claudam-route/origin.sock` 的 `GET /internal/origin`，带上该标识、服务主机名、原始方法、请求路径和用户认证头。两次都校验方法和路径，第二次校验标识与密钥，成功才用回答的 `Authorization` 覆盖原头，同时移除 `X-Api-Key` 和 Cookie。普通 HTTP 监听器不提供这个接口。受管转发和订阅读取均校验专用 CA 和当前实例的证书名称。
+
+**旧实例内部接口** `GET /internal/service-key`。规矩同上一个，只对旧 Meridian 端口问：
 
 | | 头 | 内容 |
 |---|---|---|
@@ -717,6 +719,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 
 | 项 | 默认 | 说明 |
 |---|---|---|
+| `CLAUDAM_ORIGIN_SOCKET` | 空 | 宿主机上的控制面单元设为 `/run/claudam-route/origin.sock`，只为受管 Meridian 提供第二次鉴权。为空时不启动该接口，受管转发不可用。 |
 | `CLAUDAM_LISTEN` | `0.0.0.0:7080`（容器内） | 宿主机一侧由端口映射限制到 127.0.0.1 |
 | `CLAUDAM_DATABASE_URL` | `postgres://claudam:…@db:5432/claudam` | 也可以用 `CLAUDAM_DATABASE_URL_FILE` 指向一个文件（Compose 的 secrets），两者都给时以前者为准 |
 | `CLAUDAM_KEYS_DIR` | `/keys` | 挂载你电脑上的密钥目录 |
@@ -951,3 +954,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 2026-12-28：第 2.1 节加 agent 的 `GET /v1/metrics/tenants/{name}/work`，第 4.6 节加 `GET /api/v1/tenants/{id}/metrics/work`（M14-19，08 第 5.26 条）。
 
 2026-12-28：第 4.6 节 `metrics/work`：去掉组建立之前的时间桶，回答加 `since`（08 第 5.26 条）。
+
+2026-12-29：受管 Meridian 的入口附带目标标识，第二次核对经受限 Unix 套接字。新建工作 VM 上已标记端口关闭后同代重开为普通端口仍报 409 MeridianPort。
+
+2026-12-29 · 受管端口使用带身份验证的 TLS，保护记录变动同步到 agent。

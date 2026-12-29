@@ -324,7 +324,15 @@ type DNSSpec struct {
 	DoH string `json:"doh"`
 }
 
+type MeridianSpec struct {
+	Issue string    `json:"issue"`
+	Port  int       `json:"port"`
+	Key   SecretRef `json:"key"`
+}
+
 type WorkSpec struct {
+	MeridianPorts     []int          `json:"meridianPorts,omitempty" claudam:"optional"`
+	Meridian          *MeridianSpec  `json:"meridian,omitempty" claudam:"optional"`
 	VMID              int            `json:"vmid"`
 	Incarnation       int64          `json:"incarnation"`
 	Sizes             Sizes          `json:"sizes"`

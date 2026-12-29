@@ -2,6 +2,7 @@ package tenant
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -259,13 +260,19 @@ func deleteFailedInfo(row sqlite.StepState, secrets []string) *resources.FailedI
 }
 
 // groupSecrets are the secret values of this group that must not show in
-// status.failed.message: the proxy username and password and the root
-// password hash. A secret that cannot be read has nothing to replace.
+// status.failed.message, including both representations of the TLS key.
+// A secret that cannot be read has nothing to replace.
 func (c *Controller) groupSecrets(ctx context.Context, t *tn) []string {
 	var out []string
 	var cred resources.ProxyCredentialsData
 	if c.A.SecretData(ctx, t.spec.Gateway.Proxy.Credentials, &cred) == nil {
 		out = append(out, cred.Username, cred.Password)
+	}
+	if m := t.spec.Work.Meridian; m != nil {
+		var d resources.MeridianKeyData
+		if c.A.SecretData(ctx, m.Key, &d) == nil && d.Valid() {
+			out = append(out, d.Key, d.PrivateKey, base64.StdEncoding.EncodeToString([]byte(d.PrivateKey)))
+		}
 	}
 	var hash resources.PasswordHashData
 	if c.A.SecretData(ctx, t.spec.Work.RootPasswordHash, &hash) == nil {

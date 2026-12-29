@@ -288,6 +288,19 @@ func (d *Deriver) input(ctx context.Context, tx pgx.Tx, t tenants.Tenant) (Input
 		return in, spec, err
 	}
 	in.HasStatus, in.Observed, in.AgentPhase, in.AgentEverReady = true, obs, phase, st.EverReady
+	if m := spec.Work.Meridian; m != nil && st.Work != nil && st.Work.Incarnation == spec.Work.Incarnation && st.ObservedGeneration == in.Generation {
+		if it, ok := resources.MeridianItem(spec.Work.Software, m.Port); ok {
+			for _, p := range st.Work.Software {
+				if p.Name == it.Name && p.Revision == it.Revision && p.State == resources.SoftwareDone {
+					for _, c := range st.Conditions {
+						if c.Type == resources.CondWorkSoftwareInstalled && c.Status == resources.CondTrue && c.ObservedGeneration == in.Generation {
+							in.MeridianVerified = true
+						}
+					}
+				}
+			}
+		}
+	}
 	if st.Blocked != nil {
 		in.BlockedReason = st.Blocked.Reason
 	}
@@ -334,6 +347,24 @@ func (d *Deriver) evaluate(ctx context.Context, tx pgx.Tx, s *txState, id string
 			}
 		}
 		dec := Decide(in)
+		// A takeover can restore the phase before the matching installation
+		// evidence. Confirm the incarnation even if the phase is unchanged.
+		if dec.To == tenants.Ready && (t.MeridianReadyInc != nil || spec.Work.Meridian != nil) &&
+			(t.MeridianReadyInc == nil || *t.MeridianReadyInc != spec.Work.Incarnation) {
+			if spec.Work.Meridian != nil && !in.MeridianVerified {
+				return nil
+			}
+			t.MeridianReadyInc = &spec.Work.Incarnation
+			if _, err := tx.Exec(ctx, `DELETE FROM meridian_ports WHERE tenant_id=$1 AND incarnation < $2`, id, spec.Work.Incarnation); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE tenants SET meridian_ready_inc=$2 WHERE id=$1`, id, spec.Work.Incarnation); err != nil {
+				return err
+			}
+			if t.EverReady {
+				s.delivered = append(s.delivered, t.ID)
+			}
+		}
 		switch {
 		case dec.ProxyFailure:
 			return d.proxyFailure(ctx, tx, s, &t, in, &spec, dec)

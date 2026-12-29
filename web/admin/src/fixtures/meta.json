@@ -479,6 +479,7 @@
           "type": "WorkSoftwareInstalled",
           "class": "Step",
           "reasons": [
+            "WaitingForSecret",
             "InstallFailed",
             "InstallTimeout",
             "PostInstallCheckFailed",

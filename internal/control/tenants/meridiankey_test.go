@@ -105,7 +105,7 @@ func TestMarkMeridian(t *testing.T) {
 		}
 	}
 
-	// An open port is marked afterwards: nothing changes for the host.
+	// An open port is marked afterwards: publish the protected port to the host.
 	if err := set(ports(3456, 8080)...); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestMarkMeridian(t *testing.T) {
 	if call(e, id, 3456, "") != 404 {
 		t.Fatal("an ordinary port asks for a key")
 	}
-	if err := set(meridian(3456), ports(8080)[0]); err != nil || e.Gen(id) != gen {
+	if err := set(meridian(3456), ports(8080)[0]); err != nil || e.Gen(id) != gen+1 {
 		t.Fatalf("%v, generation %d, was %d", err, e.Gen(id), gen)
 	}
 	_, value := newKey(t, e, id, "k")
@@ -523,5 +523,142 @@ func TestDistrustEntrances(t *testing.T) {
 	}
 	if call(e, id, 9000, "") != 401 || open(e, id, 9001) != "" {
 		t.Fatal("a marked port asks for a key, one still held is closed")
+	}
+}
+
+// Closing a port revokes the user's keys, but the VM can still be listening.
+func TestMeridianReservation(t *testing.T) {
+	e, id := withMeridian(t)
+	set := func(list ...tenants.PortSetting) error {
+		_, err := e.Tenants.SetServicePorts(e.Ctx, id, list)
+		return err
+	}
+	for _, change := range [][]tenants.PortSetting{nil, {meridian(3457)}, nil} {
+		if err := set(change...); err != nil {
+			t.Fatal(err)
+		}
+		if why, _ := reasonOf(t, set(ports(3456)...)); why != tenants.ReasonMeridianPort {
+			t.Fatal(why)
+		}
+		if open(e, id, 3456) != "" {
+			t.Fatal("ordinary route to reserved port")
+		}
+	}
+	// Even an inconsistent row must not get into a fresh route snapshot.
+	e.Exec(`UPDATE tenants SET service_ports='[{"port":3456,"protocol":"http"}]' WHERE id=$1`, id)
+	if err := e.Routes.Reload(e.Ctx); err != nil || open(e, id, 3456) != "" {
+		t.Fatal("unsafe route reload", err)
+	}
+	if err := set(meridian(3456)); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if why, _ := reasonOf(t, set(ports(3456)...)); why != tenants.ReasonMeridianPort {
+		t.Fatal(why)
+	}
+	e.Deliver("metal-a")
+	e.ReportTenant(id, ctltest.Report{Phase: resources.TenantReady, EverReady: true})
+	if err := set(ports(3456)...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Existing work VMs keep their routes and keys across a control upgrade,
+// routine operator edits and a subsequent Ready report.
+func TestMeridianAlreadyDelivered(t *testing.T) {
+	e, id := svcReady(t)
+	// A row as it would be after upgrading from migration 20.
+	e.Exec(`UPDATE tenants SET meridian_ready_inc=NULL WHERE id=$1`, id)
+	e.AddUser("a", 1)
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{meridian(3456)}); err != nil {
+		t.Fatal(err)
+	}
+	setOwner(t, e, id, who("a"), false)
+	_, userKey := newKey(t, e, id, "existing")
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{meridian(3456), ports(8080)[0]}); err != nil {
+		t.Fatal(err)
+	}
+	e.Deliver("metal-a")
+	e.ReportTenant(id, ctltest.Report{Phase: resources.TenantReady, EverReady: true})
+	e.WantPhase(id, tenants.Ready, "")
+	wantCall(t, e, "existing key", id, 200, userKey)
+	if e.Tenant(id).MeridianReadyInc != nil || e.Spec(id).Work.Meridian != nil ||
+		e.Count(`SELECT count(*) FROM meridian_ports WHERE tenant_id=$1`, id) != 0 ||
+		e.Count(`SELECT count(*) FROM secrets WHERE name=$1`, core.MeridianSecretName(id)) != 0 {
+		t.Fatal("enrolled a previously delivered VM")
+	}
+	if open(e, id, 8080) == "" {
+		t.Fatal("ordinary route was suspended")
+	}
+	// A separately requested replacement is a new VM.
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian)
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e.Tenant(id).MeridianReadyInc == nil || e.Spec(id).Work.Meridian == nil ||
+		e.Count(`SELECT count(*) FROM meridian_ports WHERE tenant_id=$1 AND port=3456`, id) != 1 {
+		t.Fatal("new work VM lacks protection")
+	}
+}
+
+func TestManagedMeridian(t *testing.T) {
+	e, id := withMeridian(t)
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian-1)
+	if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err == nil {
+		t.Fatal("old agent accepted")
+	}
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian)
+	var prev, prevTag string
+	for range 2 {
+		if _, err := e.Tenants.ResetWork(e.Ctx, id, ""); err != nil {
+			t.Fatal(err)
+		}
+		spec := e.Spec(id)
+		if spec.Work.Meridian == nil || spec.Work.Meridian.Port != 3456 || minRev(t, e, id) != resources.RevisionMeridian {
+			t.Fatal("missing managed instance")
+		}
+		if _, ok := e.Routes.MeridianAt(id); ok {
+			t.Fatal("sent the new credential before replacement")
+		}
+		e.Deliver("metal-a")
+		reportManaged(e, id)
+		_, tag, d, ok := e.Routes.SubscriptionTarget(id)
+		if !ok || tag == "" || !d.Valid() || prev == d.Key || tag == prevTag {
+			t.Fatal("missing or reused instance credential")
+		}
+		if d.PrivateKey != "" || d.Cert != "" {
+			t.Fatal("route snapshot retained the server key pair")
+		}
+		if strings.Contains(spec.Work.Software[1].Script, d.Key) || e.Count(`SELECT count(*) FROM resources WHERE name=$1 AND strpos(spec::text,$2)>0`, id, d.Key) != 0 {
+			t.Fatal("key in declaration")
+		}
+		_, userKey := newKey(t, e, id, "model")
+		if k, found, fits := e.Routes.Authorize(core.IDKey(id), 3456, tag, userKey); !found || !fits || k != d {
+			t.Fatal("origin authorization failed")
+		}
+		if k, _, fits := e.Routes.Authorize(core.IDKey(id), 3456, tag+"wrong", userKey); fits || k.Valid() {
+			t.Fatal("stale target accepted")
+		}
+		if k, _, fits := e.Routes.Authorize(core.IDKey(id), 3456, tag, d.Key); fits || k.Valid() {
+			t.Fatal("origin key accepted as user key")
+		}
+		prev, prevTag = d.Key, tag
+	}
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{meridian(3457)}); err == nil {
+		t.Fatal("moved managed credential to another port")
+	}
+	e.Exec(`UPDATE secrets SET purged_at=now() WHERE name=$1`, core.MeridianSecretName(id))
+	if err := e.Routes.Reload(e.Ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.Routes.MeridianAt(id); ok {
+		t.Fatal("anonymous fallback")
 	}
 }

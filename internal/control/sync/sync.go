@@ -1142,11 +1142,12 @@ func (s *Syncer) unreleasedTenants(ctx context.Context, host string) ([]string, 
 
 // secretReferenced is true when a current spec of a resource not purged
 // references the secret version s (03 §3.2): a Tenant's proxy credentials
-// or password hash, an AccessPoint account's platform or host key.
+// or password hash or Meridian key, an AccessPoint account's platform or host key.
 const secretReferenced = `EXISTS (
 	SELECT 1 FROM resources r WHERE r.host = s.host AND r.deleted_at IS NULL AND (
 		(r.kind = 'Tenant' AND (
 			(r.spec->'gateway'->'proxy'->'credentials'->>'name' = s.name AND (r.spec->'gateway'->'proxy'->'credentials'->>'version')::bigint = s.version)
+			OR (r.spec->'work'->'meridian'->'key'->>'name' = s.name AND (r.spec->'work'->'meridian'->'key'->>'version')::bigint = s.version)
 			OR (r.spec->'work'->'rootPasswordHash'->>'name' = s.name AND (r.spec->'work'->'rootPasswordHash'->>'version')::bigint = s.version)))
 		OR (r.kind = 'AccessPoint' AND EXISTS (
 			SELECT 1 FROM jsonb_array_elements(COALESCE(r.spec->'accounts', '[]'::jsonb)) a WHERE

@@ -386,7 +386,7 @@ function PortEditor({
                     />
                     Meridian
                   </label>
-                  {r.marked && <span className="text-xs text-muted-foreground">标记去不掉：不当 Meridian 用了，就关掉这个端口</span>}
+                  {r.marked && <span className="text-xs text-muted-foreground">新建工作 VM 上，关闭后也不能改为普通端口</span>}
                   {r.held && !r.marked && (
                     <label className="flex items-center gap-1.5">
                       <Checkbox
@@ -455,12 +455,12 @@ function Effects({ change, owned }: { change: Change; owned: boolean }) {
           {marked.length > 0 && (
             <>
               <li className="font-medium">{marked.join("、")} 标成 Meridian：不带平台密钥的请求都会被拒</li>
-              <li>Meridian 在 VM 里要听 0.0.0.0，不设 MERIDIAN_API_KEY</li>
-              <li>开组时装好的 Meridian 只听当时挑的端口，不会跟着这里换：要换，先关掉旧的再重装</li>
+              <li>受管 Meridian 只监听本机，由组内 TLS 服务转发。请保留 MERIDIAN_API_KEY、证书和网关来源限制</li>
+              <li>关闭受管端口后只能原样重开。需要更换端口时，先关闭旧端口，再重装工作 VM</li>
               {!owned && <li className="text-warning-text">这一组还没有归属，没有人能创建密钥</li>}
             </>
           )}
-          {keysOf !== null && <li className="font-medium text-danger-text">{keysOf} 是 Meridian：用户的密钥全部作废，以后再开要重新创建</li>}
+          {keysOf !== null && <li className="font-medium text-danger-text">{keysOf} 是 Meridian：用户的密钥全部作废，以后再开要重新创建。新建工作 VM 在重装前不能按普通端口重开</li>}
           {plain.length > 0 && <li className="font-medium text-danger-text">{plain.join("、")} 也收 http://：密钥和内容路上谁都看得到</li>}
           {closed.length > 0 && <li>关掉 {closed.join("、")}：新的请求当即 404，已经连着的一两分钟内断</li>}
           {moves ? (

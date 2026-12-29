@@ -110,6 +110,7 @@ const (
 	hdrUpstream      = "X-Claudam-Upstream"
 	hdrProto         = "X-Claudam-Proto"
 	hdrAuth          = "X-Claudam-Auth"
+	hdrOrigin        = "X-Claudam-Origin"
 	hdrError         = "X-Claudam-Error"
 )
 
@@ -170,7 +171,7 @@ func (s *Server) serviceRoute(w http.ResponseWriter, r *http.Request) {
 		serviceNotFound(w)
 		return
 	}
-	upstream, p, ok := s.Tenants.Routes.Lookup(key, port)
+	upstream, p, tag, ok := s.Tenants.Routes.LookupRoute(key, port)
 	if !ok {
 		serviceNotFound(w)
 		return
@@ -185,6 +186,13 @@ func (s *Server) serviceRoute(w http.ResponseWriter, r *http.Request) {
 			serviceError(w, http.StatusNotFound, "path_not_open", "This path cannot be reached from outside.")
 			return
 		}
+		if tag != "" {
+			if !modelMethod(r) {
+				serviceNotFound(w)
+				return
+			}
+			w.Header().Set(hdrOrigin, tag)
+		}
 		w.Header().Set(hdrAuth, "meridian")
 	}
 	w.Header().Set(hdrUpstream, upstream.String())
@@ -197,6 +205,30 @@ func (s *Server) serviceRoute(w http.ResponseWriter, r *http.Request) {
 // so what callers show to other services never gets here. Like
 // serviceRoute it answers from memory, and nothing of the request is logged.
 func (s *Server) serviceKey(w http.ResponseWriter, r *http.Request) {
+	s.checkServiceKey(w, r, "")
+}
+
+func modelMethod(r *http.Request) bool {
+	path, _, _ := strings.Cut(r.Header.Get("X-Forwarded-Uri"), "?")
+	method := r.Header.Get("X-Forwarded-Method")
+	if path == "/v1/models" {
+		return method == http.MethodGet
+	}
+	return meridianPaths[path] && method == http.MethodPost
+}
+
+// OriginAuth is served exclusively on the restricted Caddy socket. Never
+// mount it on the public API or on the loopback HTTP listener.
+func (s *Server) OriginAuth(w http.ResponseWriter, r *http.Request) {
+	tag := r.Header.Get(hdrOrigin)
+	if r.Method != "GET" || r.URL.Path != "/internal/origin" || tag == "" || !modelMethod(r) {
+		serviceNotFound(w)
+		return
+	}
+	s.checkServiceKey(w, r, tag)
+}
+
+func (s *Server) checkServiceKey(w http.ResponseWriter, r *http.Request, tag string) {
 	idKey, port, ok := s.fromCaddy(w, r)
 	if !ok {
 		return
@@ -205,7 +237,7 @@ func (s *Server) serviceKey(w http.ResponseWriter, r *http.Request) {
 	if scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
 		keys = append(keys, strings.TrimSpace(token))
 	}
-	found, fits := s.Tenants.Routes.KeyFits(idKey, port, keys...)
+	origin, found, fits := s.Tenants.Routes.Authorize(idKey, port, tag, keys...)
 	switch {
 	case !found:
 		serviceNotFound(w)
@@ -217,6 +249,10 @@ func (s *Server) serviceKey(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`))
 	default:
+		if tag != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Authorization", "Bearer "+origin.Key)
+		}
 		w.WriteHeader(http.StatusOK)
 	}
 }

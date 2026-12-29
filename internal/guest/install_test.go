@@ -274,3 +274,35 @@ func TestInstallCallsAreASCII(t *testing.T) {
 		}
 	}
 }
+
+func TestMeridianEnvelope(t *testing.T) {
+	it := resources.SoftwareItem{Name: "meridian", Revision: 3, TimeoutSeconds: 90, Script: resources.MeridianInstallMark + "\ntrue", Verify: "true"}
+	key := fixture.MeridianIdentity()
+	if _, err := InstallStart(it); err == nil {
+		t.Fatal("managed item without credential")
+	}
+	if _, err := InstallMeridianStart(it, 23456, resources.MeridianKeyData{}); err == nil {
+		t.Fatal("accepted empty key")
+	}
+	if _, err := InstallMeridianStart(it, 23456, key); err == nil {
+		t.Fatal("marker alone authorized delivery")
+	}
+	it.Script, it.Verify = resources.MeridianInstaller(23456), resources.MeridianVerify
+	if _, err := InstallMeridianStart(it, 23457, key); err == nil {
+		t.Fatal("wrong port authorized delivery")
+	}
+	b, err := InstallMeridianStart(it, 23456, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	start := strings.Index(s, `cat >"$S.sh.tmp"`)
+	if strings.Count(s, key.Key) != 1 || start < 0 || strings.Contains(s[start:], key.Key) || strings.Index(s, key.Key) < strings.Index(s, "flock -n") {
+		t.Fatal("credential outside locked setup")
+	}
+	c := exec.Command("sh", "-n")
+	c.Stdin = strings.NewReader(s)
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+}

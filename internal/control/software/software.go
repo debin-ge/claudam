@@ -178,6 +178,9 @@ func Validate(name string, in Input) (Item, error) {
 	if err := validRequires(name, it.Requires); err != nil {
 		return it, err
 	}
+	if strings.Contains(it.Script, resources.MeridianInstallMark) && (it.Name != "meridian" || !strings.Contains(it.Script, PortMark)) {
+		return it, resources.Errf(resources.CodeSchemaInvalidValue, "the Meridian credential marker requires the meridian item and a service port").WithDetail("field", "script")
+	}
 	if strings.Contains(it.Verify, PortMark) {
 		return it, resources.Errf(resources.CodeSchemaInvalidValue, "verify: %s is only replaced in the script", PortMark).WithDetail("field", "verify")
 	}

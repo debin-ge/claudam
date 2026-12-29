@@ -14,6 +14,7 @@ import (
 	guestexec "claudam/internal/agent/executors/guest"
 	"claudam/internal/reconcile"
 	"claudam/internal/resources"
+	"claudam/internal/resources/fixture"
 	"claudam/internal/store/sqlite"
 	"claudam/test/fakepve"
 )
@@ -785,5 +786,72 @@ func TestSoftwareWaysOutOfFailed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func withManagedMeridian(t *testing.T) *env {
+	t.Helper()
+	e := withSoftware(t)
+	e.spec.Work.Software[1].Script = resources.MeridianInstaller(23456)
+	e.spec.Work.Software[1].Verify = resources.MeridianVerify
+	e.spec.Work.MeridianPorts = []int{23456}
+	ref := resources.SecretRef{Name: "meridian-" + id, Version: 1}
+	e.spec.Work.Meridian = &resources.MeridianSpec{Issue: strings.Repeat("a", 32), Port: 23456, Key: ref}
+	e.declare()
+	return e
+}
+
+func TestMeridianWrongIssuance(t *testing.T) {
+	e := withManagedMeridian(t)
+	ref := e.spec.Work.Meridian.Key
+	// Same secret name and version, but an otherwise valid certificate
+	// from a different issuance must never be sent to this guest.
+	d := fixture.MeridianIdentity()
+	body, err := json.Marshal(map[string]any{"type": resources.SecretMeridianKey, "data": d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.PutSecret(context.Background(), ref.Name, ref.Version, body); err != nil {
+		t.Fatal(err)
+	}
+	e.until(200, "rejected mismatched credential", reasonIs("WaitingForSecret"))
+	if e.g.inst.Starts(workID, "meridian", 1) != 0 || strings.Contains(e.logs.String()+e.statusJSON()+e.allEvents(), d.Key) {
+		t.Fatal("delivered or disclosed a different issuance")
+	}
+}
+
+func TestMeridianInstallSecret(t *testing.T) {
+	e := withManagedMeridian(t)
+	ref := e.spec.Work.Meridian.Key
+	e.until(200, "waiting for instance key", reasonIs("WaitingForSecret"))
+	if e.g.inst.Starts(workID, "meridian", 1) != 0 {
+		t.Fatal("started without key")
+	}
+	d := fixture.MeridianIdentityFor(e.spec.Work.Meridian.OriginName(id, e.spec.Gateway.EgressAddress, e.spec.Work.Incarnation))
+	key := d.Key
+	put := func(k string) error {
+		d.Key = k
+		b, _ := json.Marshal(map[string]any{"type": resources.SecretMeridianKey, "data": d})
+		_, err := e.a.PutSecret(context.Background(), ref.Name, ref.Version, b)
+		return err
+	}
+	if err := put(key + "\n"); err == nil {
+		t.Fatal("malformed credential accepted")
+	}
+	if err := put(key); err != nil {
+		t.Fatal(err)
+	}
+	e.until(100, "ready", func(st resources.TenantStatus) bool { return st.Phase == resources.TenantReady })
+	if e.g.inst.Starts(workID, "meridian", 1) != 1 {
+		t.Fatal("expected one install")
+	}
+	st := e.status()
+	c := softwareCond(st)
+	if c.Status != resources.CondTrue || c.ObservedGeneration != st.ObservedGeneration || st.Work == nil ||
+		st.Work.Incarnation != e.spec.Work.Incarnation || itemState(st, "meridian") != resources.SoftwareDone {
+		t.Fatal("Ready lacks installation evidence")
+	}
+	if strings.Contains(e.logs.String()+e.statusJSON()+e.allEvents(), key) {
+		t.Fatal("credential disclosed")
 	}
 }

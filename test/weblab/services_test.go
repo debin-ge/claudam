@@ -197,7 +197,7 @@ func services(t *testing.T, l *lab, tn *tenant, dir string, roots *x509.CertPool
 		t.Fatalf("%v %s", err, out)
 	}
 	extra := []string{"-e", "CLAUDAM_SERVICE_DOMAIN=" + domain, "-v", etc + ":/etc/claudam-web:ro",
-		"-v", certs + ":/certs:ro", "-v", tn.bin + ":/upstream:ro"}
+		"-v", etc + "/service-origin-pull-ca.crt:/run/claudam-route/ca.pem:ro", "-v", certs + ":/certs:ro", "-v", tn.bin + ":/upstream:ro"}
 	runHostWeb(t, dir, domain, extra...)
 
 	pool := x509.NewCertPool()

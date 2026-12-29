@@ -176,6 +176,22 @@ func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) 
 			if err != nil {
 				return err
 			}
+			// A delivered VM will never run new install items. A PATCH
+			// cannot migrate an old VM or redirect an existing credential.
+			if m := spec.Work.Meridian; m != nil {
+				old, had := resources.MeridianItem(spec.Work.Software, m.Port)
+				next, ok := resources.MeridianItem(items, 0)
+				if !had || !ok || next.Revision != old.Revision {
+					return resources.Errf(resources.CodeConflict, "cannot remove or replace the bound Meridian installer").WithDetail("reason", ReasonMeridianPort)
+				}
+			}
+			if resources.NeedsMeridianKey(items) {
+				m := spec.Work.Meridian
+				current, ok := meridianPort(t.Services)
+				if t.DeliveredAt != nil && (m == nil || !ok || m.Port != current.Port) {
+					return resources.Errf(resources.CodeConflict, "managed Meridian requires a work VM reset").WithDetail("reason", ReasonMeridianPort)
+				}
+			}
 			if err := copySoftware(ctx, tx, t, spec, *p.Software, items); err != nil {
 				return err
 			}
@@ -221,9 +237,13 @@ func copySoftware(ctx context.Context, tx pgx.Tx, t *Tenant, spec *resources.Ten
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if rev < resources.RevisionWorkSoftware {
+		minRev := resources.RevisionWorkSoftware
+		if resources.NeedsMeridianKey(items) {
+			minRev = resources.RevisionMeridian
+		}
+		if rev < minRev {
 			return resources.Errf(resources.CodeConflict, "the agent on %s is at schema revision %d; install items need %d",
-				t.HostName(), rev, resources.RevisionWorkSoftware).WithDetail("reason", ReasonAgentTooOld)
+				t.HostName(), rev, minRev).WithDetail("reason", ReasonAgentTooOld)
 		}
 	}
 	spec.Work.Software = declaredSoftware(items)
@@ -287,6 +307,12 @@ func (s *Service) ResetWork(ctx context.Context, id, template string) (int64, er
 		if err != nil {
 			return err
 		}
+		spec.Work.Incarnation++
+		spec.Work.Meridian = nil
+		spec.Work.MeridianPorts = nil
+		if err := EnableMeridianProtection(ctx, tx, t); err != nil {
+			return err
+		}
 		if err := copySoftware(ctx, tx, t, spec, names, items); err != nil {
 			return err
 		}
@@ -311,7 +337,6 @@ func (s *Service) ResetWork(ctx context.Context, id, template string) (int64, er
 			return err
 		}
 		spec.Work.RootPasswordHash.Version = ver
-		spec.Work.Incarnation++
 		// They were for the Meridian that goes with the old work VM.
 		return dropMeridianKeys(ctx, tx, t.ID)
 	})

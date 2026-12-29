@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -28,6 +29,7 @@ import (
 	"claudam/internal/control/googleid"
 	"claudam/internal/control/keys"
 	"claudam/internal/control/mailer"
+	"claudam/internal/control/meridian"
 	"claudam/internal/control/portal"
 	"claudam/internal/control/portalcfg"
 	"claudam/internal/control/portalenv"
@@ -43,6 +45,7 @@ import (
 // Config is claudam-control's configuration (03 §5).
 type Config struct {
 	Listen            string
+	OriginSocket      string
 	DatabaseURL       string
 	KeysDir           string
 	BackupDir         string
@@ -124,6 +127,7 @@ func FromEnv() (Config, error) {
 		return Config{}, fmt.Errorf("CLAUDAM_ALLOWED_HOSTS is no longer read: %s", allowedHostsGone)
 	}
 	c := Config{
+		OriginSocket:      os.Getenv("CLAUDAM_ORIGIN_SOCKET"),
 		Listen:            env("CLAUDAM_LISTEN", "0.0.0.0:7080"),
 		DatabaseURL:       os.Getenv("CLAUDAM_DATABASE_URL"),
 		KeysDir:           env("CLAUDAM_KEYS_DIR", "/keys"),
@@ -365,7 +369,7 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 		log.Info("filled access point host public keys", "tenants", n)
 	}
 	a.Access = &accesspoint.Checker{DB: db, Vault: k.Master, Log: log, Off: cfg.ExternalChecksOff}
-	a.Routes = &tenants.Routes{DB: db, Log: log}
+	a.Routes = &tenants.Routes{DB: db, Vault: k.Master, Log: log}
 	a.Status = &status.Deriver{DB: db, Vault: k.Master, Log: log, Kick: kick, MaxSwaps: cfg.ProxyMaxSwaps, Breaker: cfg.ProxyBreaker,
 		AccessPointChanged: a.Access.Changed, Routes: a.Routes}
 	a.Sched = &scheduler.Scheduler{DB: db, Vault: k.Master, Log: log, Kick: kick, ServiceDomain: cfg.ServiceDomain}
@@ -525,6 +529,33 @@ func (a *App) Run(ctx context.Context) error {
 
 // Serve runs the sync and the API on ln until ctx ends.
 func (a *App) Serve(ctx context.Context, ln net.Listener) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	srv := &http.Server{Handler: limitBodies(a.API.Handler(), bodyTime), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 2)
+	if path := a.Cfg.OriginSocket; path != "" {
+		var root []byte
+		if err := a.DB.Tx(ctx, func(tx pgx.Tx) error {
+			var err error
+			root, err = meridian.PublicRoot(ctx, tx, a.Keys.Master)
+			return err
+		}); err != nil {
+			ln.Close()
+			return err
+		}
+		if err := writeOriginRoot(filepath.Join(filepath.Dir(path), "ca.pem"), root); err != nil {
+			ln.Close()
+			return err
+		}
+		local, err := listenOrigin(path)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		private := &http.Server{Handler: http.HandlerFunc(a.API.OriginAuth), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+		defer private.Close()
+		go func() { errc <- private.Serve(local) }()
+	}
 	go a.Sync.Run(ctx)
 	go a.runJobs(ctx)
 	go a.Backups.Run(ctx)
@@ -532,8 +563,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	if a.Portal != nil {
 		go a.Portal.Run(ctx)
 	}
-	srv := &http.Server{Handler: limitBodies(a.API.Handler(), bodyTime), ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 1)
+	defer srv.Close()
 	go func() { errc <- srv.Serve(ln) }()
 	select {
 	case <-ctx.Done():

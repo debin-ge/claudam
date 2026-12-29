@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -93,12 +94,50 @@ func InstallStart(it resources.SoftwareItem) ([]byte, error) {
 	if err := resources.ValidateSoftwareItem("", it); err != nil {
 		return nil, err
 	}
+	if resources.NeedsMeridianKey([]resources.SoftwareItem{it}) {
+		return nil, errors.New("missing Meridian installation credential")
+	}
 	return installStartScript(it.Name, it.Revision, it.TimeoutSeconds, it.Script, it.Verify)
+}
+
+// InstallMeridianStart writes the credential after taking the install
+// lock and before the runner starts. The value is only in guest stdin,
+// never in the persisted script, command line or install log.
+func InstallMeridianStart(it resources.SoftwareItem, port int, key resources.MeridianKeyData) ([]byte, error) {
+	if err := resources.ValidateSoftwareItem("", it); err != nil {
+		return nil, err
+	}
+	if _, ok := resources.MeridianItem([]resources.SoftwareItem{it}, port); port <= 0 || !ok || !key.ValidDelivery() {
+		return nil, errors.New("invalid Meridian installation credential")
+	}
+	setup := `install -d -m 0700 /etc/meridian
+(umask 077
+ tmp=$(mktemp /etc/meridian/.key.XXXXXXXX)
+ cat >"$tmp" <<'CLAUDAM_KEY_END'
+` + key.Key + `
+CLAUDAM_KEY_END
+ mv -f "$tmp" /etc/meridian/instance.key)
+`
+	// Encode PEMs so none of the credential data is interpreted as shell.
+	for _, f := range []struct{ name, value string }{{"tls.key", key.PrivateKey}, {"tls.crt", key.Cert}, {"ca.crt", key.CA}, {"server.name", key.Name}} {
+		setup += fmt.Sprintf(`(umask 077
+ tmp=$(mktemp /etc/meridian/.tls.XXXXXXXX)
+ base64 -d >"$tmp" <<'CLAUDAM_FILE_END'
+%s
+CLAUDAM_FILE_END
+ mv -f "$tmp" /etc/meridian/%s)
+`, base64.StdEncoding.EncodeToString([]byte(f.value)), f.name)
+	}
+	return installEnvelope(it.Name, it.Revision, it.TimeoutSeconds, it.Script, it.Verify, setup)
 }
 
 // installStartScript builds the call without the range checks on the
 // timeout, so the container test can use a short one.
 func installStartScript(name string, rev int64, timeout int, script, verify string) ([]byte, error) {
+	return installEnvelope(name, rev, timeout, script, verify, "")
+}
+
+func installEnvelope(name string, rev int64, timeout int, script, verify, credential string) ([]byte, error) {
 	if !resources.ValidSoftwareName(name) || rev < 1 || timeout < 1 {
 		return nil, errors.New("install start: bad name, revision or timeout")
 	}
@@ -107,7 +146,7 @@ func installStartScript(name string, rev int64, timeout int, script, verify stri
 		return nil, errors.New("install start: empty script or multi-line verify")
 	}
 	d := heredocDelimiter(script, verify)
-	body := strings.NewReplacer("@DELIM@", d, "@SCRIPT@", script, "@VERIFY@", verify,
+	body := strings.NewReplacer("@CREDENTIAL@\n", credential, "@DELIM@", d, "@SCRIPT@", script, "@VERIFY@", verify,
 		"@RUNNER@", strings.TrimRight(installRunner, "\n")).Replace(installStart)
 	out := installHeader(name, rev, timeout) + installCommon + body
 	if len(out) > MaxInstallInput {

@@ -3,6 +3,7 @@ package api
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -524,4 +525,58 @@ func TestTakeoverClosesEntrances(t *testing.T) {
 	if r := x.do("GET", "/api/v1/tenants/"+id, x.e.Keys.Token, "", nil); !strings.Contains(r.raw, `"held":true`) {
 		t.Fatalf("%d %s", r.code, r.raw)
 	}
+}
+
+// The ordinary HTTP interface can never return a VM credential.
+func TestMeridianOriginAuth(t *testing.T) {
+	x := newSessEnv(t)
+	id, _, _ := x.meridianTenant()
+	x.e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
+	if _, err := x.e.Tenants.ResetWork(x.e.Ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	x.e.Deliver("metal-a")
+	x.e.ReportTenant(id, ctltest.Report{Phase: resources.TenantReady, EverReady: true, VerifiedMeridian: true})
+	_, key, err := x.e.Tenants.CreateMeridianKey(x.e.Ctx, id, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := core.IDKey(id) + "3456.claudam.example"
+	_, tag, origin, ok := x.e.Routes.SubscriptionTarget(id)
+	if !ok || !origin.Valid() || tag == "" {
+		t.Fatal("origin missing")
+	}
+	req := httptest.NewRequest("GET", "/internal/origin", nil)
+	req.Host = localHost
+	for h, v := range map[string]string{hdrServiceHost: name, hdrServiceScheme: "https", hdrOrigin: tag, "X-Forwarded-Uri": "/v1/messages", "X-Forwarded-Method": "POST", "X-Api-Key": key} {
+		req.Header.Set(h, v)
+	}
+	first := httptest.NewRecorder()
+	x.s.serviceRoute(first, req)
+	if first.Code != 200 || first.Header().Get(hdrOrigin) != tag || first.Header().Get("Authorization") != "" {
+		t.Fatal("bad route")
+	}
+	for _, handler := range []http.HandlerFunc{x.s.serviceKey, x.s.Handler().ServeHTTP} {
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code == 200 || w.Header().Get("Authorization") != "" || strings.Contains(w.Body.String(), origin.Key) {
+			t.Fatal("credential disclosed on HTTP")
+		}
+	}
+	for h, bad := range map[string]string{"": "", "X-Api-Key": "wrong", hdrOrigin: "stale", "X-Forwarded-Uri": "/profiles/list", "X-Forwarded-Method": "GET", hdrServiceHost: core.IDKey(id) + "8080.claudam.example"} {
+		r := req.Clone(req.Context())
+		if h != "" {
+			r.Header.Set(h, bad)
+		}
+		w := httptest.NewRecorder()
+		x.s.OriginAuth(w, r)
+		if h == "" {
+			if w.Code != 200 || w.Header().Get("Authorization") != "Bearer "+origin.Key {
+				t.Fatal("private auth rejected")
+			}
+		} else if w.Code == 200 || w.Header().Get("Authorization") != "" {
+			t.Errorf("authorized invalid %s", h)
+		}
+	}
+	x.noTokens(origin.Key, key)
 }

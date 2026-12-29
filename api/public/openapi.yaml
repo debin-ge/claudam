@@ -2947,7 +2947,8 @@ paths:
 
         meridian marks the one port that is the tenant's Meridian (protocol http, no plainHttp): the platform then
         lets a request through only with one of the tenant's keys. Left out it stays as it is; true to false is 409
-        MeridianPort, for that would open it to everybody. Closing the port deletes the keys. held false opens a port
+        MeridianPort. Closing revokes the keys. On newly provisioned work VMs the port remains reserved until the replacement VM is ready.
+        Reopening as ordinary or moving a managed instance to another port returns 409 MeridianPort. A new mark on a new work VM requires agent revision 8 and updates its declaration even for an already open port. held false opens a port
         that is closed since a restore or a takeover.
       parameters:
         - {$ref: "#/components/parameters/TenantId"}
@@ -3032,7 +3033,7 @@ paths:
           (default Steps); rebuild-gateway {template?} (409 GatewayTemplateTooOld when ports are open and the template
           cannot serve them); reset-work {confirm: <id>, template?}
           (all install items as they are now are copied in; when no tenant can have them together it is 400 and
-          nothing changes; with any on an agent below schema revision 3 it is 409 AgentTooOld; an item that asks for a port gets the
+          nothing changes; with any on an agent below schema revision 3 it is 409 AgentTooOld; only the built-in Meridian installer and verification command may request an automatic port on a new VM (agent revision 8). It gets the
           tenant's Meridian port, or a new random one, 409 with details.reason ServicePortsFull, ServicesDisabled,
           AgentTooOld or GatewayTemplateTooOld when none can be opened); undelete none; generate-access-key
           {confirm: <id>} (a new login key replaces the registered key and its private key is stored; the old one no

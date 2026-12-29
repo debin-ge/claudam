@@ -10,6 +10,7 @@ import (
 
 func TenantVNet(id string) string             { return "tn" + id }
 func ProxySecretName(id string) string        { return "proxy-" + id }
+func MeridianSecretName(id string) string     { return "meridian-" + id }
 func WorkPasswordSecretName(id string) string { return "workpw-" + id }
 
 // Names is a host's naming family (08 rule 3.5): the names of the PVE

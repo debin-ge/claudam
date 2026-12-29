@@ -20,6 +20,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"claudam/internal/resources"
+	"claudam/internal/resources/fixture"
 )
 
 const (
@@ -513,4 +516,34 @@ func TestInContainerSeconds(t *testing.T) {
 	// Killed before its time (as the kernel does when memory runs out):
 	// 137 but not a timeout.
 	want(t, "killed by a signal", st, InstallFailed, "script", 137)
+}
+
+func TestInContainerMeridianCredentialDelivery(t *testing.T) {
+	b := newBox(t)
+	d := fixture.MeridianIdentity()
+	it := resources.SoftwareItem{Name: "meridian", Revision: 1, TimeoutSeconds: 60,
+		Script: resources.MeridianInstaller(23456), Verify: resources.MeridianVerify}
+	in, err := InstallMeridianStart(it, 23456, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only run the delivery wrapper. This box has no systemd or network.
+	wrapped := strings.Replace(string(in), strings.TrimRight(it.Script, "\n"), "test -s /etc/meridian/instance.key", 1)
+	in = []byte(strings.Replace(wrapped, it.Verify, `test "$(stat -c '%u:%a:%s' /etc/meridian/instance.key)" = 0:600:65`, 1))
+	for range 2 {
+		out, rc, _ := b.call(in)
+		if rc != 0 || strings.Contains(out, d.Key) {
+			t.Fatalf("credential delivery failed, exit=%d", rc)
+		}
+		if st := b.wait("meridian", 15*time.Second); st.State != InstallDone {
+			t.Fatalf("credential delivery %s, stage=%s exit=%v", st.State, st.Stage, st.Exit)
+		}
+	}
+	if _, rc := b.sh(`test "$(stat -c '%u:%a' /etc/meridian)" = 0:700 || exit 1
+ for f in tls.key tls.crt ca.crt server.name; do
+   test -s /etc/meridian/$f && test "$(stat -c '%u:%a' /etc/meridian/$f)" = 0:600 || exit 1
+ done
+ grep -rqFf /etc/meridian/instance.key /var/lib/claudam-install /var/log/claudam-install; test $? = 1`); rc != 0 {
+		t.Fatal("credential found in persisted scripts or log")
+	}
 }

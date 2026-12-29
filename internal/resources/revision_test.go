@@ -19,6 +19,7 @@ func TestMinSchemaRevision(t *testing.T) {
 		{resources.KindHostConfig, `{"sdn":{"zone":"cczone"}}`, 1},
 		{resources.KindHostConfig, `{"sdn":{"zone":"claudam"}}`, 4},
 		{resources.KindTenant, `{"state":"Present"}`, 1},
+		{resources.KindTenant, `{"work":{"meridian":{"port":23456}}}`, 8},
 		{resources.KindTemplate, `{"role":"Gateway"}`, 1},
 		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":1}}`, 1},
 		{resources.KindTemplate, `{"role":"Gateway","recipe":{"version":2}}`, 4},
@@ -50,14 +51,14 @@ func TestMinSchemaRevision(t *testing.T) {
 			t.Errorf("%s %s: %d, want %d", c.kind, c.spec, got, c.want)
 		}
 	}
-	for typ, want := range map[string]int{resources.SecretProxyCredentials: 1, resources.SecretPasswordHash: 1, resources.SecretSSHPrivateKey: 2} {
+	for typ, want := range map[string]int{resources.SecretProxyCredentials: 1, resources.SecretPasswordHash: 1, resources.SecretSSHPrivateKey: 2, resources.SecretMeridianKey: 8} {
 		if got := resources.SecretMinSchemaRevision(typ); got != want {
 			t.Errorf("secret %s: %d, want %d", typ, got, want)
 		}
 	}
 	// The agent built from this tree knows everything the control plane
 	// from this tree declares, open service ports included (M13-05).
-	if version.SchemaRevision < resources.RevisionServicePorts {
-		t.Fatalf("version.SchemaRevision %d is below RevisionServicePorts %d", version.SchemaRevision, resources.RevisionServicePorts)
+	if version.SchemaRevision < resources.RevisionMeridian {
+		t.Fatalf("version.SchemaRevision %d is below RevisionMeridian %d", version.SchemaRevision, resources.RevisionMeridian)
 	}
 }

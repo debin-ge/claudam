@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,23 @@ import (
 	"claudam/internal/store/pg/pgtest"
 	"claudam/test/fakesmtp"
 )
+
+// Background checks can finish logging after the HTTP server stops.
+type portalLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *portalLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(b)
+}
+func (l *portalLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
 
 func TestMain(m *testing.M) {
 	code := m.Run()
@@ -37,7 +55,7 @@ func TestPortalAssembled(t *testing.T) {
 		t.Fatal(err)
 	}
 	smtp := fakesmtp.New(t, mailer.SecurityStartTLS)
-	var log bytes.Buffer
+	var log portalLog
 	cfg := Config{DatabaseURL: pgtest.URL(t), KeysDir: filepath.Join(dir, "keys"), ArtifactsDir: filepath.Join(dir, "agents"),
 		UserOrigin: "https://claudam.example", UserPilotEmailsFile: list, MailSender: &mailer.Sender{Roots: smtp.Roots}}
 

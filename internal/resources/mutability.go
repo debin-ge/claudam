@@ -67,6 +67,8 @@ var TenantMutability = []FieldRule{
 	// Create-only like the password hash: a new list is adopted but no step
 	// is redone, so a delivered work VM is never entered for it (02 §4.3).
 	{"work.software", CreateOnly},
+	{"work.meridian", CreateOnly},
+	{"work.meridianPorts", Mutable},
 }
 
 // HostConfigMutability is 02 §2.1 as data.
@@ -159,6 +161,31 @@ func CheckMutability(kind string, oldSpec, newSpec []byte) error {
 	n, err := decodeGeneric(newSpec)
 	if err != nil {
 		return err
+	}
+	if kind == KindTenant {
+		var before, after struct {
+			Work struct {
+				Incarnation   int64
+				Meridian      *MeridianSpec
+				MeridianPorts []int
+			}
+		}
+		if err := json.Unmarshal(oldSpec, &before); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(newSpec, &after); err != nil {
+			return err
+		}
+		if before.Work.Incarnation == after.Work.Incarnation {
+			if before.Work.Meridian != nil && !reflect.DeepEqual(before.Work.Meridian, after.Work.Meridian) {
+				return immErr("work.meridian", "cannot change an instance binding before replacement")
+			}
+			for _, p := range before.Work.MeridianPorts {
+				if _, ok := slices.BinarySearch(after.Work.MeridianPorts, p); !ok {
+					return immErr("work.meridianPorts", "cannot remove protected ports before replacement")
+				}
+			}
+		}
 	}
 	if kind == KindHostConfig {
 		// The one family change allowed: the old family to the new, as

@@ -92,6 +92,8 @@ type Tenant struct {
 	// Services are the work VM ports open to the outside, by port (05
 	// §2.3); never nil.
 	Services []ServicePort
+	// Nil for work VMs that predate port protection. Zero until the first Ready.
+	MeridianReadyInc *int64 `json:"-"`
 	// OwnerID is the portal user the tenant belongs to (05 §2.8). While
 	// Ownership is Transferring it is still the one it is taken from, and
 	// NextOwnerID the one who gets it (nil: nobody).
@@ -114,7 +116,7 @@ func (t Tenant) HostName() string {
 }
 
 const cols = `id, host, slot, phase, phase_reason, proxy_id, proxy_swaps, ever_ready, delivered_at, delete_after,
-	power_before_delete, phase_before_delete, idempotency_key, note, purged_at, created_at, software, service_ports,
+	power_before_delete, phase_before_delete, idempotency_key, note, purged_at, created_at, software, service_ports, meridian_ready_inc,
 	owner_user_id, owner_version, ownership_state, next_owner_user_id, transfer_started_at, COALESCE(transfer_work_incarnation, 0)`
 
 // Querier is a pool or a transaction.
@@ -126,7 +128,7 @@ type Querier interface {
 func scan(r pgx.Row) (Tenant, error) {
 	var t Tenant
 	err := r.Scan(&t.ID, &t.Host, &t.Slot, &t.Phase, &t.PhaseReason, &t.ProxyID, &t.ProxySwaps, &t.EverReady, &t.DeliveredAt,
-		&t.DeleteAfter, &t.PowerBeforeDelete, &t.PhaseBeforeDelete, &t.IdempotencyKey, &t.Note, &t.PurgedAt, &t.CreatedAt, &t.Software, &t.Services,
+		&t.DeleteAfter, &t.PowerBeforeDelete, &t.PhaseBeforeDelete, &t.IdempotencyKey, &t.Note, &t.PurgedAt, &t.CreatedAt, &t.Software, &t.Services, &t.MeridianReadyInc,
 		&t.OwnerID, &t.OwnerVersion, &t.Ownership, &t.NextOwnerID, &t.TransferStartedAt, &t.TransferIncarnation)
 	if t.Software == nil {
 		t.Software = []string{}

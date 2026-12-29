@@ -28,7 +28,7 @@ func secretPlain(name string, body []byte) (typ string, plain []byte, err error)
 	}
 	_, id, _ := strings.Cut(name, "-")
 	if !core.ValidTenantID(id) {
-		return "", nil, resources.Errf(resources.CodeSchemaInvalidValue, "secret name must be proxy-, workpw-, platkey- or aphost-<id>").WithDetail("field", "name")
+		return "", nil, resources.Errf(resources.CodeSchemaInvalidValue, "secret name must be proxy-, workpw-, meridian-, platkey- or aphost-<id>").WithDetail("field", "name")
 	}
 	switch {
 	case strings.HasPrefix(name, "proxy-"):
@@ -41,6 +41,11 @@ func secretPlain(name string, body []byte) (typ string, plain []byte, err error)
 		}
 		if d.Username == "" || d.Password == "" || len(d.Username) > 255 || len(d.Password) > 255 {
 			return "", nil, resources.Errf(resources.CodeSchemaInvalidValue, "username and password must be 1 to 255 bytes").WithDetail("field", "data")
+		}
+	case strings.HasPrefix(name, "meridian-"):
+		var d resources.MeridianKeyData
+		if b.Type != resources.SecretMeridianKey || resources.DecodeStrict(b.Data, &d) != nil || !d.ValidDelivery() {
+			return "", nil, resources.Errf(resources.CodeSchemaInvalidValue, "invalid MeridianKey secret").WithDetail("field", "data")
 		}
 	case strings.HasPrefix(name, "workpw-"):
 		if b.Type != resources.SecretPasswordHash {
@@ -193,6 +198,9 @@ func referencedSecrets(tx *sqlite.Tx) (map[string]map[int64][]string, error) {
 		}
 		add(s.Gateway.Proxy.Credentials, r.Name)
 		add(s.Work.RootPasswordHash, r.Name)
+		if m := s.Work.Meridian; m != nil {
+			add(m.Key, r.Name)
+		}
 	}
 	aps, err := tx.ListResources(resources.KindAccessPoint)
 	if err != nil {

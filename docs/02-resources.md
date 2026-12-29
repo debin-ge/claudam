@@ -358,7 +358,9 @@ status:
 | `verify` | 1 到 512 字节，字符集同上，不能有换行 | 一条命令，脚本成功之后跑，限 60 秒，退出码 0 才算装上了 |
 | `timeoutSeconds` | 60 到 1800 | 脚本的时限。缺省 600 由控制面填，下发的声明里总有值 |
 
-**要端口的安装项**（08 第 5.25 条）。控制面存的脚本里可以写 `@SERVICE_PORT@`，抄进一组的声明时换成这一组 Meridian 端口的号码，所以同一版安装项在各组的声明里脚本不同，`scriptSha256` 也不同。至多一项能写；只在 `script` 里认，`verify` 里写了拒收。agent 不知道这件事，收到的已经是换好的。
+**要端口的安装项**（08 第 5.25 条）。控制面存的脚本里可以写 `@SERVICE_PORT@`，抄进一组的声明时换成这一组 Meridian 端口的号码，所以同一版安装项在各组的声明里脚本不同，`scriptSha256` 也不同。至多一项能写；只在 `script` 里认，`verify` 里写了拒收。agent 收到的已经是换好的。新建工作 VM 自动分配端口只接受内置受管脚本和验证命令，agent 交付凭据前核对展开后的脚本和端口。
+
+修订号 8 的 `work.meridian` 记录 `port`、签发编号 `issue` 和 `key` 引用。`MeridianKey` 密文包含实例密钥、TLS 名称、专用 CA 证书和本实例的证书与私钥。声明不含这些密钥。agent 在写入 VM 前核对 TLS 名称与组、工作 VM 代次、网关、端口、密钥版本和签发编号匹配。`work.meridianPorts` 是本代曾经标记的端口，升序且不重复。同代只能追加，关闭也保留。
 
 一份列表的上限：最多 16 项；各项 `script` 合计不超过 64 KiB；各项 `timeoutSeconds` 合计不超过 3600。
 
@@ -550,7 +552,7 @@ force: false                      # 为真时忽略失败名单
 | `WorkCreated` | 步骤 | `OwnershipConflict`、`TemplateNotReady`、`WaitingForSecret`、`CloneFailed`、`Rebuilding` | |
 | `WorkBooted` | 步骤 | `StartFailed`、`GuestAgentTimeout` | |
 | `WorkVerified` | 步骤 | `ProbeFailed`、`ProbeTimeout`、`EgressMismatch` | 各探测项的结果 |
-| `WorkSoftwareInstalled` | 步骤 | `InstallFailed`、`InstallTimeout`、`PostInstallCheckFailed`、`GuestAgentTimeout` | 见下 |
+| `WorkSoftwareInstalled` | 步骤 | `WaitingForSecret`、`InstallFailed`、`InstallTimeout`、`PostInstallCheckFailed`、`GuestAgentTimeout` | 见下 |
 | `GatewayRunning` | 健康 | `Stopped`、`Missing`、`Flapping` | |
 | `GatewayHealthy` | 健康 | `ServiceDown`、`ConfigDrifted`、`FilesModified`、`GuestAgentTimeout`、`Flapping` | |
 | `ProxyHealthy` | 健康 | 同 `ProxyVerified` 的代理一侧原因 | `egressIP`、连续失败轮数 |
@@ -570,7 +572,7 @@ force: false                      # 为真时忽略失败名单
 | `PostInstallCheckFailed` | 全部装完后再跑的验收探测有一项不过，或 ed25519 主机公钥和 `WorkVerified` 读到的不同 | 没过的检查名（公钥变了是 `hostKeyChanged`，探测的输出读不懂是 `output`） |
 | `GuestAgentTimeout` | 启动或查进度的那次短调用本身超时 | |
 
-`logTail` 是这一项日志的最后 1 KiB，只留可打印的 ASCII 和换行，别的字节换成 `?`。它是第三方安装程序的输出，当作不可信的数据：只放在条件的 `details` 里，不进条件和事件的 `message`，不进 agent 的日志。在装的时候原因是 `InProgress`，`message` 形如 `installing meridian (2 of 2), 140 s`。
+声明绑定 Meridian 实例密钥时省略 `logTail`。其他组的 `logTail` 是这一项日志的最后 1 KiB，只留可打印的 ASCII 和换行，别的字节换成 `?`。它是第三方安装程序的输出，当作不可信的数据：只放在条件的 `details` 里，不进条件和事件的 `message`，不进 agent 的日志。在装的时候原因是 `InProgress`，`message` 形如 `installing meridian (2 of 2), 140 s`。
 
 这一步的重试和别的步骤有一处不同：**同一项连续失败 3 次就停**（`RetryBudgetExhausted`，组进 `Failed`），不用 `retryBudget` 的 8 次。安装失败多半是脚本本身的问题，每次重试还可能占掉这一项的全部时限。`PostInstallCheckFailed` 也按 3 次算。`GuestAgentTimeout` 不算在这 3 次里，照旧用 `retryBudget`。
 
@@ -1011,3 +1013,7 @@ status:
 2026-12-28：第 4.3 节：声明里是全部安装项，次序是安装项页上排的（08 第 5.24 条）；字段、上限、摘要都不变，agent 不用改。第 8 节：`CP_TENANT_SOFTWARE_SKIPPED` 不再产生。
 
 2026-12-28：第 4.3 节加要端口的安装项（`@SERVICE_PORT@`），第 7.4 节加 `ServicePortsFull` 和调度时的三个原因（08 第 5.25 条）；声明的格式不变。
+
+2026-12-29：工作 VM 增加可选 work.meridian，含 port 和 key（meridian-<组编号> 的 SecretRef），随工作 VM 创建。MeridianKey 的 data.key 是 32 字节的十六进制串。两者要求修订号 8。
+
+2026-12-29 · 修订号 8 的 work.meridianPorts 保存本代已标记端口，组内 TLS 凭据随 MeridianKey 交付。工作 VM 上报本代安装项验证结果。

@@ -137,7 +137,7 @@ var TenantConditions = []CondDef{
 	{CondWorkCreated, ClassStep, []string{"OwnershipConflict", "TemplateNotReady", "WaitingForSecret", "CloneFailed", "Rebuilding"}},
 	{CondWorkBooted, ClassStep, []string{"StartFailed", "GuestAgentTimeout"}},
 	{CondWorkVerified, ClassStep, []string{"ProbeFailed", "ProbeTimeout", "EgressMismatch"}},
-	{CondWorkSoftwareInstalled, ClassStep, []string{ReasonInstallFailed, ReasonInstallTimeout, ReasonPostInstallCheckFailed, "GuestAgentTimeout"}},
+	{CondWorkSoftwareInstalled, ClassStep, []string{"WaitingForSecret", ReasonInstallFailed, ReasonInstallTimeout, ReasonPostInstallCheckFailed, "GuestAgentTimeout"}},
 	{CondGatewayRunning, ClassHealth, []string{"Stopped", "Missing", ReasonFlapping}},
 	{CondGatewayHealthy, ClassHealth, []string{"ServiceDown", "ConfigDrifted", "FilesModified", "GuestAgentTimeout", ReasonFlapping}},
 	{CondProxyHealthy, ClassHealth, ProxySideReasons},

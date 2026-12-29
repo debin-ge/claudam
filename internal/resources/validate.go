@@ -483,6 +483,25 @@ func ValidateTenant(name string, s *TenantSpec) error {
 	default:
 		return invalid("work.power", "must be Unmanaged, Running or Stopped")
 	}
+	if NeedsMeridianKey(w.Software) && w.Meridian == nil {
+		return invalid("work.meridian", "missing Meridian instance binding")
+	}
+	for i, port := range w.MeridianPorts {
+		if _, why := core.CheckServicePorts([]int{port}); why != "" || i > 0 && port <= w.MeridianPorts[i-1] {
+			return invalid("work.meridianPorts", "invalid or unsorted protected ports")
+		}
+	}
+	if m := w.Meridian; m != nil {
+		if _, ok := MeridianItem(w.Software, m.Port); !ok || !slices.Contains(w.MeridianPorts, m.Port) || !meridianIssue.MatchString(m.Issue) {
+			return invalid("work.meridian", "requires the verified installer and its protected port")
+		}
+		if m.Key.Name != core.MeridianSecretName(name) || m.Key.Version < 1 {
+			return invalid("work.meridian.key", "must reference meridian-<id> with a positive version")
+		}
+		if _, why := core.CheckServicePorts([]int{m.Port}); why != "" {
+			return invalid("work.meridian.port", "%s", why)
+		}
+	}
 	if w.RootPasswordHash.Name != core.WorkPasswordSecretName(name) || w.RootPasswordHash.Version < 1 {
 		return invalid("work.rootPasswordHash", "must reference workpw-<id> with a positive version")
 	}

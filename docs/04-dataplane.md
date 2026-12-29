@@ -2030,3 +2030,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags sdnrehearse -o sdnrehearse 
 2026-12-22：M13 的 `claudam-gw`、配方 4 和 agent 写完，第 15.3 节跟着改；2026-12-21 那一条的「还没实现」作废。第 13 节第 31 到 34 项仍等真机（R15）。
 
 2026-12-28：第 3.2 节 `VM.Audit` 加读 `rrddata`；第 7.4 节加「监控」：只读 PVE 的历史数据（M14-19，08 第 5.26 条）。
+
+2026-12-29：交付前 agent 通过安装调用的标准输入单独写入受限凭据文件。内置 Meridian 仅监听特权回环端口，TLS 套接字仅监听工作 VM 组内地址，启动前安装专用 nftables 规则，缺少凭据或来源限制则不启动。
+
+2026-12-29 · 工作 VM 使用 systemd 套接字和 TLS 入口，限制特权回环后端及网关来源，安装结束须通过认证探测。

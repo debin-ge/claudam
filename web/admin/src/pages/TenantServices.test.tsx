@@ -191,7 +191,7 @@ describe("TenantServices", () => {
     expect(effects()).toContain("3456 是 Meridian：用户的密钥全部作废");
     fireEvent.click(check("第 1 行是 Meridian"));
     expect(effects()).toContain("8080 标成 Meridian：不带平台密钥的请求都会被拒");
-    expect(effects()).toContain("不设 MERIDIAN_API_KEY");
+    expect(effects()).toContain("请保留 MERIDIAN_API_KEY");
     expect(effects(), "it has an owner").not.toContain("没有归属");
     expect(within(box()).queryByRole("checkbox", { name: agree })).toBeNull();
     fireEvent.click(send());

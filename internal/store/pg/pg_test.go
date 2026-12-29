@@ -424,7 +424,7 @@ func TestMigration11Items(t *testing.T) {
 		rev          int64
 	}{
 		"nodejs":   {"nodejs.sh", "node --version && npm --version", 600, 1},
-		"meridian": {"meridian-service.sh", "command -v meridian && command -v claude && systemctl is-active --quiet meridian.service", 900, 2},
+		"meridian": {"meridian-v21.sh", "command -v meridian && command -v claude && systemctl is-active --quiet meridian.service", 900, 3},
 	}
 	requires := map[string]string{"nodejs": "", "meridian": "nodejs"} // migration 18
 	rows, err := db.Pool.Query(ctx, `SELECT s.name, s.requires, s.revision, s.description, s.script, s.verify, s.timeout_seconds, r.last_revision
@@ -450,7 +450,11 @@ func TestMigration11Items(t *testing.T) {
 		if needs == nil || strings.Join(needs, ",") != requires[name] {
 			t.Errorf("%s requires %v", name, needs)
 		}
-		b, err := os.ReadFile("../../../docs/reference/install-lab/items/" + w.file)
+		path := "../../../docs/reference/install-lab/items/" + w.file
+		if name == "meridian" {
+			path = "../../resources/" + w.file
+		}
+		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -493,7 +497,7 @@ func TestMigration18Requires(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			url := pgtest.URL(t)
-			db, err := pg.Open(ctx, url)
+			db, err := pg.OpenAt(ctx, url, 20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -510,7 +514,7 @@ func TestMigration18Requires(t *testing.T) {
 				}
 			}
 			db.Close()
-			if db, err = pg.Open(ctx, url); err != nil {
+			if db, err = pg.OpenAt(ctx, url, 20); err != nil {
 				t.Fatal(err)
 			}
 			defer db.Close()
@@ -533,7 +537,7 @@ func TestMigration18Requires(t *testing.T) {
 func TestMigration19Order(t *testing.T) {
 	ctx := context.Background()
 	url := pgtest.URL(t)
-	db, err := pg.Open(ctx, url)
+	db, err := pg.OpenAt(ctx, url, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +555,7 @@ func TestMigration19Order(t *testing.T) {
 		}
 	}
 	db.Close()
-	if db, err = pg.Open(ctx, url); err != nil {
+	if db, err = pg.OpenAt(ctx, url, 20); err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
@@ -586,14 +590,14 @@ func TestMigration20MeridianService(t *testing.T) {
 		rev, last          int
 		replaced, ownWords bool
 	}{
-		"as shipped":        {`SELECT 1`, 6, 6, true, false},
-		"own description":   {`UPDATE software_items SET description = 'mine' WHERE name = 'meridian'`, 6, 6, true, true},
-		"script changed":    {`UPDATE software_items SET script = script || 'true' WHERE name = 'meridian'`, 3, 5, false, false},
-		"verify changed":    {`UPDATE software_items SET verify = 'true' WHERE name = 'meridian'`, 3, 5, false, false},
+		"as shipped":      {`SELECT 1`, 6, 6, true, false},
+		"own description": {`UPDATE software_items SET description = 'mine' WHERE name = 'meridian'`, 6, 6, true, true},
+		"script changed":  {`UPDATE software_items SET script = script || 'true' WHERE name = 'meridian'`, 3, 5, false, false},
+		"verify changed":  {`UPDATE software_items SET verify = 'true' WHERE name = 'meridian'`, 3, 5, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			url := pgtest.URL(t)
-			db, err := pg.Open(ctx, url)
+			db, err := pg.OpenAt(ctx, url, 20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -611,7 +615,7 @@ func TestMigration20MeridianService(t *testing.T) {
 				}
 			}
 			db.Close()
-			if db, err = pg.Open(ctx, url); err != nil {
+			if db, err = pg.OpenAt(ctx, url, 20); err != nil {
 				t.Fatal(err)
 			}
 			defer db.Close()
@@ -625,5 +629,42 @@ func TestMigration20MeridianService(t *testing.T) {
 				t.Fatalf("revision %d/%d, asks for a port %v, own description %v", rev, last, asks, own)
 			}
 		})
+	}
+}
+
+func TestMigration21Meridian(t *testing.T) {
+	ctx := context.Background()
+	url := pgtest.URL(t)
+	db, err := pg.OpenAt(ctx, url, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Pool.Exec(ctx, `
+ INSERT INTO hosts(name,host_number,address,phase) VALUES('metal-a',1,'203.0.113.1','Ready');
+ INSERT INTO tenants(id,host,phase,ever_ready,delivered_at,service_ports) VALUES ('aB3xQ9','metal-a','Ready',true,now(),
+ '[{"port":23456,"protocol":"http"},{"port":23457,"protocol":"http","meridian":true},{"port":8080,"protocol":"http"}]');
+ INSERT INTO resources(host,kind,name,generation,spec,spec_bytes,spec_digest)
+ VALUES ('metal-a','Tenant','aB3xQ9',1,'{"work":{"incarnation":2,"software":[{"name":"meridian","script":"set -eu\nport=23456\nEnvironment=MERIDIAN_HOST=0.0.0.0\n"}]}}','','');
+ INSERT INTO audit_log(method,path,target_kind,target_name,request_summary,result_status)
+ VALUES('PUT','/api/v1/tenants/aB3xQ9/services','Tenant','aB3xQ9','{"ports":[{"port":24001,"meridian":true}]}',200);
+ UPDATE software_items SET script='echo customized' WHERE name='meridian';`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err = pg.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ok bool
+	err = db.Pool.QueryRow(ctx, `SELECT meridian_ready_inc IS NULL AND NOT EXISTS(SELECT 1 FROM meridian_ports)
+ AND service_ports='[{"port":23456,"protocol":"http"},{"port":23457,"protocol":"http","meridian":true},{"port":8080,"protocol":"http"}]'::jsonb
+ AND NOT EXISTS(SELECT 1 FROM secrets WHERE type='MeridianKey')
+ AND (SELECT NOT (spec->'work' ? 'meridian') FROM resources WHERE kind='Tenant' AND name='aB3xQ9')
+ AND (SELECT script='echo customized' FROM software_items WHERE name='meridian')
+ FROM tenants WHERE id='aB3xQ9'`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal("upgrade changed a delivered VM or a custom installer", err)
 	}
 }

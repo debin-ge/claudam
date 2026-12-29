@@ -11,6 +11,7 @@ import (
 
 	"claudam/internal/control/proxies"
 	"claudam/internal/core"
+	"claudam/internal/resources"
 	"claudam/internal/store/pg"
 )
 
@@ -36,7 +37,8 @@ type ProxyChange struct {
 // caller to roll back.
 func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) ([]ProxyChange, error) {
 	var spec struct {
-		Slot    int `json:"slot"`
+		Slot    int                `json:"slot"`
+		Work    resources.WorkSpec `json:"work"`
 		Gateway struct {
 			Proxy struct {
 				Address string `json:"address"`
@@ -118,7 +120,23 @@ func Import(ctx context.Context, tx pgx.Tx, host, id string, specBytes []byte) (
 			}
 		}
 	}
-	// The agent holds the port numbers only (03 §3.7).
+	// Reconstruct reservations even for ports closed before the backup.
+	if len(spec.Work.MeridianPorts) > 0 {
+		t.ID = id
+		if err := EnableMeridianProtection(ctx, tx, &t); err != nil {
+			return nil, err
+		}
+		for _, port := range spec.Work.MeridianPorts {
+			if err := reserveMeridian(ctx, tx, id, port, spec.Work.Incarnation); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if m := spec.Work.Meridian; m != nil {
+		if err := reserveMeridian(ctx, tx, id, m.Port, spec.Work.Incarnation); err != nil {
+			return nil, err
+		}
+	}
 	if want := mergeServices(t.Services, spec.Gateway.Services.Ports); !slices.Equal(want, t.Services) {
 		if err := setServices(ctx, tx, id, want); err != nil {
 			return nil, err

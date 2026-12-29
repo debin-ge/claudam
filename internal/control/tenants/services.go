@@ -123,7 +123,7 @@ func settle(t Tenant, list []PortSetting) ([]ServicePort, error) {
 		sp := ServicePort{Port: p.Port, Protocol: p.Protocol, PlainHTTP: p.PlainHTTP, Note: p.Note, Meridian: open && old.Meridian}
 		if p.Meridian != nil {
 			if sp.Meridian && !*p.Meridian {
-				return nil, resources.Errf(resources.CodeConflict, "port %d of tenant %s is a Meridian; close it first to open it as an ordinary port", p.Port, t.ID).
+				return nil, resources.Errf(resources.CodeConflict, "port %d of tenant %s is a Meridian; it cannot be opened as an ordinary port", p.Port, t.ID).
 					WithDetail("reason", ReasonMeridianPort)
 			}
 			sp.Meridian = *p.Meridian
@@ -207,6 +207,10 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, list []PortSet
 			}
 			gen = r.Generation
 		}
+		oldCount := len(spec.Work.MeridianPorts)
+		if err := checkReservations(ctx, tx, t, &spec.Work, want); err != nil {
+			return err
+		}
 		opens := false
 		for _, p := range want {
 			if _, open := portIn(t.Services, p.Port); !open {
@@ -238,7 +242,7 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, list []PortSet
 				break
 			}
 		}
-		if slices.Equal(want, t.Services) {
+		if oldCount == len(spec.Work.MeridianPorts) && slices.Equal(want, t.Services) {
 			return nil
 		}
 		changed = true
@@ -252,7 +256,7 @@ func (s *Service) SetServicePorts(ctx context.Context, id string, list []PortSet
 				}
 			}
 		}
-		if slices.Equal(portNumbers(want), portNumbers(t.Services)) {
+		if oldCount == len(spec.Work.MeridianPorts) && slices.Equal(portNumbers(want), portNumbers(t.Services)) {
 			return nil
 		}
 		declared = true
@@ -533,4 +537,58 @@ func mergeServices(have []ServicePort, ports []int) []ServicePort {
 	}
 	slices.SortFunc(out, func(a, b ServicePort) int { return a.Port - b.Port })
 	return out
+}
+
+// EnableMeridianProtection enrolls a new work VM at initial scheduling or
+// explicit replacement. Never infer enrollment from a port edit or Ready report.
+func EnableMeridianProtection(ctx context.Context, tx pgx.Tx, t *Tenant) error {
+	if t.MeridianReadyInc != nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE tenants SET meridian_ready_inc=0 WHERE id=$1`, t.ID); err != nil {
+		return err
+	}
+	t.MeridianReadyInc = new(int64)
+	return nil
+}
+
+// A mark outlives the route. Only confirmation of a new work VM releases
+// the previous incarnation's reservations.
+func reserveMeridian(ctx context.Context, tx pgx.Tx, id string, port int, inc int64) error {
+	_, err := tx.Exec(ctx, `INSERT INTO meridian_ports (tenant_id,port,incarnation) VALUES ($1,$2,$3)
+ ON CONFLICT (tenant_id,port) DO UPDATE SET incarnation=GREATEST(meridian_ports.incarnation,EXCLUDED.incarnation)`, id, port, inc)
+	return err
+}
+
+func checkReservations(ctx context.Context, tx pgx.Tx, t Tenant, w *resources.WorkSpec, want []ServicePort) error {
+	if t.MeridianReadyInc == nil && w.Meridian == nil && len(w.MeridianPorts) == 0 {
+		return nil
+	}
+	var reserved []int
+	if err := tx.QueryRow(ctx, `SELECT ARRAY(SELECT port FROM meridian_ports WHERE tenant_id=$1)`, t.ID).Scan(&reserved); err != nil {
+		return err
+	}
+	for _, p := range want {
+		if p.Meridian {
+			if w.Meridian != nil && w.Meridian.Port != p.Port {
+				return resources.Errf(resources.CodeConflict, "the installed Meridian uses port %d", w.Meridian.Port).WithDetail("reason", ReasonMeridianPort)
+			}
+			if !slices.Contains(w.MeridianPorts, p.Port) {
+				var rev int
+				if err := tx.QueryRow(ctx, `SELECT schema_revision FROM agents WHERE host=$1`, t.HostName()).Scan(&rev); err != nil {
+					return err
+				}
+				if rev < resources.RevisionMeridian {
+					return resources.Errf(resources.CodeConflict, "Meridian protection requires agent revision 8").WithDetail("reason", ReasonAgentTooOld)
+				}
+				trackPort(w, p.Port)
+			}
+			if err := reserveMeridian(ctx, tx, t.ID, p.Port, w.Incarnation); err != nil {
+				return err
+			}
+		} else if !p.Held && (slices.Contains(reserved, p.Port) || slices.Contains(w.MeridianPorts, p.Port) || w.Meridian != nil && w.Meridian.Port == p.Port) {
+			return resources.Errf(resources.CodeConflict, "port %d is reserved for Meridian until the work VM is replaced", p.Port).WithDetail("reason", ReasonMeridianPort)
+		}
+	}
+	return nil
 }

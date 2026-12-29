@@ -1,5 +1,7 @@
 package pg
 
+import "claudam/internal/resources"
+
 // migrations are forward-only (05 §1). Incompatible changes take two
 // versions: add first, drop later.
 var migrations = []string{
@@ -610,6 +612,25 @@ UPDATE software_items s SET script = $script$` + meridianServiceScript + `$scrip
   FROM software_revisions r WHERE r.name = s.name AND s.name = 'meridian' AND s.script = $script$` + seedMeridianScript + `$script$
     AND s.verify = 'command -v meridian && command -v claude';
 `,
+	// 21: only newly provisioned work VMs opt into port protection.
+	// Leave existing declarations, service ports and credentials untouched.
+	`ALTER TABLE tenants ADD COLUMN meridian_ready_inc bigint;
+ CREATE TABLE meridian_ca (
+   singleton boolean PRIMARY KEY CHECK (singleton),
+   cert bytea NOT NULL, ciphertext bytea NOT NULL, nonce bytea NOT NULL, key_id text NOT NULL
+ );
+ CREATE TABLE meridian_ports (
+   tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+   port int NOT NULL CHECK (port BETWEEN 1024 AND 65535),
+   incarnation bigint NOT NULL, PRIMARY KEY(tenant_id,port)
+ );
+ WITH bumped AS (
+ UPDATE software_revisions r SET last_revision=last_revision+1 FROM software_items s
+ WHERE r.name='meridian' AND s.name=r.name AND s.script=$script$` + meridianServiceScript + `$script$
+ AND s.verify='` + meridianServiceVerify + `' RETURNING r.name, r.last_revision)
+ UPDATE software_items s SET revision=b.last_revision,updated_at=now(),script=$script$` + resources.MeridianInstaller(0) + `$script$
+ FROM bumped b WHERE s.name=b.name;
+ `,
 }
 
 // HoldServicePorts closes every service port that is not marked as a

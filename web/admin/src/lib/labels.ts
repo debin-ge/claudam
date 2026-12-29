@@ -217,7 +217,7 @@ export const reasonLabels: Record<string, string> = {
   ProxySwapSuspended: "这台宿主机的换代理已熔断",
   WaitingForDelete: "等删除",
   ImportedByTakeover: "接管时导入",
-  SoftwareInvalid: "安装项合起来超出上限，或者次序不对",
+  SoftwareInvalid: "请检查安装项的大小和次序。自动开放 Meridian 端口需要原版受管脚本和验证命令",
   RequiredByOthers: "别的安装项要先装它",
   // access (03 §4.6)
   PendingDeletion: "等删除",
@@ -238,7 +238,7 @@ export const reasonLabels: Record<string, string> = {
   GatewayTemplateTooOld: "网关的模板太旧",
   ServicePortsFull: "端口已经开满，安装项还要一个：先关掉一个",
   PlainHttpUnavailable: "宿主机没放行 80",
-  MeridianPort: "这个端口标成了 Meridian，不能改回普通端口",
+  MeridianPort: "Meridian 端口受保护。同一台工作 VM 只能重开原受管端口，不能改成普通端口、移除或替换受管安装项",
   NoMeridianPort: "这一组没有标成 Meridian 的端口",
 };
 

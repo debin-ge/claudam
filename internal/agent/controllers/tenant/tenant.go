@@ -429,6 +429,9 @@ func (c *Controller) prereqMissing(ctx context.Context, t *tn) (*waiting, error)
 	if !done(resources.CondGatewayConfigured) && !a.HasSecret(ctx, t.spec.Gateway.Proxy.Credentials) {
 		return &waiting{step: resources.CondGatewayConfigured, reason: "WaitingForSecret", msg: "secret " + secretLabel(t.spec.Gateway.Proxy.Credentials) + " has not arrived"}, nil
 	}
+	if m := t.spec.Work.Meridian; m != nil && !done(resources.CondWorkSoftwareInstalled) && !a.HasSecret(ctx, m.Key) {
+		return &waiting{step: resources.CondWorkSoftwareInstalled, reason: "WaitingForSecret", msg: "secret " + secretLabel(m.Key) + " has not arrived"}, nil
+	}
 	if !done(resources.CondWorkCreated) {
 		if ok, err := c.templateReady(ctx, t.spec.Templates.Work, resources.RoleWork); err != nil || !ok {
 			return &waiting{step: resources.CondWorkCreated, reason: "TemplateNotReady", msg: "template " + t.spec.Templates.Work + " is not ready"}, err

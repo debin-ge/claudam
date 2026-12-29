@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"math/big"
 	"slices"
 	"strconv"
@@ -11,6 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"claudam/internal/agent/vault"
+	"claudam/internal/control/meridian"
+	"claudam/internal/control/secrets"
 	"claudam/internal/control/software"
 	"claudam/internal/core"
 	"claudam/internal/resources"
@@ -37,14 +41,51 @@ func NeedsPort(items []resources.SoftwareItem) bool {
 	return slices.ContainsFunc(items, func(it resources.SoftwareItem) bool { return strings.Contains(it.Script, software.PortMark) })
 }
 
+// ValidAutoPort is checked before scheduling and before any later edit.
+func ValidAutoPort(items []resources.SoftwareItem) bool {
+	for _, it := range items {
+		if strings.Contains(it.Script, software.PortMark) || strings.Contains(it.Script, resources.MeridianInstallMark) {
+			if _, ok := resources.MeridianItem([]resources.SoftwareItem{it}, 0); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func trackPort(w *resources.WorkSpec, p int) {
+	if i, ok := slices.BinarySearch(w.MeridianPorts, p); !ok {
+		w.MeridianPorts = slices.Insert(w.MeridianPorts, i, p)
+	}
+}
+
 // GivePort puts the number of t's Meridian port into the scripts of spec
 // that ask for one, and opens the port first when t has none. The caller
 // has checked that it can be opened.
-func GivePort(ctx context.Context, tx pgx.Tx, t *Tenant, spec *resources.TenantSpec) error {
+func GivePort(ctx context.Context, tx pgx.Tx, v *vault.Vault, host string, t *Tenant, spec *resources.TenantSpec) error {
+	if (t.MeridianReadyInc != nil || spec.Work.Meridian != nil) && !ValidAutoPort(spec.Work.Software) {
+		return resources.Errf(resources.CodeSchemaInvalidValue, "automatic Meridian port requires the verified installer").WithDetail("field", "software")
+	}
+	managed := resources.NeedsMeridianKey(spec.Work.Software)
+	if spec.Work.Meridian != nil && !managed {
+		return resources.Errf(resources.CodeConflict, "cannot remove the bound Meridian installer").WithDetail("reason", ReasonMeridianPort)
+	}
+	if managed && !NeedsPort(spec.Work.Software) {
+		return resources.Errf(resources.CodeConflict, "managed Meridian requires a service port")
+	}
 	if !NeedsPort(spec.Work.Software) {
+		if p, ok := meridianPort(t.Services); ok && t.MeridianReadyInc != nil {
+			trackPort(&spec.Work, p.Port)
+			return reserveMeridian(ctx, tx, t.ID, p.Port, spec.Work.Incarnation)
+		}
 		return nil
 	}
 	p, ok := meridianPort(t.Services)
+	if m := spec.Work.Meridian; m != nil {
+		if !ok || m.Port != p.Port {
+			return resources.Errf(resources.CodeConflict, "cannot move or reopen the bound Meridian port in an install edit").WithDetail("reason", ReasonMeridianPort)
+		}
+	}
 	if !ok {
 		n, err := pickItemPort(t.Services)
 		if err != nil {
@@ -60,7 +101,31 @@ func GivePort(ctx context.Context, tx pgx.Tx, t *Tenant, spec *resources.TenantS
 		spec.Gateway.Services = &resources.TenantServicesSpec{Ports: portNumbers(list)}
 	}
 	spec.Work.Software = withPort(spec.Work.Software, p.Port)
-	return nil
+	if managed && spec.Work.Meridian == nil {
+		name := core.MeridianSecretName(t.ID)
+		ver, err := NextSecretVersion(ctx, tx, host, name)
+		if err != nil {
+			return err
+		}
+		var b [16]byte
+		rand.Read(b[:])
+		issue := hex.EncodeToString(b[:])
+		binding := &resources.MeridianSpec{Issue: issue, Port: p.Port, Key: resources.SecretRef{Name: name, Version: ver}}
+		dns := binding.OriginName(t.ID, spec.Gateway.EgressAddress, spec.Work.Incarnation)
+		d, err := meridian.Issue(ctx, tx, v, dns)
+		if err != nil {
+			return err
+		}
+		if err = secrets.Store(ctx, tx, v, host, name, ver, resources.SecretMeridianKey, d); err != nil {
+			return err
+		}
+		spec.Work.Meridian = binding
+	}
+	if t.MeridianReadyInc == nil && spec.Work.Meridian == nil {
+		return nil
+	}
+	trackPort(&spec.Work, p.Port)
+	return reserveMeridian(ctx, tx, t.ID, p.Port, spec.Work.Incarnation)
 }
 
 // withPort returns the items with the port in place of the mark; items
@@ -103,5 +168,5 @@ func (s *Service) givePort(ctx context.Context, tx pgx.Tx, t *Tenant, spec *reso
 			return b.conflict(*t)
 		}
 	}
-	return GivePort(ctx, tx, t, spec)
+	return GivePort(ctx, tx, s.Vault, t.HostName(), t, spec)
 }

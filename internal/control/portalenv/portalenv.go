@@ -391,11 +391,11 @@ func (s *Service) Subscriptions(ctx context.Context, userID, id string) (portal.
 	if _, err := held(ctx, s.DB.Pool, userID, id); err != nil {
 		return out, err
 	}
-	at, ok := s.Tenants.Routes.MeridianAt(id)
+	at, tag, origin, ok := s.Tenants.Routes.SubscriptionTarget(id)
 	if !ok {
 		return out, portal.ErrMeridianUnavailable
 	}
-	v, err := s.meridians.Read(ctx, userID+" "+id, at)
+	v, err := s.meridians.ReadWithKey(ctx, userID+" "+id+" "+tag, at, origin)
 	if errors.Is(err, meridian.ErrUnreadable) {
 		// Not logged: it is the user's Meridian, and they are told.
 		return out, portal.ErrMeridianUnavailable

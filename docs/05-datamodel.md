@@ -350,7 +350,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 | **`portal_settings`** | 只有一行。`registration_open`（默认假）；`smtp_host`、`smtp_port`、`smtp_security`、`smtp_username`、`smtp_password_ct`、`smtp_password_nonce`、`smtp_from`、`smtp_from_name`；`smtp_key_id`；`google_client_id`、`google_secret_ct`、`google_secret_nonce`、`google_key_id`；`version`、`updated_at`。两份密文分两次写，各记各的主密钥编号；加密时绑住表名和列名。`version` 每次改动加一，三样设置共用 |
 | **`mail_outbox`** | 等着发的通知：`id`、`user_id`、`kind`、`data`（jsonb，不含链接、验证码、密钥）、`attempts`、`next_at`、`created_at`。发出或放弃后删掉这一行；删用户时一起删 |
 
-`user_sessions`、`mail_outbox` 的内容不进备份（`pg_dump` 的 `--exclude-table-data`，和 `sessions` 一样）：恢复出来不该让撤销过的会话复活，也不该把旧通知再发一遍。本节其余表进备份，密文列用主密钥加密。Meridian 的密钥也不进备份，见第 2.8 节。
+`user_sessions`、`mail_outbox` 的内容不进备份（`pg_dump` 的 `--exclude-table-data`，和 `sessions` 一样）：恢复出来不该让撤销过的会话复活，也不该把旧通知再发一遍。本节其余表进备份，密文列用主密钥加密。Meridian 的用户密钥也不进备份，见第 2.8 节。
 
 | 操作 | 一个事务里做完 |
 |---|---|
@@ -399,7 +399,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 
 并发的改动统一先锁用户（多个时按标识排序），再锁申请或组。交接没完成时，原用户和要接收的用户都不能注销。
 
-**备份和恢复**。`meridian_keys` 的内容不进备份（和会话一样用 `--exclude-table-data`）。备份里 `db.sql` 的末尾除了把实例标成只读，另把每个没标成 Meridian 的服务端口写上 `held`；接管的事务里再做一次，并删掉全部密钥。为什么，见 13 第 5 节。
+**备份和恢复**。`meridian_keys` 的内容不进备份（和会话一样用 `--exclude-table-data`）。备份里 `db.sql` 的末尾除了把实例标成只读，另把每个没标成 Meridian 的服务端口写上 `held`；接管的事务里再做一次，并删掉全部用户密钥。受管实例的 `secrets` 密文、`meridian_ca` 的公有证书和加密私钥、`meridian_ports` 保护记录都随数据库备份。接管会从 `work.meridianPorts` 恢复本代保护记录。凭据与实例身份不一致时入口保持关闭。见 13 第 5、7 节。
 
 ---
 
@@ -657,3 +657,7 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-28：第 2.3 节 `software_items` 加 `position`（迁移 19，08 第 5.24 条），`tenants.software` 改为调度时写；第 2.6 节跟着改；第 2.7 节 `environment_requests.software` 不再用。
 
 2026-12-28：迁移 20 换 `meridian` 的脚本；第 2.6 节重装时可能新开一个端口，开通的事务里同样写 `service_ports`（08 第 5.25 条）。
+
+2026-12-29：迁移 21 更新未定制的 Meridian 安装项，新增 `meridian_ports` 记录新建工作 VM 各端口最近受保护的代次。`tenants.meridian_ready_inc` 对已有 VM 留空，不回填。新建工作 VM 时启用保护，0 表示尚未首次就绪，正数是最近确认就绪的代次。实例密钥使用加密 secrets 表。
+
+2026-12-29 · 迁移 21 的 meridian_ca 单独保管加密签发密钥和公开根证书。受管入口就绪须有本代安装证明。

@@ -4,8 +4,6 @@
 package fixture
 
 import (
-	"encoding/json"
-
 	"claudam/internal/core"
 	"claudam/internal/resources"
 )
@@ -173,7 +171,7 @@ func Envelope(kind, name string, gen int64, spec any) resources.Envelope {
 
 // EnvelopeBytes returns the JSON encoding of an envelope.
 func EnvelopeBytes(e resources.Envelope) []byte {
-	b, err := json.Marshal(e)
+	b, err := resources.EncodeEnvelope(e)
 	if err != nil {
 		panic(err)
 	}

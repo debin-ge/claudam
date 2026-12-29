@@ -52,7 +52,7 @@ func TestItemPortAtOpening(t *testing.T) {
 	if s := e.Spec(plain); s.Gateway.Services != nil || len(e.Tenant(plain).Services) != 0 {
 		t.Fatalf("a port nobody asked for: %+v", s.Gateway.Services)
 	}
-	e.PutSoftware("meridian", portScript, "true")
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
 	seen := map[int]bool{}
 	ids := provision(t, e, "k-port", 5)
 	for _, id := range ids {
@@ -64,10 +64,10 @@ func TestItemPortAtOpening(t *testing.T) {
 		if g := spec.Gateway.Services; g == nil || len(g.Ports) != 1 || g.Ports[0] != p {
 			t.Fatalf("declared ports %+v, want %d", g, p)
 		}
-		if sw := spec.Work.Software; len(sw) != 2 || sw[1].Script != fmt.Sprintf("port=%d\necho \"$port %d\"", p, p) {
+		if sw := spec.Work.Software; len(sw) != 2 || sw[1].Script != resources.MeridianInstaller(p) {
 			t.Fatalf("declared items %+v", sw)
 		}
-		if e.Gen(id) != 1 || minRev(t, e, id) != resources.RevisionServicePorts {
+		if e.Gen(id) != 1 || minRev(t, e, id) != resources.RevisionMeridian {
 			t.Fatalf("generation %d, revision %d", e.Gen(id), minRev(t, e, id))
 		}
 		if _, ok := e.Routes.MeridianAt(id); ok {
@@ -79,7 +79,7 @@ func TestItemPortAtOpening(t *testing.T) {
 		t.Fatalf("not random: %v", seen)
 	}
 	e.Deliver("metal-a")
-	e.ReportTenant(ids[0], ctltest.Report{Phase: resources.TenantReady, EverReady: true})
+	reportManaged(e, ids[0])
 	// At once, not with the next look at the whole table.
 	if _, ok := e.Routes.MeridianAt(ids[0]); !ok {
 		t.Fatal("not routed after delivery")
@@ -90,11 +90,11 @@ func TestItemPortAtOpening(t *testing.T) {
 // through once that is put right.
 func TestItemPortWaits(t *testing.T) {
 	e := ctltest.New(t, 3, 4)
-	e.PutSoftware("meridian", portScript, "true")
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
 	e.AddHost("metal-a", 1, ctltest.Capacity{Cores: 64, MemMiB: 256 * 1024, DiskGiB: 4000})
 	e.AddGatewayTemplate("metal-a", ctltest.GatewayTemplate, 1, 3)
 	e.AddProxies(10, 1)
-	e.SetAgentRevision("metal-a", resources.RevisionServicePorts-1)
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian-1)
 	e.Sched.ServiceDomain = ""
 	id := provision(t, e, "k-w", 1)[0]
 	step := func(reason string) {
@@ -110,7 +110,7 @@ func TestItemPortWaits(t *testing.T) {
 	step(tenants.ReasonServicesDisabled)
 	e.Sched.ServiceDomain = ctltest.ServiceDomain
 	step(tenants.ReasonAgentTooOld)
-	e.SetAgentRevision("metal-a", resources.RevisionServicePorts)
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian)
 	step(tenants.ReasonGatewayTemplateTooOld)
 	e.AddGatewayTemplate("metal-a", ctltest.GatewayTemplate, 1, 4)
 	if err := e.Sched.Reschedule(e.Ctx); err != nil {
@@ -141,7 +141,7 @@ func TestItemPortOnReset(t *testing.T) {
 			t.Fatal("a refused reset changed something")
 		}
 	}
-	e.PutSoftware("meridian", portScript, "true")
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
 	e.Tenants.ServiceDomain = ""
 	refused(tenants.ReasonServicesDisabled)
 	e.Tenants.ServiceDomain = ctltest.ServiceDomain
@@ -173,16 +173,18 @@ func TestItemPortOnReset(t *testing.T) {
 		t.Fatalf("port %d after a second reset, was %d", got, p)
 	}
 
-	// The operator's own choice of a port is kept as well.
-	yes := true
-	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{{Port: 3456, Protocol: tenants.ProtocolHTTP, Meridian: &yes}}); err != nil {
+	// The installed port cannot move without replacement.
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{meridian(3456)}); err == nil {
+		t.Fatal("moved a bound port")
+	}
+	if _, err := e.Tenants.SetServicePorts(e.Ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := reset(); err != nil {
 		t.Fatal(err)
 	}
-	if spec = e.Spec(id); markedPort(t, e.Tenant(id)) != 3456 || !strings.Contains(spec.Work.Software[1].Script, "port=3456\n") {
-		t.Fatalf("%+v", spec.Work.Software)
+	if m := e.Spec(id).Work.Meridian; m == nil || m.Port != markedPort(t, e.Tenant(id)) {
+		t.Fatal("new port is not bound")
 	}
 }
 
@@ -191,7 +193,7 @@ func TestItemPortOnReset(t *testing.T) {
 // it holds nothing up, and nobody has a key for it (05 §2.8).
 func TestItemPortInHandover(t *testing.T) {
 	e, id := owned(t)
-	e.PutSoftware("meridian", portScript, "true")
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
 	setOwner(t, e, id, who("b"), true)
 	remade(t, e, id)
 	accounts(e, "", true)
@@ -212,24 +214,67 @@ func TestItemPortInHandover(t *testing.T) {
 	}
 }
 
-// A port that install items opened on the old work VM during a handover
-// holds it up until the reset, which keeps the port.
+// A handover cannot give the previous owner's VM a new credential.
 func TestItemPortHandoverBeforeReset(t *testing.T) {
 	e, id := owned(t)
 	setOwner(t, e, id, who("b"), true)
-	e.PutSoftware("meridian", portScript, "true")
-	names := []string{"nodejs", "meridian"}
-	if _, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: &names}); err != nil {
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
+	if _, err := e.Tenants.Apply(e.Ctx, id, tenants.Patch{Software: list("nodejs", "meridian")}); err == nil {
+		t.Fatal("created binding before reset")
+	}
+	if markedPort(t, e.Tenant(id)) != 0 {
+		t.Fatal("opened on old VM")
+	}
+}
+
+func TestManagedMeridianAtOpening(t *testing.T) {
+	e := ctltest.New(t, 3, 4)
+	e.AddHost("metal-a", 1, ctltest.Capacity{Cores: 64, MemMiB: 256 * 1024, DiskGiB: 4000})
+	e.AddGatewayTemplate("metal-a", ctltest.GatewayTemplate, 1, 4)
+	e.AddProxies(10, 2)
+	e.PutSoftware("meridian", resources.MeridianInstaller(0), resources.MeridianVerify)
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian-1)
+	ids := provision(t, e, "managed", 2)
+	for _, id := range ids {
+		e.WantPhase(id, tenants.Unschedulable, tenants.ReasonAgentTooOld)
+	}
+	e.SetAgentRevision("metal-a", resources.RevisionMeridian)
+	if err := e.Sched.Reschedule(e.Ctx); err != nil {
 		t.Fatal(err)
 	}
-	p := markedPort(t, e.Tenant(id))
-	remade(t, e, id)
-	accounts(e, "", true)
-	wantCleanup(t, e, id, cDone, cPending, cPending) // opened on the old work VM
-	reset(t, e, id)
-	remade(t, e, id)
-	wantOwner(t, e, id, tenants.Assigned, "b", "", 3)
-	if got := markedPort(t, e.Tenant(id)); got != p || p == 0 {
-		t.Fatalf("port %d, was %d", got, p)
+	e.Deliver("metal-a")
+	seen := map[string]bool{}
+	for _, id := range ids {
+		spec := e.Spec(id)
+		m := spec.Work.Meridian
+		if m == nil || m.Port != markedPort(t, e.Tenant(id)) || m.Key.Name != "meridian-"+id || minRev(t, e, id) != resources.RevisionMeridian {
+			t.Fatal("incorrect origin binding")
+		}
+		reportManaged(e, id)
+		_, tag, d, ok := e.Routes.SubscriptionTarget(id)
+		if !ok || !d.Valid() || seen[d.Key] || tag == "" {
+			t.Fatal("missing or shared instance credential")
+		}
+		seen[d.Key] = true
+
+		// Only the original, authenticated route can be reopened, even
+		// after the gateway has finished closing it.
+		if _, err := e.Tenants.SetServicePorts(e.Ctx, id, nil); err != nil {
+			t.Fatal(err)
+		}
+		e.Deliver("metal-a")
+		reportManaged(e, id)
+		for _, protocol := range []string{"http", "https", "h2c"} {
+			_, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{{Port: m.Port, Protocol: protocol}})
+			if why, _ := reasonOf(t, err); why != tenants.ReasonMeridianPort {
+				t.Fatalf("reopening as %s: %s", protocol, why)
+			}
+		}
+		if _, err := e.Tenants.SetServicePorts(e.Ctx, id, []tenants.PortSetting{meridian(m.Port)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, next, key, ok := e.Routes.SubscriptionTarget(id); !ok || next != tag || key != d {
+			t.Fatal("reopening lost the instance binding")
+		}
 	}
 }

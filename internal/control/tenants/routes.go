@@ -2,6 +2,7 @@ package tenants
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -13,7 +14,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"claudam/internal/agent/vault"
+	"claudam/internal/control/secrets"
 	"claudam/internal/core"
+	"claudam/internal/resources"
 	"claudam/internal/store/pg"
 )
 
@@ -26,8 +30,9 @@ import (
 // The keys of the tenants' Meridians are in the same table, as digests, so
 // that a port and what opens it are always of one time (docs/13 §3).
 type Routes struct {
-	DB  *pg.DB
-	Log *slog.Logger
+	DB    *pg.DB
+	Vault *vault.Vault
+	Log   *slog.Logger
 
 	// reading is held from the query to the store, so that of two changes
 	// the read that saw the later one is stored last.
@@ -42,6 +47,8 @@ type Routes struct {
 }
 
 type route struct {
+	origin  resources.MeridianKeyData
+	tag     string
 	gateway netip.Addr
 	ports   []ServicePort
 	owner   string
@@ -62,48 +69,79 @@ func (r *Routes) Loaded() bool {
 // Lookup finds a port that can be reached: the address its gateway answers
 // on and the port's settings.
 func (r *Routes) Lookup(idKey string, port int) (netip.AddrPort, ServicePort, bool) {
+	at, p, _, ok := r.LookupRoute(idKey, port)
+	return at, p, ok
+}
+
+// LookupRoute returns a non-secret binding for Caddy's second check.
+func (r *Routes) LookupRoute(idKey string, port int) (netip.AddrPort, ServicePort, string, bool) {
 	if r == nil {
-		return netip.AddrPort{}, ServicePort{}, false
+		return netip.AddrPort{}, ServicePort{}, "", false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	t, ok := r.byKey[idKey]
 	if !ok {
-		return netip.AddrPort{}, ServicePort{}, false
+		return netip.AddrPort{}, ServicePort{}, "", false
 	}
 	p, ok := portIn(t.ports, port)
 	if !ok {
-		return netip.AddrPort{}, ServicePort{}, false
+		return netip.AddrPort{}, ServicePort{}, "", false
 	}
-	return netip.AddrPortFrom(t.gateway, uint16(port)), p, true
+	tag := ""
+	if p.Meridian {
+		tag = t.tag
+	}
+	return netip.AddrPortFrom(t.gateway, uint16(port)), p, tag, true
 }
 
 // MeridianAt is where the Meridian of a tenant can be reached now.
 func (r *Routes) MeridianAt(id string) (netip.AddrPort, bool) {
+	at, _, _, ok := r.SubscriptionTarget(id)
+	return at, ok
+}
+
+// SubscriptionTarget reads the endpoint and credential in one snapshot.
+func (r *Routes) SubscriptionTarget(id string) (netip.AddrPort, string, resources.MeridianKeyData, bool) {
 	if r == nil {
-		return netip.AddrPort{}, false
+		return netip.AddrPort{}, "", resources.MeridianKeyData{}, false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	t, ok := r.byKey[core.IDKey(id)]
-	if !ok {
-		return netip.AddrPort{}, false
-	}
+	t := r.byKey[core.IDKey(id)]
 	p, ok := meridianPort(t.ports)
-	return netip.AddrPortFrom(t.gateway, uint16(p.Port)), ok
+	if !ok {
+		return netip.AddrPort{}, "", resources.MeridianKeyData{}, false
+	}
+	return netip.AddrPortFrom(t.gateway, uint16(p.Port)), t.tag, t.origin, true
 }
 
 // KeyFits reports whether one of keys opens the Meridian behind an open
 // port, and notes that it was used. found is false when there is no open
 // Meridian port there.
 func (r *Routes) KeyFits(idKey string, port int, keys ...string) (found, fits bool) {
-	_, p, ok := r.Lookup(idKey, port)
-	if !ok || !p.Meridian {
+	_, _, tag, ok := r.LookupRoute(idKey, port)
+	if !ok {
 		return false, false
 	}
+	_, found, fits = r.Authorize(idKey, port, tag, keys...)
+	return found, fits
+}
+
+// Authorize checks user and target together. The legacy HTTP endpoint
+// cannot authorize requests to a managed instance.
+func (r *Routes) Authorize(idKey string, port int, tag string, keys ...string) (origin resources.MeridianKeyData, found, fits bool) {
+	if r == nil {
+		return
+	}
 	r.mu.RLock()
-	known := r.byKey[idKey].keys // never changed in place
+	t := r.byKey[idKey]
 	r.mu.RUnlock()
+	p, ok := portIn(t.ports, port)
+	if !ok || !p.Meridian || tag != t.tag || tag != "" && !t.origin.Valid() {
+		return
+	}
+	known := t.keys
 	for _, k := range keys {
 		if id, ok := known[digestName(k)]; ok && strings.HasPrefix(k, meridianKeyPrefix) {
 			r.usedMu.Lock()
@@ -112,10 +150,13 @@ func (r *Routes) KeyFits(idKey string, port int, keys ...string) (found, fits bo
 				r.used = map[string]time.Time{}
 			}
 			r.used[id] = time.Now()
-			return true, true
+			if tag != "" {
+				origin = t.origin
+			}
+			return origin, true, true
 		}
 	}
-	return true, false
+	return origin, true, false
 }
 
 // SaveUses writes down when the keys were last used. What a restart loses is
@@ -205,11 +246,16 @@ func (r *Routes) refresh(ctx context.Context, id, owner string) {
 // statement: ports and keys are of the same moment.
 func (r *Routes) read(ctx context.Context, id, owner string) (map[string]route, error) {
 	rows, err := r.DB.Pool.Query(ctx, `SELECT t.id, t.service_ports, r.spec->'gateway'->>'egressAddress', COALESCE(t.owner_user_id, ''), u.disabled_at IS NOT NULL,
-		(SELECT COALESCE(jsonb_object_agg(encode(k.digest, 'hex'), k.id), '{}') FROM meridian_keys k WHERE k.tenant_id = t.id)
+		(SELECT COALESCE(jsonb_object_agg(encode(k.digest, 'hex'), k.id), '{}') FROM meridian_keys k WHERE k.tenant_id = t.id),
+ ARRAY(SELECT port FROM meridian_ports WHERE tenant_id=t.id
+ UNION SELECT jsonb_array_elements_text(r.spec->'work'->'meridianPorts')::int), r.spec->'work'->'meridian', COALESCE(t.meridian_ready_inc,0),
+ COALESCE((r.spec->'work'->>'incarnation')::bigint,0), t.host, sk.ciphertext, sk.nonce, COALESCE(sk.key_id,'')
 		FROM tenants t JOIN resources r ON r.host = t.host AND r.kind = 'Tenant' AND r.name = t.id AND r.deleted_at IS NULL
 		LEFT JOIN users u ON u.id = t.owner_user_id
+ LEFT JOIN secrets sk ON sk.host=t.host AND sk.name='meridian-'||t.id AND sk.type='MeridianKey'
+ AND sk.version=(r.spec->'work'->'meridian'->'key'->>'version')::bigint AND sk.purged_at IS NULL
 		WHERE ($1 = '' OR t.id = $1) AND ($2 = '' OR t.owner_user_id = $2) AND t.service_ports <> '[]'::jsonb AND t.delivered_at IS NOT NULL AND t.purged_at IS NULL
-		AND t.phase NOT IN ('PendingDeletion', 'Deleting', 'Deleted', 'Purged') AND r.spec->>'state' = 'Present'`, id, owner)
+		AND r.held_reason IS NULL AND t.phase NOT IN ('PendingDeletion', 'Deleting', 'Deleted', 'Purged') AND r.spec->>'state' = 'Present'`, id, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -217,14 +263,42 @@ func (r *Routes) read(ctx context.Context, id, owner string) (map[string]route, 
 	var tid, egress, user string
 	var disabled bool
 	var ports []ServicePort
+	var reserved []int
+	var m *resources.MeridianSpec
+	var ready, inc int64
+	var sk pg.Secret
 	var keys map[string]string
-	_, err = pgx.ForEachRow(rows, []any{&tid, &ports, &egress, &user, &disabled, &keys}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&tid, &ports, &egress, &user, &disabled, &keys, &reserved, &m, &ready, &inc, &sk.Host, &sk.Ciphertext, &sk.Nonce, &sk.KeyID}, func() error {
 		p, err := netip.ParsePrefix(egress)
 		if err != nil {
 			return fmt.Errorf("tenant %s: egress address: %w", tid, err)
 		}
-		ports = slices.DeleteFunc(ports, func(p ServicePort) bool { return p.Held || (p.Meridian && (p.Frozen || disabled)) })
-		out[core.IDKey(tid)] = route{gateway: p.Addr(), ports: ports, owner: user, keys: keys}
+		rt := route{gateway: p.Addr(), owner: user, keys: keys}
+		if m != nil && m.Key.Name == core.MeridianSecretName(tid) && inc > 0 && inc == ready && r.Vault != nil && sk.KeyID != "" {
+			sk.Name, sk.Version = m.Key.Name, m.Key.Version
+			var body struct {
+				Type string                    `json:"type"`
+				Data resources.MeridianKeyData `json:"data"`
+			}
+			raw, err := secrets.Open(r.Vault, sk)
+			if err == nil && json.Unmarshal(raw, &body) == nil && body.Type == resources.SecretMeridianKey &&
+				body.Data.Name == m.OriginName(tid, egress, inc) && body.Data.ValidDelivery() {
+				body.Data.PrivateKey, body.Data.Cert = "", ""
+				rt.origin = body.Data
+				rt.tag = body.Data.Name
+			}
+			clear(raw)
+		}
+		rt.ports = slices.DeleteFunc(ports, func(p ServicePort) bool {
+			if p.Held {
+				return true
+			}
+			if !p.Meridian {
+				return slices.Contains(reserved, p.Port) || m != nil && p.Port == m.Port
+			}
+			return p.Frozen || disabled || p.Protocol != ProtocolHTTP || p.PlainHTTP || m != nil && (m.Port != p.Port || rt.tag == "")
+		})
+		out[core.IDKey(tid)] = rt
 		ports, keys = nil, nil
 		return nil
 	})

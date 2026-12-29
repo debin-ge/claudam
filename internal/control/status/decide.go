@@ -22,12 +22,13 @@ type Input struct {
 	Generation, Delivered int64
 	Absent                bool // spec.state is Absent
 
-	HasStatus      bool
-	Observed       int64 // status.observedGeneration
-	AgentPhase     string
-	AgentEverReady bool
-	BlockedReason  string
-	FailReason     string
+	MeridianVerified bool
+	HasStatus        bool
+	Observed         int64 // status.observedGeneration
+	AgentPhase       string
+	AgentEverReady   bool
+	BlockedReason    string
+	FailReason       string
 	// DegradedReason is the first false health condition as
 	// "<type>/<reason>" (01 §5.6).
 	DegradedReason string

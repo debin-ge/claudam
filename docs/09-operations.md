@@ -72,7 +72,7 @@ A、B、C 同时断的情况只有最后一行。A 和 B 用的凭据都在你�
 3. 调 `POST /api/v1/system/takeover`。控制面换一个更大的代际号（写成「第几次-后缀」，如 `6-1a2b3c4d`），逐台宿主机接管，把 agent 上更新的资源导回数据库。
 4. 看接管的结果（返回里，也记在 `CP_TAKEOVER_DONE` 事件里）：有没有「数据库里有而 agent 上没有」的资源等你决定（`GET /api/v1/status` 的 `held`；逐个调 `POST /api/v1/hosts/{h}/resources/{kind}/{name}/held`，`resend` 重发或 `drop` 丢弃）；有没有冲突（号位或代理被另一组占着），冲突的组没有导回，按返回里写的处理；备份之后开通的组，资源导回来了，但它们的工作 VM 密码明文和平台私钥在备份里没有，这几组以后需要时只能重装工作 VM。
 5. 备份之后变化过的代理状态，按导回的 `Tenant` 里实际在用的代理重新对一遍（控制面在接管时自动做，结果列在返回里）。
-6. 放开服务端口（M14 起）。没标成 Meridian 的端口在恢复之后都停着，逐组核对再放开；Meridian 密钥全部没了，请用户重新创建（第 16.6 节表里「从备份恢复或接管之后」一行）。
+6. 放开服务端口（M14 起）。没标成 Meridian 的端口在恢复之后都停着，逐组核对再放开；Meridian 的用户密钥全部作废，请用户重新创建（第 16.6 节表里「从备份恢复或接管之后」一行）。
 
 **控制面在宿主机上时（M12 起）。** 第 1 步改由部署器做：`claudam-deploy restore --version <版本> --backup <文件> --recovery-key <文件>`，和搬家是同一条命令（第 13.6 节第 4 步）：在你电脑上解开备份，经 SSH 把密钥目录和 `db.sql` 送到宿主机，以 `claudam-control` 的身份经套接字导入（第 8 节），起服务，接管；之后第 3 到 5 步照旧，经 SSH 端口转发调接口（第 13.3 节）。
 
@@ -523,7 +523,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 装完之后租户要知道的：
 
 - Meridian 交付时已经在跑（`meridian.service`，08 第 5.25 条），开机自启，但没有登录任何账号。用户在工作 VM 里运行 `claude auth login` 登录自己的 Claude 账号，约一分钟内生效，不用重启（07 第 2.42 节）；要接几个订阅的用 `meridian profile add <名字> --headless`。平台不往 VM 里放任何账号和令牌。
-- 它听 `0.0.0.0` 上这一组的端口，不设 `MERIDIAN_API_KEY`：工作 VM 的邻居只有自己的网关，从外面来的都由平台核对密钥（第 16.6 节）。当普通端口开出去的 Meridian（没有标成 Meridian）没有这道核对，**一定要自己设 `MERIDIAN_API_KEY`**：它缺省没有认证（07 第 2.23 节）。
+- 受管 Meridian 只听特权回环端口，TLS 入口只听本组工作 VM 的内网地址，保留实例密钥和网关来源限制。用户向平台出示另外的用户密钥。
 - `/var/lib/claudam-install/`、`/var/log/claudam-install/` 里是安装用的脚本和日志，可以删。
 
 ### 12.3 加一项、改一项
@@ -656,7 +656,7 @@ docker compose -f deploy/compose.yaml start claudam-control
 
 `control.env` 的要点：`CLAUDAM_LISTEN=127.0.0.1:7080`；`CLAUDAM_DATABASE_URL=postgres:///claudam?host=/var/run/postgresql&user=claudam`（没有密码）；`CLAUDAM_KEYS_DIR`、`CLAUDAM_BACKUP_DIR`、`CLAUDAM_RECORDINGS_DIR` 指向上表的目录；`CLAUDAM_ARTIFACTS_DIR=/opt/claudam/current/agents`；`CLAUDAM_LOCAL_HOSTS=127.0.0.1:7080,localhost:7080`；`CLAUDAM_PUBLIC_HOSTS=<界面的名字>`；`CLAUDAM_EXTERNAL_CHECKS=off`（08 第 1.17 条）。后面几行有才写，由各自的命令加上、去掉，升级时原样留着：`CLAUDAM_MAIN_DOMAIN=<主域名>` 和 `CLAUDAM_MAIN_SITE=closed` 或 `portal`（M14，界面有自己的名字时，第 16.2 节）；`CLAUDAM_USER_ORIGIN=https://<主域名>`、`CLAUDAM_USER_CONTACT=<联系邮箱>`（M14，用户端开着时，第 16.3 节）、`CLAUDAM_USER_PILOT_EMAILS_FILE=/etc/claudam/pilot-emails`（只在受限演练时）；`CLAUDAM_SERVICE_DOMAIN=<服务域名>`（M13，打开第 15 节的功能时才有）。claudam-control 连 agent 照旧用宿主机记录里的公网地址，从本机发出，走回环网卡、不出宿主机（07 第 2.29 节第 1 项）；登记和换证书时的 SSH 同理。claudam-web 也读这个文件（`EnvironmentFile`），Caddy 的配置从 `CLAUDAM_PUBLIC_HOSTS` 取域名；systemd 在套上沙箱之前读它，所以 `InaccessiblePaths=/etc/claudam` 不碍事（07 第 2.29 节）。
 
-**隔离**（原来靠容器，现在靠 systemd 的沙箱）：两个单元都有 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`PrivateDevices`、`ProtectKernelTunables`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`LockPersonality`、`SystemCallFilter=@system-service`。claudam-control：能力为空，只有 `/var/lib/claudam` 可写，`MemoryMax=512M`。claudam-web：能力只有 `CAP_NET_BIND_SERVICE`；`StateDirectory=claudam-web` 存证书；`InaccessiblePaths=/var/lib/claudam /etc/claudam`，看不到密钥目录；`RestrictAddressFamilies=AF_INET AF_INET6`，开不了 Unix 套接字，所以连不了数据库；`MemoryMax=128M`（M13 起 1G，它还要转服务的流量，07 第 2.35 节）。数据库 `MemoryMax=1G`。claudam-control 对数据库是 `Wants=` 加 `After=`，不是 `Requires=`：数据库重启时 claudam-control 不跟着停，自己重连（下一段）。三者合计约 1.6 GiB（M13 起约 2.5 GiB），在给 PVE 自己留的那份里（07 第 3.5 节），容量公式不改。PostgreSQL 和 Caddy 都不碰宿主机的 iptables、转发开关和网卡。
+**隔离**（原来靠容器，现在靠 systemd 的沙箱）：两个单元都有 `NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`PrivateDevices`、`ProtectKernelTunables`、`ProtectKernelModules`、`ProtectKernelLogs`、`ProtectControlGroups`、`RestrictNamespaces`、`LockPersonality`、`SystemCallFilter=@system-service`。claudam-control：能力为空，写入 `/var/lib/claudam` 和 systemd 分配的 `/run/claudam-route`，后者的 `origin.sock` 权限 0660，属主 claudam-control，属组 claudam-web，`MemoryMax=512M`。claudam-web：能力只有 `CAP_NET_BIND_SERVICE`；`StateDirectory=claudam-web` 存证书；`InaccessiblePaths=/var/lib/claudam /etc/claudam`，看不到密钥目录；`RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`，允许连接 Meridian 鉴权套接字，隐藏 `/run/postgresql`，数据库另有限组权限和 peer 认证；`MemoryMax=128M`（M13 起 1G，它还要转服务的流量，07 第 2.35 节）。数据库 `MemoryMax=1G`。claudam-control 对数据库是 `Wants=` 加 `After=`，不是 `Requires=`：数据库重启时 claudam-control 不跟着停，自己重连（下一段）。三者合计约 1.6 GiB（M13 起约 2.5 GiB），在给 PVE 自己留的那份里（07 第 3.5 节），容量公式不改。PostgreSQL 和 Caddy 都不碰宿主机的 iptables、转发开关和网卡。
 
 PostgreSQL 的小版本安全更新跟着宿主机平常的软件包升级走（「升级软件包」动作）；升级时库会重启，claudam-control 自己重连（07 第 2.29 节第 4 项）。
 
@@ -970,31 +970,38 @@ Google 的客户端密钥和 SMTP 密码你自己在系统页填，不用发给�
 
 ### 16.6 给一组开 Meridian，和出事怎么办
 
-新开的组不用做这一节：Meridian 已经在跑，端口随机挑好、开好、标好了（08 第 5.25 条）。告诉用户两件事：在工作 VM 里运行一次 `claude auth login`；在用户端「API 密钥」页创建密钥。以前开的组要么重装，要么照下面手工开。换归属时端口全部关掉，照流程重装之后会另挑一个新的。
+新开的组不用做这一节：Meridian 已经在跑，端口随机挑好、开好、标好了（08 第 5.25 条）。告诉用户两件事：在工作 VM 里运行一次 `claude auth login`；在用户端「API 密钥」页创建密钥。旧组沿用旧认证，手工标记端口不能完成实例密钥迁移。换归属时端口全部关掉，照流程重装之后会另挑一个新的。
 
-**换端口**只改了平台这一头，工作 VM 里的 Meridian 还在原来的端口上。要用户自己改 `/etc/systemd/system/meridian.service` 和 `/etc/profile.d/meridian.sh` 里的端口再重启它，或者关掉端口后重装，平台会另挑一个。所以一般不换。
+**换端口**需要先关闭受管端口，再经授权备份和重装。重装会清空工作 VM 的磁盘。
 
 都在管理界面的组详情「服务」里做。
 
-**开。**
+**重新开放原端口。**
 
 1. 这一组能开服务端口（第 15.4 节），已经归属某位用户。
-2. 「改服务端口」加一行 3456，勾「Meridian」，输入组编号。一两分钟后写「已生效」。
-3. 告诉用户：Meridian 在工作 VM 里用 `MERIDIAN_HOST=0.0.0.0 meridian` 起，不设 `MERIDIAN_API_KEY`；密钥自己在用户端的「API 密钥」页创建。
+2. 「改服务端口」填入安装时的端口，勾「Meridian」，输入组编号。一两分钟后写「已生效」。
+3. 告诉用户：受管 Meridian 由安装项启动，保留实例密钥，用户另在「API 密钥」页创建平台密钥。
 
 **第一次用真的 Meridian 试**（R18，用你自己的测试组，不动在用的组）：创建一把密钥，在自己电脑上设 `ANTHROPIC_BASE_URL`（页面上的接入地址）和 `ANTHROPIC_AUTH_TOKEN`（密钥）跑一次 Claude Code；换一个错的密钥应当被拒；轮换之后旧的应当被拒；从外面打开 `/profiles` 应当是 404；「当前订阅」和 VM 里看到的一致。记下 Meridian 的版本。
 
 | 现象 | 看哪里、怎么办 |
 |---|---|
 | 401，`invalid x-api-key` | 密钥不对、删了、轮换过，或者没带。请用户在页面上重新查看或轮换 |
-| 401，别的话 | 是 Meridian 自己回的：它设了 `MERIDIAN_API_KEY`（去掉它），或者里面的 Claude 账号要重新登录 |
+| 401，别的话 | 是 Meridian 自己回的：先核对实例密钥交付及登录状态，不要去掉实例密钥 |
 | 404，`path_not_open` | 这个路径不开放。只有 13 第 3 节列的模型接口能从外面调 |
 | 404，`not_found` | 端口没开、入口停着，或者名字写错 |
-| 503，`upstream_unreachable` | VM 关着，Meridian 没在跑，或者只听了 `127.0.0.1`，或者端口对不上。请用户在 VM 里看 `systemctl status meridian` |
+| 503，`upstream_unreachable` | VM 关着，Meridian 没在跑，组内 TLS 服务未启动、证书不匹配或端口不对。检查 `meridian.service`、`meridian-tls.socket` 和 `meridian-tls.service`。受管实例监听回环地址是预期行为 |
 | 用户说密钥泄露了 | 让他轮换那一把，当即生效。来不及的话先在组详情停掉入口，处理完再恢复 |
 | 「当前订阅」读不到 | 同 401、503 两行；没登录账号时页面会写没登录 |
 | 从备份恢复或接管之后 | 用户的密钥全部没了，请他们重新创建。没标成 Meridian 的服务端口都停着（回 404）：逐组打开「改服务端口」，是 Meridian 的勾上，不是的选「照旧打开」 |
 | 退回到没有这个功能的版本 | 先关掉各组的 Meridian 端口。旧版不认识这个标记，会把它当普通端口放行 |
+
+#### 新建工作 VM 启用方案 C
+
+1. 控制面、两个 systemd 单元和 Caddy 配置一同更新，确认 agent 支持修订号 8。升级不改已交付工作 VM 的端口和密钥，不需要对旧组做操作。
+2. 核对新开组采用受管安装项。请求自动端口的自定义脚本会阻止调度，需核对脚本和验证命令。迁移 21 仅替换未定制的内置脚本。用测试组核对网关来源、TLS 证书、实例认证、模型调用和订阅，再交付新组。
+3. 控制面提交 CA 后再发布公开证书 `/run/claudam-route/ca.pem` 和鉴权套接字，Caddy 在控制面启动完成后读取。CA 有效期 20 年，实例证书 10 年，受签发 CA 到期时间限制。当前未实现自动续签，需在到期前安排证书更新。禁止关闭证书校验。
+4. 新实例交付异常或实例密钥泄露时先冻结入口并隔离直连，核查上游会话。恢复或接管后缺失实例密钥时保持关闭。回滚到不认识保护记录的版本前先关闭受影响端口。
 
 ## 变更记录
 
@@ -1157,3 +1164,7 @@ Google 的客户端密钥和 SMTP 密码你自己在系统页填，不用发给�
 2026-12-28：安装项每一组全部自动装、在「安装项」页排次序（08 第 5.24 条）：第 12 节、第 16.3 节第 5 步。
 
 2026-12-28：开组时自动启动 Meridian、自动开端口（08 第 5.25 条）：第 9.3 节的说明改写 AI service，第 12.2、12.4、16.6 节。
+
+2026-12-29：增加新建工作 VM 启用方案 C 的步骤。
+
+2026-12-29 · 增加新建 VM 受管安装项和 TLS 验收要求。工作 VM 证书有效期 10 年，专用根 20 年，到期前应安排凭据更新，未实现自动续期。

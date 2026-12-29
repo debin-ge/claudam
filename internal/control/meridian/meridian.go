@@ -6,6 +6,8 @@ package meridian
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"claudam/internal/resources"
 )
 
 const (
@@ -92,6 +96,15 @@ func (r *Reader) now() time.Time {
 // Read reads the Meridian at an address. Calls for the same key within ten
 // seconds get one answer, and only one read is under way for it.
 func (r *Reader) Read(ctx context.Context, key string, at netip.AddrPort) (Subscriptions, error) {
+	return r.ReadWithKey(ctx, key, at, resources.MeridianKeyData{})
+}
+
+// ReadWithKey uses a cache key scoped to the tenant and work incarnation.
+func (r *Reader) ReadWithKey(ctx context.Context, key string, at netip.AddrPort, origin resources.MeridianKeyData) (Subscriptions, error) {
+	if origin != (resources.MeridianKeyData{}) && !origin.Valid() {
+		return Subscriptions{}, ErrUnreadable
+	}
+	key += " " + at.String() + " " + origin.Name
 	r.mu.Lock()
 	for k, x := range r.reads {
 		select {
@@ -117,7 +130,7 @@ func (r *Reader) Read(ctx context.Context, key string, at netip.AddrPort) (Subsc
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		go func() {
 			defer cancel()
-			x.out, x.err = r.read(ctx, at)
+			x.out, x.err = r.read(ctx, at, origin)
 			r.mu.Lock()
 			x.at = r.now()
 			r.mu.Unlock()
@@ -156,18 +169,27 @@ type (
 	}
 )
 
-func (r *Reader) read(ctx context.Context, at netip.AddrPort) (Subscriptions, error) {
+func (r *Reader) read(ctx context.Context, at netip.AddrPort, origin resources.MeridianKeyData) (Subscriptions, error) {
 	t := &http.Transport{Proxy: nil, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: maxHeader,
 		DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	base := "http://" + at.String()
+	credential := origin.Key
+	if credential != "" {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM([]byte(origin.CA)) {
+			return Subscriptions{}, ErrUnreadable
+		}
+		t.TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: origin.Name, MinVersion: tls.VersionTLS13}
+		base = "https://" + at.String()
+	}
 
 	var list struct {
 		Profiles []profile `json:"profiles"`
 		Active   string    `json:"activeProfile"`
 	}
-	if err := get(ctx, c, base+"/profiles/list", &list, http.StatusOK); err != nil {
+	if err := get(ctx, c, credential, base+"/profiles/list", &list, http.StatusOK); err != nil {
 		return Subscriptions{}, err
 	}
 	if list.Profiles == nil {
@@ -183,7 +205,7 @@ func (r *Reader) read(ctx context.Context, at netip.AddrPort) (Subscriptions, er
 	}
 	if !configured {
 		// Nothing configured: `claude login` alone, which goes by "default".
-		p, err := loggedIn(ctx, c, base, others)
+		p, err := loggedIn(ctx, c, credential, base, others)
 		if err != nil {
 			return Subscriptions{}, err
 		}
@@ -196,7 +218,7 @@ func (r *Reader) read(ctx context.Context, at netip.AddrPort) (Subscriptions, er
 		Profiles []json.RawMessage `json:"profiles"`
 	}
 	if len(list.Profiles) > 0 {
-		if err := get(ctx, c, base+"/v1/usage/quota/all", &quota, http.StatusOK); err != nil {
+		if err := get(ctx, c, credential, base+"/v1/usage/quota/all", &quota, http.StatusOK); err != nil {
 			return Subscriptions{}, err
 		}
 	}
@@ -268,11 +290,11 @@ func (p profile) subscription() bool {
 // loggedIn asks /health who `claude login` logged in; it answers 503 when
 // nobody is. others: Meridian serves accounts that are not Claude's, and
 // then may have nothing to say about one.
-func loggedIn(ctx context.Context, c *http.Client, base string, others bool) (profile, error) {
+func loggedIn(ctx context.Context, c *http.Client, credential, base string, others bool) (profile, error) {
 	var h struct {
 		Auth *profile `json:"auth"`
 	}
-	if err := get(ctx, c, base+"/health", &h, http.StatusOK, http.StatusServiceUnavailable); err != nil {
+	if err := get(ctx, c, credential, base+"/health", &h, http.StatusOK, http.StatusServiceUnavailable); err != nil {
 		return profile{}, err
 	}
 	switch {
@@ -286,12 +308,15 @@ func loggedIn(ctx context.Context, c *http.Client, base string, others bool) (pr
 	return profile{}, fmt.Errorf("%w: /health says nothing about the login", ErrUnreadable)
 }
 
-func get(ctx context.Context, c *http.Client, url string, v any, statuses ...int) error {
+func get(ctx context.Context, c *http.Client, credential, url string, v any, statuses ...int) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", "claudam")
+	if credential != "" {
+		req.Header.Set("X-Api-Key", credential)
+	}
 	res, err := c.Do(req)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUnreadable, err)

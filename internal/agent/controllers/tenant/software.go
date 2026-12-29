@@ -234,7 +234,17 @@ func (in installer) step(ctx context.Context, r *sqlite.WorkInstall, it resource
 	if running {
 		stdin, err = guest.InstallStatus(r.Item, r.Revision)
 	} else {
-		stdin, err = guest.InstallStart(it)
+		if resources.NeedsMeridianKey([]resources.SoftwareItem{it}) {
+			var key resources.MeridianKeyData
+			m := t.spec.Work.Meridian
+			if m == nil || c.A.SecretData(ctx, m.Key, &key) != nil || !key.Valid() ||
+				key.Name != m.OriginName(t.name, t.spec.Gateway.EgressAddress, t.spec.Work.Incarnation) {
+				return false, reconcile.Transient("WaitingForSecret", "Meridian instance credential unavailable")
+			}
+			stdin, err = guest.InstallMeridianStart(it, m.Port, key)
+		} else {
+			stdin, err = guest.InstallStart(it)
+		}
 	}
 	if err != nil {
 		// Validated on acceptance; failing here is a bug, not a retry.
@@ -330,6 +340,10 @@ func (in installer) fail(ctx context.Context, r *sqlite.WorkInstall, reason stri
 	r.FailStreak++
 	if err := c.putInstall(ctx, *r, false); err != nil {
 		return err
+	}
+	// Do not publish output from a VM that has received a credential.
+	if in.t.spec.Work.Meridian != nil {
+		delete(details, "logTail")
 	}
 	details["item"], details["revision"] = r.Item, r.Revision
 	msg := fmt.Sprintf("%s revision %d: %s", r.Item, r.Revision, reason)

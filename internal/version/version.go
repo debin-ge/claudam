@@ -14,5 +14,5 @@ var Version = "dev"
 // moves a host from the cc family to the claudam family, and the
 // migration of its PVE objects (04 §15.4). 6: the gateway recipe 3 (08 rule
 // 5.19). 7: Tenant.spec.gateway.services and the gateway recipe 4 (08 rule
-// 5.20).
-const SchemaRevision = 7
+// 5.20). 8: work.meridian and MeridianKey secrets.
+const SchemaRevision = 8

@@ -36,6 +36,7 @@ const (
 	// the gateway template recipe 4, whose gateways forward the open ports
 	// (08 rule 5.20). Only a tenant that has a port open needs it.
 	RevisionServicePorts = 7
+	RevisionMeridian     = 8
 )
 
 // MinSchemaRevision is the revision an agent must report before spec (the
@@ -82,11 +83,15 @@ func MinSchemaRevision(kind string, spec []byte) int {
 				} `json:"services"`
 			} `json:"gateway"`
 			Work struct {
-				Software []json.RawMessage `json:"software"`
+				MeridianPorts []int             `json:"meridianPorts"`
+				Meridian      *MeridianSpec     `json:"meridian"`
+				Software      []json.RawMessage `json:"software"`
 			} `json:"work"`
 		}
 		if json.Unmarshal(spec, &t) == nil {
-			// The larger one when a tenant has both.
+			if t.Work.Meridian != nil || len(t.Work.MeridianPorts) > 0 {
+				return RevisionMeridian
+			}
 			if len(t.Gateway.Services.Ports) > 0 {
 				return RevisionServicePorts
 			}
@@ -101,6 +106,9 @@ func MinSchemaRevision(kind string, spec []byte) int {
 // SecretMinSchemaRevision is the revision an agent must report before a
 // secret of type typ may be sent to it.
 func SecretMinSchemaRevision(typ string) int {
+	if typ == SecretMeridianKey {
+		return RevisionMeridian
+	}
 	if typ == SecretSSHPrivateKey {
 		return RevisionAccessPoint
 	}

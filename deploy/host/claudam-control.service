@@ -13,8 +13,14 @@ After=network-online.target postgresql@17-main.service
 Type=simple
 User=claudam-control
 Group=claudam-control
+SupplementaryGroups=claudam-web
+RuntimeDirectory=claudam-route
+RuntimeDirectoryMode=0711
+Environment=CLAUDAM_ORIGIN_SOCKET=/run/claudam-route/origin.sock
 EnvironmentFile=/etc/claudam/control.env
 ExecStart=/opt/claudam/current/bin/claudam-control
+# Order Caddy after publication of the public origin CA on cold boot.
+ExecStartPost=/bin/sh -ec 'until test -S /run/claudam-route/origin.sock; do sleep 0.2; done'
 Restart=on-failure
 RestartSec=5
 UMask=0077

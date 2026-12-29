@@ -44,7 +44,7 @@ import cloudflare-ips.caddy
 			header_up Host 127.0.0.1:7080
 			header_up X-Claudam-Service-Host {host}
 			header_up X-Claudam-Service-Scheme {scheme}
-			copy_headers X-Claudam-Upstream X-Claudam-Proto X-Claudam-Auth
+			copy_headers X-Claudam-Upstream X-Claudam-Proto X-Claudam-Auth X-Claudam-Origin
 			# claudam-control still loading (503) or failing: its answer
 			# does not go to the caller.
 			@failed status 5xx
@@ -55,6 +55,40 @@ import cloudflare-ips.caddy
 		# A Meridian port (docs/13 §3): whether the caller has one of the
 		# tenant's keys. Only here do the caller's credentials go to
 		# claudam-control, and Meridian does not get them.
+		# The origin credential travels only over the protected Unix
+		# socket. This branch terminates here, never at an ordinary port.
+		@managed header X-Claudam-Origin *
+		route @managed {
+			forward_auth unix//run/claudam-route/origin.sock {
+				uri /internal/origin
+				header_up -*
+				header_up Host 127.0.0.1:7080
+				header_up X-Claudam-Service-Host {host}
+				header_up X-Claudam-Origin {http.request.header.X-Claudam-Origin}
+				header_up X-Api-Key {http.request.header.X-Api-Key}
+				header_up Authorization {http.request.header.Authorization}
+				copy_headers Authorization
+				@failed status 5xx
+				handle_response @failed {
+					request_header -X-Claudam-Upstream
+					error 503
+				}
+			}
+			request_header -X-Api-Key
+			request_header -Cookie
+			reverse_proxy {http.request.header.X-Claudam-Upstream} {
+				transport http {
+					tls
+					tls_trust_pool file /run/claudam-route/ca.pem
+					tls_server_name {http.request.header.X-Claudam-Origin}
+					versions 1.1
+					keepalive off
+				}
+				header_down -Authorization
+				header_down -X-Api-Key
+				import service_upstream
+			}
+		}
 		@keyed header X-Claudam-Auth meridian
 		route @keyed {
 			forward_auth 127.0.0.1:7080 {

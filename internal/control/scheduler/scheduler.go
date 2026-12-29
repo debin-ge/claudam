@@ -357,6 +357,9 @@ func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, onl
 	if err != nil {
 		return "", err
 	}
+	if !tenants.ValidAutoPort(items) {
+		return tenants.ReasonSoftwareInvalid, nil
+	}
 	needsPort := tenants.NeedsPort(items)
 	if needsPort && s.ServiceDomain == "" {
 		return tenants.ReasonServicesDisabled, nil
@@ -377,7 +380,7 @@ func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, onl
 		if !hs.Schedulable {
 			continue
 		}
-		if len(items) > 0 && !hs.SoftwareReady() || needsPort && hs.AgentRevision < resources.RevisionServicePorts {
+		if len(items) > 0 && !hs.SoftwareReady() || needsPort && hs.AgentRevision < resources.RevisionServicePorts || resources.NeedsMeridianKey(items) && hs.AgentRevision < resources.RevisionMeridian {
 			if reason != tenants.ReasonInsufficientCapacity {
 				reason = tenants.ReasonAgentTooOld
 			}
@@ -484,7 +487,10 @@ func (s *Scheduler) declare(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, h
 	spec := tenants.BuildSpec(tenants.SpecParams{ID: t.ID, Storage: hs.Storage, HostNumber: h.HostNumber, Slot: slot,
 		GatewayTemplate: hs.GatewayTemplate, WorkTemplate: hs.WorkTemplate, Proxy: p,
 		ProxySecretVersion: pver, PasswordSecretVersion: wver, PlatformPublicKey: key.PublicLine, Software: items})
-	if err := tenants.GivePort(ctx, tx, t, &spec); err != nil {
+	if err := tenants.EnableMeridianProtection(ctx, tx, t); err != nil {
+		return "", err
+	}
+	if err := tenants.GivePort(ctx, tx, s.Vault, h.Name, t, &spec); err != nil {
 		return "", err
 	}
 	gen, err := tenants.PutSpec(ctx, tx, h.Name, t.ID, spec)

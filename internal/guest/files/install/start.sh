@@ -9,6 +9,7 @@ if ! flock -n 9; then
 	echo '{"schema":1,"state":"running"}'
 	exit 0
 fi
+@CREDENTIAL@
 cat >"$S.sh.tmp" <<'@DELIM@'
 @SCRIPT@
 @DELIM@

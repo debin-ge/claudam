@@ -2,6 +2,7 @@ package meridian
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"claudam/internal/resources/fixture"
 )
 
 // fake is a Meridian that answers what a test tells it to, in the shapes of
@@ -307,5 +310,46 @@ func TestTexts(t *testing.T) {
 	}
 	if got := short(" a\x00\u202eb\n" + strings.Repeat("长", 100)); len([]rune(got)) != maxText || !strings.HasPrefix(got, "ab长") || !strings.HasSuffix(got, "…") {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestInstanceKey(t *testing.T) {
+	d := fixture.MeridianIdentity()
+	pair, err := tls.X509KeyPair([]byte(d.Cert), []byte(d.PrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		if r.Header.Get("X-Api-Key") != d.Key {
+			w.WriteHeader(401)
+			return
+		}
+		fmt.Fprint(w, map[string]string{list: `{"profiles":[]}`, health: `{"auth":{"loggedIn":true}}`, quota: `{"profiles":[]}`}[r.URL.Path])
+	})
+	s := httptest.NewUnstartedServer(h)
+	s.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+	s.StartTLS()
+	defer s.Close()
+	at := netip.MustParseAddrPort(s.Listener.Addr().String())
+	var reader Reader
+	if _, err := reader.ReadWithKey(context.Background(), "tenant", at, d); err != nil || asked.Load() != 3 {
+		t.Fatal("authenticated read failed", err)
+	}
+	bad := d
+	bad.Name = "m-" + strings.Repeat("b", 48) + ".origin.invalid"
+	if _, err := reader.ReadWithKey(context.Background(), "tenant", at, bad); !errors.Is(err, ErrUnreadable) || asked.Load() != 3 {
+		t.Fatal("wrong identity reached HTTP")
+	}
+	bad = d
+	bad.CA = fixture.MeridianIdentity().CA
+	if _, err := reader.ReadWithKey(context.Background(), "other", at, bad); !errors.Is(err, ErrUnreadable) || asked.Load() != 3 {
+		t.Fatal("wrong trust root reached HTTP")
+	}
+	bad = d
+	bad.Key = strings.Repeat("0", 64)
+	if _, err := reader.ReadWithKey(context.Background(), "bad", at, bad); !errors.Is(err, ErrUnreadable) || asked.Load() != 4 {
+		t.Fatal("anonymous fallback")
 	}
 }
