@@ -30,6 +30,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -45,6 +46,7 @@ import (
 	"claudam/internal/control/credential"
 	"claudam/internal/control/ctltest"
 	"claudam/internal/control/googleid"
+	"claudam/internal/control/keys"
 	"claudam/internal/control/mailer"
 	"claudam/internal/control/portal"
 	"claudam/internal/control/tenants"
@@ -80,14 +82,15 @@ type lab struct {
 	google *fakegoogle.Server
 	log    syncBuffer
 
-	addr     string       // of the control plane
-	password string       // of the operator and of every account
-	secret   []byte       // of the operator's authenticator
-	step     int64        // the last time step a code was used for
-	later    atomic.Int64 // how far the portal's monotonic clock is ahead
+	originAuth http.HandlerFunc // private handler, never served on the lab's HTTP listener
+	addr       string           // of the control plane
+	password   string           // of the operator and of every account
+	secret     []byte           // of the operator's authenticator
+	step       int64            // the last time step a code was used for
+	later      atomic.Int64     // how far the portal's monotonic clock is ahead
 
 	mails  []fakesmtp.Message
-	tokens []string // in links and codes, from the mails
+	tokens []string // mail links and codes, platform keys and origin credentials
 
 	mu   sync.Mutex
 	seen []request
@@ -195,6 +198,10 @@ func (l *lab) control() string {
 			start := time.Now()
 			p.Mono = func() time.Duration { return time.Since(start) + time.Duration(l.later.Load()) }
 		}}
+	// Pre-create the lab keys so app.Open never prints a recovery key to stderr.
+	if _, _, err := keys.Ensure(cfg.KeysDir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	a, err := app.Open(t.Context(), cfg, slog.New(slog.NewTextHandler(&l.log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	if err != nil {
 		t.Fatal(err)
@@ -218,6 +225,7 @@ func (l *lab) control() string {
 		t.Fatal(err)
 	}
 
+	l.originAuth = a.API.OriginAuth
 	api := a.API.Handler()
 	l.addr = serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := request{Host: r.Host, Method: r.Method, Path: r.URL.Path, Origin: r.Header.Get("Origin"), Cookies: []string{}}
@@ -235,25 +243,56 @@ func (l *lab) control() string {
 	return l.addr
 }
 
-// entrance asks for the tenant's port as Caddy does for a request with this
-// key (03 §4.11), and answers with the status. test/weblab has the real
-// Caddy ask, and a Meridian behind it.
+// entrance follows Caddy's two checks (03 §4.11). Only the private handler
+// receives the user's key. test/weblab exercises the Caddy transport.
 func (l *lab) entrance(id, port, key string) (any, error) {
 	if key != "" {
 		l.tokens = append(l.tokens, key)
 	}
-	r, err := http.NewRequest(http.MethodGet, "http://"+l.addr+"/internal/service-key", nil)
+	req, err := http.NewRequest(http.MethodGet, "http://"+l.addr+"/internal/service-route", nil)
 	if err != nil {
 		return nil, err
 	}
-	r.Host = "127.0.0.1:7080"
-	r.Header.Set("X-Claudam-Service-Host", strings.ToLower(id)+port+"."+portalHost)
-	r.Header.Set("X-Api-Key", key)
-	res, err := http.DefaultClient.Do(r)
+	req.Host = "127.0.0.1:7080"
+	req.Header.Set("X-Claudam-Service-Host", strings.ToLower(id)+port+"."+portalHost)
+	req.Header.Set("X-Claudam-Service-Scheme", "https")
+	req.Header.Set("X-Forwarded-Method", "GET")
+	req.Header.Set("X-Forwarded-Uri", "/v1/models")
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	return res.StatusCode, res.Body.Close()
+	defer res.Body.Close()
+	if res.Header.Get("Authorization") != "" {
+		return nil, errors.New("credential on first pass")
+	}
+	if res.StatusCode != 200 {
+		l.t.Logf("routing response %d", res.StatusCode)
+		return res.StatusCode, nil
+	}
+	tag := res.Header.Get("X-Claudam-Origin")
+	_, expected, origin, ok := l.env.Routes.SubscriptionTarget(id)
+	if !ok || tag == "" || tag != expected || !origin.Valid() {
+		return nil, errors.New("no validated binding")
+	}
+	l.tokens = append(l.tokens, origin.Key)
+	private := httptest.NewRequest("GET", "/internal/origin", nil)
+	private.Host = req.Host
+	private.Header = req.Header.Clone()
+	private.Header.Set("X-Claudam-Origin", tag)
+	private.Header.Set("X-Api-Key", key)
+	verdict := httptest.NewRecorder()
+	l.originAuth(verdict, private)
+	auth := verdict.Header().Get("Authorization")
+	if verdict.Code == 200 {
+		if auth != "Bearer "+origin.Key || auth == "Bearer "+key || verdict.Header().Get("Cache-Control") != "no-store" {
+			return nil, errors.New("wrong credential for origin")
+		}
+	} else if auth != "" || strings.Contains(verdict.Body.String(), origin.Key) {
+		return nil, errors.New("credential on rejection")
+	}
+	l.t.Logf("managed key check %d, caller key present %v", verdict.Code, key != "")
+	return verdict.Code, nil
 }
 
 // operator sets the operator's password and authenticator with the admin
@@ -404,7 +443,7 @@ func (l *lab) deliver(id string) error {
 		installed = append(installed, resources.SoftwareProgress{Name: it.Name, Revision: it.Revision, State: resources.SoftwareDone})
 	}
 	steps := []resources.Condition{}
-	for _, c := range []string{resources.CondGatewayFirewalled, resources.CondGatewayConfigured} {
+	for _, c := range []string{resources.CondGatewayFirewalled, resources.CondGatewayConfigured, resources.CondWorkSoftwareInstalled} {
 		steps = append(steps, resources.Condition{Type: c, Class: resources.ClassStep, Status: resources.CondTrue, ObservedGeneration: gen})
 	}
 	e.ReportStatus(host, resources.KindTenant, id, gen, resources.TenantReady, resources.TenantStatus{
