@@ -8,6 +8,12 @@
    System fonts only, nothing fetched from elsewhere (11 §7). */
 :root {
   --radius: 0.625rem;
+  /* Chart series, in this fixed order (the work VM charts, 11 §5): the first
+     three slots of the dataviz reference palette, which pass its colour-blind
+     checks as a set. Text never wears them. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
   --background: oklch(1 0 0);
   --foreground: oklch(0.141 0.005 285.823);
   --card: oklch(1 0 0);
@@ -112,6 +118,9 @@
   --color-neutral-soft: var(--neutral-soft);
   --color-neutral-text: var(--neutral-text);
   --color-neutral-line: var(--neutral-line);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
 }
 
 @layer base {
