@@ -54,7 +54,7 @@ export function ConnectCard({ env, access, onShowKey }: { env: Environment; acce
       </Section>
     );
   return (
-    <Section title="连接" description="在你自己的电脑上照着做。第 1、2 步只做一次，以后直接用最后一条命令。">
+    <Section title="连接" description="在自己的电脑上按顺序操作。设置好后，以后直接用最后一条命令连接。">
       <Now env={env} access={access} />
       <Tabs value={os} onValueChange={(v) => setOS(v as OS)} className="gap-5">
         <TabsList aria-label="你的电脑" className="max-sm:w-full">
@@ -89,7 +89,7 @@ export function ConnectCard({ env, access, onShowKey }: { env: Environment; acce
                   </NumberedStep>
                 )}
                 <NumberedStep n={first + 1} title="记下服务器的身份">
-                  <p className="text-muted-foreground">这样第一次连的时候，SSH 能核对连到的是不是我们的服务器。</p>
+                  <p className="text-muted-foreground">SSH 按环境编号核对服务器身份。首次使用新命令前，先运行下面这条。以前按地址和端口保存的记录可以保留。</p>
                   <Command text={c.trust} what="记下服务器的命令" />
                 </NumberedStep>
                 <NumberedStep n={first + 2} title="连接">

@@ -92,6 +92,8 @@ test("for now one can connect and manage the key, nothing else", async ({ page }
   await open(page, "/environments?s=env");
   const main = page.getByRole("main");
   await expect(main).toContainText("ssh -i");
+  await expect(main).toContainText("claudam-ab3xq9 ssh-ed25519 ");
+  await expect(main).toContainText("-o HostKeyAlias=claudam-ab3xq9 -p 20007 aB3xQ9@192.0.2.10");
   const names = await main.getByRole("button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") ?? b.textContent ?? ""));
   expect([...new Set(names.filter((n) => !n.startsWith("复制：")))].sort()).toEqual(["停用", "删掉", "填公钥", "看私钥", "重新生成"].sort());
 });

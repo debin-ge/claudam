@@ -1,5 +1,4 @@
-// The commands that connect to an environment, the same steps as the text
-// sent to tenants by hand (09 §9.3).
+// The user portal's SSH commands (12 §8).
 import type { Access } from "../api/types";
 
 export type OS = "mac" | "linux" | "windows";
@@ -34,19 +33,19 @@ export interface Way {
 }
 
 export function commands(os: OS, id: string, access: Way): Commands {
-  const key = keyFileName(id);
-  const own = access.keySource === "own";
-  if (os === "windows")
-    return {
-      keyFile: own ? null : `$HOME\\.ssh\\${key}`,
-      protect: null,
-      trust: `Add-Content $HOME\\.ssh\\known_hosts '${access.knownHosts}'`,
-      connect: own ? access.login : access.login.replace(/^ssh /, `ssh -i $HOME\\.ssh\\${key} `),
-    };
+  const windows = os === "windows";
+  const dir = windows ? "$HOME\\.ssh\\" : "~/.ssh/";
+  const keyFile = access.keySource === "own" ? null : dir + keyFileName(id);
+
+  // A port can be reassigned. OpenSSH looks up HostKeyAlias verbatim,
+  // without a port. IDs are unique even when folded to lowercase.
+  const alias = `claudam-${id.toLowerCase()}`;
+  const knownHost = access.knownHosts.replace(/^\S+/, alias);
+  const identity = keyFile === null ? "" : ` -i ${keyFile}`;
   return {
-    keyFile: own ? null : `~/.ssh/${key}`,
-    protect: own ? null : `chmod 600 ~/.ssh/${key}`,
-    trust: `echo '${access.knownHosts}' >> ~/.ssh/known_hosts`,
-    connect: own ? access.login : access.login.replace(/^ssh /, `ssh -i ~/.ssh/${key} `),
+    keyFile,
+    protect: windows || keyFile === null ? null : `chmod 600 ${keyFile}`,
+    trust: windows ? `Add-Content ${dir}known_hosts '${knownHost}'` : `echo '${knownHost}' >> ${dir}known_hosts`,
+    connect: access.login.replace(/^ssh /, `ssh${identity} -o HostKeyAlias=${alias} `),
   };
 }

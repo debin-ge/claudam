@@ -273,6 +273,9 @@ Pending ─批准─► Approved（对应一组，走现有的开通流程）
 | `Unavailable` | 其余：`Active` 而 VM 没在运行，`Failed`、`NoKey`、`NoAccessPoint`，其他原因的 `Inactive` |
 
 还没交付的组不给登录命令和 `known_hosts`：那时连不上，给了只会让人去试。
+
+用户端按组记住 SSH 主机公钥。页面把 `known_hosts` 首列的地址和端口换成 `claudam-<小写组编号>`，连接命令加上同名的 `-o HostKeyAlias=claudam-<小写组编号>`。登录用户名和私钥文件名保留编号的大小写。新组复用旧端口时，SSH 仍按各自的别名核对主机公钥。首次使用新命令前，先执行一次「记下服务器的身份」，旧记录可以保留。
+
 `power` 取 agent 报的实际电源（`status.work.power`），不取声明：声明平时是 `Unmanaged`。在运行是 `Running`，其余是 `Stopped`，还没有状态时为 null。
 
 **开机。** `Unmanaged` 的意思是平台不管电源，所以用户在 VM 里关机之后没有办法自己开回来。直接改成 `Running` 又会让平台一直把它开着，违反 08 第 7.7 条。做法是：

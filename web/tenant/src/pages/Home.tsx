@@ -81,7 +81,7 @@ export function HomePage({ options }: { options: Options }) {
                 ["权限", "root"],
               ]}
             />
-            <code className="rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs wrap-anywhere">ssh -p 20007 aB3xQ9@192.0.2.10</code>
+            <code className="rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs wrap-anywhere">ssh -o HostKeyAlias=claudam-ab3xq9 -p 20007 aB3xQ9@192.0.2.10</code>
           </CardContent>
         </Card>
       </section>
