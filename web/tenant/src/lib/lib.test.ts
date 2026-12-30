@@ -10,38 +10,47 @@ const access: Way = {
 };
 
 describe("commands", () => {
-  it("uses the same alias for the host key and login, keeping the case of the user and key file", () => {
-    expect(commands("mac", "Kp7mN2", access)).toEqual({
-      keyFile: "~/.ssh/claudam-Kp7mN2",
-      protect: "chmod 600 ~/.ssh/claudam-Kp7mN2",
-      trust: "echo 'claudam-kp7mn2 ssh-ed25519 AAAAsample' >> ~/.ssh/known_hosts",
-      connect: "ssh -i ~/.ssh/claudam-Kp7mN2 -o HostKeyAlias=claudam-kp7mn2 -p 20007 Kp7mN2@192.0.2.10",
-    });
-    expect(commands("linux", "Kp7mN2", access)).toEqual(commands("mac", "Kp7mN2", access));
-    expect(commands("windows", "Kp7mN2", access)).toEqual({
-      keyFile: "$HOME\\.ssh\\claudam-Kp7mN2",
-      protect: null,
-      trust: "Add-Content $HOME\\.ssh\\known_hosts 'claudam-kp7mn2 ssh-ed25519 AAAAsample'",
-      connect: "ssh -i $HOME\\.ssh\\claudam-Kp7mN2 -o HostKeyAlias=claudam-kp7mn2 -p 20007 Kp7mN2@192.0.2.10",
-    });
+  const target = "-o StrictHostKeyChecking=yes -o HostKeyAlias=claudam-kp7mn2 -p 20007 Kp7mN2@192.0.2.10";
+  const record = "claudam-kp7mn2 ssh-ed25519 AAAAsample";
+
+  it("protects the saved private key, checks for the alias, then connects in one shell line", () => {
+    const mac = commands("mac", "Kp7mN2", access);
+    expect(commands("linux", "Kp7mN2", access)).toEqual(mac);
+    expect(mac.keyFile).toBe("~/.ssh/claudam-Kp7mN2");
+    expect(mac.connect).toBe(
+      `chmod 600 ${mac.keyFile} && (ssh-keygen -F claudam-kp7mn2 -f ~/.ssh/known_hosts >/dev/null 2>&1 || ` +
+        `printf '\\n%s\\n' '${record}' >> ~/.ssh/known_hosts) && ssh -i ${mac.keyFile} ${target}`,
+    );
   });
+
+  it("scopes PowerShell changes and stops on write errors before calling ssh", () => {
+    const { keyFile, connect } = commands("windows", "Kp7mN2", access);
+    expect(keyFile).toBe("$HOME\\.ssh\\claudam-Kp7mN2");
+    expect(connect).toContain("& { $ErrorActionPreference='Stop'");
+    expect(connect).toContain("!(ssh-keygen -F claudam-kp7mn2 -f $f)");
+    expect(connect).toContain(`Add-Content -LiteralPath $f -Encoding ascii -Value '', '${record}' }; ssh -i "${keyFile}" ${target} }`);
+    expect(connect).not.toMatch(/&&|chmod/);
+  });
+
   it.each(["mac", "linux", "windows"] as const)("keeps the alias with the user's own key on %s", (os) => {
     const own = commands(os, "Kp7mN2", { ...access, keySource: "own" });
     expect(own.keyFile).toBeNull();
-    expect(own.protect).toBeNull();
-    expect(own.trust).toBe(commands(os, "Kp7mN2", access).trust);
-    expect(own.connect).toBe("ssh -o HostKeyAlias=claudam-kp7mn2 -p 20007 Kp7mN2@192.0.2.10");
+    expect(own.connect).not.toMatch(/[\r\n]|chmod|ssh -i/);
+    expect(own.connect).toContain(os === "windows" ? "CreateDirectory" : "mkdir -p ~/.ssh");
+    expect(own.connect).toContain(record);
+    expect(own.connect).toContain(`ssh ${target}`);
   });
+
   it("isolates a new environment reusing the same address and port", () => {
-    const first = commands("linux", "Kp7mN2", access);
     const next = commands("linux", "aB3xQ9", {
       login: "ssh -p 20007 aB3xQ9@192.0.2.10",
       knownHosts: "[192.0.2.10]:20007 ssh-ed25519 AAAAother",
       keySource: "own",
     });
-    expect(next.trust).toBe("echo 'claudam-ab3xq9 ssh-ed25519 AAAAother' >> ~/.ssh/known_hosts");
-    expect(next.connect).toBe("ssh -o HostKeyAlias=claudam-ab3xq9 -p 20007 aB3xQ9@192.0.2.10");
-    expect(first.trust).not.toContain("claudam-ab3xq9");
+    expect(next.connect).toContain("ssh-keygen -F claudam-ab3xq9");
+    expect(next.connect).toContain("'claudam-ab3xq9 ssh-ed25519 AAAAother'");
+    expect(next.connect).toContain("-o HostKeyAlias=claudam-ab3xq9 -p 20007 aB3xQ9@192.0.2.10");
+    expect(next.connect).not.toContain("[192.0.2.10]:20007");
   });
 });
 

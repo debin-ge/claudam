@@ -54,7 +54,7 @@ export function ConnectCard({ env, access, onShowKey }: { env: Environment; acce
       </Section>
     );
   return (
-    <Section title="连接" description="在自己的电脑上按顺序操作。设置好后，以后直接用最后一条命令连接。">
+    <Section title="连接" description="首次连接会自动记下这个环境的服务器身份。以后用同一条命令就能登录。">
       <Now env={env} access={access} />
       <Tabs value={os} onValueChange={(v) => setOS(v as OS)} className="gap-5">
         <TabsList aria-label="你的电脑" className="max-sm:w-full">
@@ -66,16 +66,22 @@ export function ConnectCard({ env, access, onShowKey }: { env: Environment; acce
         </TabsList>
         {systems.map((s) => {
           const c = commands(s.value, env.id, { login, knownHosts, keySource });
-          const first = c.keyFile === null ? 0 : 1;
+          const connect = <Command text={c.connect} what="连接命令" />;
+          const run = `在${s.shell}里运行`;
           return (
             <TabsContent key={s.value} value={s.value}>
-              <ol className="space-y-5">
-                {c.keyFile !== null && (
+              {c.keyFile === null ? (
+                <div className="space-y-2">
+                  <p className="font-medium">{run}</p>
+                  {connect}
+                </div>
+              ) : (
+                <ol className="space-y-5">
                   <NumberedStep n={1} title="保存登录密钥">
                     {access.privateKeyStored ? (
                       <>
                         <p className="text-muted-foreground">
-                          把私钥复制下来，存成 <Mono>{c.keyFile}</Mono>。{c.protect !== null && <>再在{s.shell}里运行下面这条，SSH 才肯用它。</>}
+                          把私钥存成 <Mono>{c.keyFile}</Mono>。已经存好就直接连接。
                         </p>
                         <Button type="button" size="sm" variant="outline" onClick={onShowKey}>
                           <KeyRoundIcon />
@@ -83,19 +89,16 @@ export function ConnectCard({ env, access, onShowKey }: { env: Environment; acce
                         </Button>
                       </>
                     ) : (
-                      <p className="text-muted-foreground">我们这边已经没有私钥了，用你自己存的那一份。找不到就在下面「登录密钥」里重新生成。</p>
+                      <p className="text-muted-foreground">
+                        确认你保存的私钥在 <Mono>{c.keyFile}</Mono>。平台已不再保留这把私钥，找不到就在下面「登录密钥」里重新生成。
+                      </p>
                     )}
-                    {c.protect !== null && <Command text={c.protect} what="保护密钥文件的命令" />}
                   </NumberedStep>
-                )}
-                <NumberedStep n={first + 1} title="记下服务器的身份">
-                  <p className="text-muted-foreground">SSH 按环境编号核对服务器身份。首次使用新命令前，先运行下面这条。以前按地址和端口保存的记录可以保留。</p>
-                  <Command text={c.trust} what="记下服务器的命令" />
-                </NumberedStep>
-                <NumberedStep n={first + 2} title="连接">
-                  <Command text={c.connect} what="连接命令" />
-                </NumberedStep>
-              </ol>
+                  <NumberedStep n={2} title={run}>
+                    {connect}
+                  </NumberedStep>
+                </ol>
+              )}
             </TabsContent>
           );
         })}
