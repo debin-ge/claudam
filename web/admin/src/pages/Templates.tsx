@@ -3,7 +3,7 @@
 // template, retrying a stuck one and retiring one (TemplateOps).
 import { useMeta, useTemplates } from "../api/queries";
 import type { Condition, Meta, TemplateRow } from "../api/types";
-import { Code, Conditions, Fold, Loaded, None, PageHeader, Phase, RawJSON, Section } from "../components/status";
+import { Code, conditionRunning, Conditions, Fold, Loaded, None, PageHeader, Phase, RawJSON, Section } from "../components/status";
 import { Badge } from "../components/ui/badge";
 import { roleLabels } from "../lib/labels";
 import { CreateTemplate, TemplateDelete, TemplateRetry } from "./TemplateOps";
@@ -58,7 +58,7 @@ function TemplateItem({ t, meta }: { t: TemplateRow; meta: Meta | undefined }) {
   const used = t.usedBy?.tenants ?? 0;
   const ap = t.usedBy?.accessPoint ?? null;
   const live = t.state !== "Absent";
-  const failed = stuck?.status === "False" || t.phase === "Failed" || t.phase === "Blocked";
+  const failed = (stuck?.status === "False" && !conditionRunning(stuck)) || t.phase === "Failed" || t.phase === "Blocked";
   return (
     <li className="grid gap-x-6 gap-y-2 py-3.5 text-sm first:pt-0 last:pb-0 md:grid-cols-[minmax(0,1fr)_auto]">
       <div className="min-w-0 space-y-1.5">
@@ -74,7 +74,7 @@ function TemplateItem({ t, meta }: { t: TemplateRow; meta: Meta | undefined }) {
         </div>
         {behind && <p className="text-progress-text">等 agent 采纳第 {t.generation} 版</p>}
         {stuck && (
-          <p className={stuck.status === "False" ? "text-danger-text" : "text-progress-text"}>
+          <p className={stuck.status === "False" && !conditionRunning(stuck) ? "text-danger-text" : "text-progress-text"}>
             卡在 <Code code={stuck.type} kind="condition" />：<Code code={stuck.reason} kind="reason" />
             {stuck.message && <span className="ml-1 break-all whitespace-pre-wrap">{stuck.message}</span>}
           </p>

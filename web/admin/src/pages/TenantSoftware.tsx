@@ -10,7 +10,7 @@ import { useSoftwareList } from "../api/queries";
 import type { Condition, SoftwareItem, SoftwareProgress, TenantDetail } from "../api/types";
 import { listProblem, SoftwarePicker } from "../components/SoftwarePicker";
 import { OpBar, OpOutcome, useOps, useWriteGate } from "../components/ops";
-import { Code, None } from "../components/status";
+import { Code, conditionRunning, None } from "../components/status";
 import { Button } from "../components/ui/button";
 import { sameList } from "../lib/software";
 import { cn } from "../lib/utils";
@@ -129,8 +129,8 @@ function Row({ n, d, now, listed, p }: { n: number; d: Declared; now: SoftwareIt
 function Failure({ cond, generation }: { cond: Condition | undefined; generation: number | null | undefined }) {
   if (!cond) return null;
   const d = (cond.details ?? {}) as { item?: unknown; revision?: unknown; stage?: unknown; exit?: unknown; seconds?: unknown; logTail?: unknown };
-  const running = cond.status === "Unknown" && cond.reason === "InProgress";
-  const failed = cond.status === "False" || typeof d.logTail === "string";
+  const running = conditionRunning(cond);
+  const failed = !running && (cond.status === "False" || typeof d.logTail === "string");
   if (!running && !failed) return null;
   const stale = generation != null && cond.observedGeneration !== generation;
   return (

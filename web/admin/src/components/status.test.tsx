@@ -55,6 +55,27 @@ describe("Conditions", () => {
     expect(screen.getByText(/"rounds": 3/)).toBeTruthy();
   });
 
+  it("shows a step in progress as in progress, not failed, whether False or Unknown", () => {
+    for (const stepStatus of ["False", "Unknown"] as const) {
+      const cs = conditions("Tenant", { generation: 3, stoppedAt: "WorkCreated", stepStatus, stepReason: "InProgress" });
+      const { unmount } = render(<Conditions meta={meta} kind="Tenant" conditions={cs} generation={3} observed={3} />);
+      const b = screen.getByRole("button", { name: /WorkCreated/ });
+      expect(b.className).toContain("text-progress-text");
+      expect(b.className).not.toContain("text-danger-text");
+      expect(b.querySelector(".lucide-loader-circle, .lucide-loader2, .animate-spin")).toBeTruthy();
+      expect(b.querySelector(".lucide-x")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("shows no cross for a step in progress in an older version's result", () => {
+    const cs = conditions("Tenant", { generation: 4, stoppedAt: "WorkCreated", stepStatus: "False", stepReason: "InProgress" });
+    render(<Conditions meta={meta} kind="Tenant" conditions={cs} generation={5} observed={4} />);
+    const b = screen.getByRole("button", { name: /WorkCreated/ });
+    expect(b.className).toContain("text-muted-foreground");
+    expect(b.querySelector(".lucide-x")).toBeNull();
+  });
+
   it("shows a condition meta does not list, as it is", () => {
     const cs = [...conditions("Tenant", { generation: 3 }), { type: "BrandNewCheck", class: "Health" as const, status: "False" as const, reason: "Odd", observedGeneration: 3 }];
     render(<Conditions meta={meta} kind="Tenant" conditions={cs} generation={3} observed={3} />);

@@ -22,7 +22,7 @@ const id = (prefix: string, n: number) => `${prefix}${n.toString(36).padStart(2,
 
 /** One tenant per step, still working on it (Provisioning). */
 const atStep = tenantSteps.map((step, i) =>
-  tenant({ id: id("Pv", i), slot: next(), controlPhase: "Converging", phase: "Provisioning", cond: { stoppedAt: step, stepStatus: "Unknown" } }),
+  tenant({ id: id("Pv", i), slot: next(), controlPhase: "Converging", phase: "Provisioning", cond: { stoppedAt: step, stepStatus: "False", stepReason: "InProgress" } }),
 );
 
 /** One tenant per Blocked reason (02 §7). */
@@ -193,13 +193,13 @@ const untrusted: TenantDetail = {
 
 // ---------- install items (M10-07) ----------
 
-/** Installing: the first item done, the second running (02 §7.2 InProgress). */
+/** Installing: the first item done, the second running (02 §7.2 InProgress; False as the agent reports it). */
 const installing = tenant({
   id: "sWiNst",
   slot: next(),
   controlPhase: "Converging",
   phase: "Provisioning",
-  cond: { stoppedAt: "WorkSoftwareInstalled", stepStatus: "Unknown", stepMessage: "installing meridian (2 of 2), 140 s" },
+  cond: { stoppedAt: "WorkSoftwareInstalled", stepStatus: "False", stepReason: "InProgress", stepMessage: "installing meridian (2 of 2), 140 s" },
   software: [
     { name: "node", revision: 3, state: "Done", seconds: 95 },
     { name: "meridian", revision: 1, state: "Running", seconds: 140 },

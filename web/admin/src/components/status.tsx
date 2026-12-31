@@ -316,11 +316,21 @@ export interface ConditionsProps {
   observed: number | null | undefined;
 }
 
+/**
+ * The step is being worked on. The agent reports a step it is on as False
+ * with reason InProgress (02 §7.2 lists InProgress among the reasons for
+ * False; 02 §7 also allows Unknown): in progress, not failed (11 §5 rule 3).
+ */
+export function conditionRunning(c: Pick<Condition, "status" | "reason"> | undefined): boolean {
+  return c !== undefined && c.status !== "True" && c.reason === "InProgress";
+}
+
 function conditionTone(c: Condition, current: boolean): Tone {
   if (!current) return "muted";
   if (c.status === "True") return "good";
+  if (conditionRunning(c)) return "progress";
   if (c.status === "False") return c.class === "Health" ? "warn" : "bad";
-  return c.reason === "InProgress" ? "progress" : "muted";
+  return "muted";
 }
 
 const iconFrame: Record<Tone, string> = {
@@ -331,8 +341,10 @@ const iconFrame: Record<Tone, string> = {
   muted: "border-dashed border-ring bg-background text-neutral",
 };
 
-function ConditionIcon({ status, tone, inProgress }: { status: string | undefined; tone: Tone; inProgress: boolean }) {
-  const Icon = status === "True" ? CheckIcon : status === "False" ? XIcon : inProgress ? Loader2Icon : status === undefined ? MinusIcon : HourglassIcon;
+function ConditionIcon({ status, tone, inProgress, running }: { status: string | undefined; tone: Tone; inProgress: boolean; running: boolean }) {
+  // A step being worked on never shows a cross, also when its result is for
+  // an older version (muted): a spinner when current, an hourglass otherwise.
+  const Icon = status === "True" ? CheckIcon : inProgress ? Loader2Icon : running ? HourglassIcon : status === "False" ? XIcon : status === undefined ? MinusIcon : HourglassIcon;
   return (
     <span aria-hidden className={cn("grid size-5 shrink-0 place-items-center rounded-full border", iconFrame[tone])}>
       <Icon className={cn("size-3", inProgress && "animate-spin")} strokeWidth={3} />
@@ -419,7 +431,7 @@ export function Conditions({ meta, kind, conditions, generation, observed }: Con
                         )}
                         title={zh}
                       >
-                        <ConditionIcon status={has ? cond.status : undefined} tone={tone} inProgress={tone === "progress"} />
+                        <ConditionIcon status={has ? cond.status : undefined} tone={tone} inProgress={tone === "progress"} running={has && conditionRunning(cond)} />
                         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
                           {zh && <span className="text-foreground">{zh}</span>}
                           <code className={cn("font-mono text-xs", zh ? "text-muted-foreground" : "text-foreground")}>{type}</code>
