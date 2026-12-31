@@ -2,7 +2,20 @@
 // bar (on a phone the sidebar becomes a row on top, 08 §2.19); without one, a
 // plain header and foot; and the card of the sign-in pages.
 import type { ReactNode } from "react";
-import { ChevronRightIcon, CircleUserRoundIcon, CreditCardIcon, KeyRoundIcon, LogOutIcon, MailIcon, MegaphoneIcon, ScrollTextIcon, SquareTerminalIcon, type LucideIcon } from "lucide-react";
+import {
+  PackageIcon,
+  ReceiptIcon,
+  ChevronRightIcon,
+  CircleUserRoundIcon,
+  CreditCardIcon,
+  KeyRoundIcon,
+  LogOutIcon,
+  MailIcon,
+  MegaphoneIcon,
+  ScrollTextIcon,
+  SquareTerminalIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { Link, NavLink } from "react-router";
 import { cn } from "../lib/utils";
 import { Button, buttonVariants } from "./ui/button";
@@ -15,6 +28,13 @@ const groups: { label: string | null; items: { to: string; label: string; icon: 
       { to: "/environments", label: "我的环境", icon: SquareTerminalIcon },
       { to: "/subscriptions", label: "当前订阅", icon: CreditCardIcon },
       { to: "/api-keys", label: "API 密钥", icon: KeyRoundIcon },
+    ],
+  },
+  {
+    label: "购买",
+    items: [
+      { to: "/products", label: "产品", icon: PackageIcon },
+      { to: "/orders", label: "我的订单", icon: ReceiptIcon },
     ],
   },
   {
@@ -31,7 +51,13 @@ const items = groups.flatMap((g) => g.items);
 function Logo({ to, large }: { to: string; large?: boolean }) {
   return (
     <Link to={to} className="flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
-      <span aria-hidden className={cn("grid place-items-center rounded-lg bg-primary font-bold tracking-tight text-primary-foreground", large ? "size-9 text-sm" : "size-8 text-[0.8rem]")}>
+      <span
+        aria-hidden
+        className={cn(
+          "grid place-items-center rounded-lg bg-primary font-bold tracking-tight text-primary-foreground",
+          large ? "size-9 text-sm" : "size-8 text-[0.8rem]",
+        )}
+      >
         cl
       </span>
       <span className="text-left leading-tight">
@@ -42,7 +68,19 @@ function Logo({ to, large }: { to: string; large?: boolean }) {
   );
 }
 
-export function AppLayout({ email, contact, crumbs, onLogout, children }: { email: string; contact: string | null; crumbs: string[]; onLogout: () => void; children: ReactNode }) {
+export function AppLayout({
+  email,
+  contact,
+  crumbs,
+  onLogout,
+  children,
+}: {
+  email: string;
+  contact: string | null;
+  crumbs: string[];
+  onLogout: () => void;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-h-screen bg-canvas text-foreground">
       <title>{`${crumbs.at(-1)} · claudam`}</title>
@@ -177,7 +215,19 @@ export function PublicLayout({ registrationOpen, children }: { registrationOpen:
 }
 
 /** The card in the middle of the page, as the web admin's sign-in page. */
-export function AuthPage({ title, description, children, below, origin }: { title: string; description?: ReactNode; children: ReactNode; below?: ReactNode; origin: string }) {
+export function AuthPage({
+  title,
+  description,
+  children,
+  below,
+  origin,
+}: {
+  title: string;
+  description?: ReactNode;
+  children: ReactNode;
+  below?: ReactNode;
+  origin: string;
+}) {
   const host = origin.replace(/^https?:\/\//, "");
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-canvas px-4 py-10 text-foreground">
@@ -195,7 +245,8 @@ export function AuthPage({ title, description, children, below, origin }: { titl
       {below && <div className="text-sm text-muted-foreground">{below}</div>}
       <div className="flex max-w-md flex-col items-center gap-3 text-center text-xs text-muted-foreground">
         <p>
-          登录页只有一个地址：<span className="font-medium text-foreground">{host}</span>。前面多出一段的，比如 xxxx.{host}，是别的用户开的服务，不要在那里输密码。
+          登录页只有一个地址：<span className="font-medium text-foreground">{host}</span>。前面多出一段的，比如 xxxx.{host}
+          ，是别的用户开的服务，不要在那里输密码。
         </p>
         <FootLinks />
       </div>

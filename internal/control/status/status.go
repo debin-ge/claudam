@@ -349,6 +349,11 @@ func (d *Deriver) evaluate(ctx context.Context, tx pgx.Tx, s *txState, id string
 			}
 		}
 		dec := Decide(in)
+		if dec.To == tenants.Ready && !t.EverReady {
+			if blocked, err := pg.DeliveryBlocked(ctx, tx, id); err != nil || blocked {
+				return err
+			}
+		}
 		// A takeover can restore the phase before the matching installation
 		// evidence. Confirm the incarnation even if the phase is unchanged.
 		if dec.To == tenants.Ready && (t.MeridianReadyInc != nil || spec.Work.Meridian != nil) &&
@@ -378,10 +383,14 @@ func (d *Deriver) evaluate(ctx context.Context, tx pgx.Tx, s *txState, id string
 			return err
 		}
 		if dec.To == tenants.Ready && !t.EverReady {
-			if _, err := tx.Exec(ctx, `UPDATE tenants SET ever_ready = true, delivered_at = COALESCE(delivered_at, $2) WHERE id = $1`, t.ID, d.now().UTC()); err != nil {
+			deliveredAt := d.now().UTC()
+			if _, err := tx.Exec(ctx, `UPDATE tenants SET ever_ready = true, delivered_at = COALESCE(delivered_at, $2) WHERE id = $1`, t.ID, deliveredAt); err != nil {
 				return err
 			}
 			t.EverReady = true
+			if err := pg.Grant(ctx, tx, id, deliveredAt, false); err != nil {
+				return err
+			}
 			s.accounts[t.HostName()] = true
 			s.delivered = append(s.delivered, t.ID)
 			if t.Ownership == tenants.Assigned && t.OwnerID != nil {

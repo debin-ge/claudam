@@ -1,8 +1,8 @@
 // The real pages, as they are in the web image, against fixed answers
 // (12 §8.3, §10): what they ask for, what they say, and where they go.
 import { TERMS_VERSION } from "../src/lib/terms";
-import { announcements, meridian, privateKey, request, secondEnvironment } from "../preview/data";
-import type { ApiKey, Environment, EnvironmentRequest } from "../src/api/types";
+import { announcements, meridian, privateKey, order, secondEnvironment } from "../preview/data";
+import type { ApiKey, Environment } from "../src/api/types";
 import { environment, expect, looksRight, refuse, test } from "./backend";
 
 const queued: Environment = {
@@ -14,8 +14,6 @@ const queued: Environment = {
   services: [],
   access: { state: "Preparing", login: null, knownHosts: null, keySource: "generated", keyFingerprint: null, privateKeyStored: false },
 };
-const approved: EnvironmentRequest = { ...request, state: "Approved", decidedAt: "2026-12-24T11:40:00Z", environmentId: environment.id };
-
 test("a visitor reads the home page and the terms, with or without the API", async ({ page, api }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("适合运行 Claude Code");
@@ -87,7 +85,7 @@ test("registering by mail, and the link leaves the address bar", async ({ page, 
   await expect(page.getByRole("button", { name: "建账号并登录" })).toBeDisabled();
   await page.getByLabel("密码").fill("a long enough password");
   await page.getByRole("button", { name: "建账号并登录" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
   expect(api.changes.at(-1)).toBe(`POST /registrations/complete {"token":"${token}","password":"a long enough password"}`);
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state, location.href]))).not.toContain(token);
 });
@@ -129,7 +127,7 @@ test("logging in, and back to the page that wanted it", async ({ page, api }) =>
   api.on("POST /session", () => ({ body: { user: api.login() } }));
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/activity$/);
-  await expect(page.getByText("提交申请")).toBeVisible();
+  await expect(page.getByText("提交订单")).toBeVisible();
   // Logged in: these pages are over.
   for (const path of ["/", "/login", "/register", "/forgot"]) {
     await page.goto(path);
@@ -192,7 +190,13 @@ test("Google: off to it, and what it says on the way back", async ({ page, api, 
 test("Google: a new account agrees to the terms, with a code where it is wanted", async ({ page, api }) => {
   const pending = { step: "code", email: "alex@example.org", passwordAvailable: false, codeAvailable: true };
   api.on("GET /google/pending", () => ({ body: pending }));
-  api.on("POST /google/complete", (body) => (body.sendCode === true ? { status: 202 } : body.code === "123456" ? { body: { user: api.login({ hasPassword: false }) } } : refuse(400, "SchemaInvalidValue", { field: "code" })));
+  api.on("POST /google/complete", (body) =>
+    body.sendCode === true
+      ? { status: 202 }
+      : body.code === "123456"
+        ? { body: { user: api.login({ hasPassword: false }) } }
+        : refuse(400, "SchemaInvalidValue", { field: "code" }),
+  );
   await page.goto("/login#google=code");
   await page.getByRole("button", { name: "发验证码到这个邮箱" }).click();
   await page.getByLabel("验证码").fill("000000");
@@ -202,7 +206,7 @@ test("Google: a new account agrees to the terms, with a code where it is wanted"
   await looksRight(page);
   await page.getByLabel("验证码").fill("123456");
   await page.getByRole("button", { name: "建账号并登录" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
   expect(api.changes).toEqual([
     'POST /google/complete {"sendCode":true}',
     `POST /google/complete {"termsVersion":"${TERMS_VERSION}","code":"000000"}`,
@@ -212,7 +216,9 @@ test("Google: a new account agrees to the terms, with a code where it is wanted"
 
 test("Google: an address that has an account is proved, or given up", async ({ page, api }) => {
   api.on("GET /google/pending", () => ({ body: { step: "prove", email: "alex@example.com", passwordAvailable: true, codeAvailable: true } }));
-  api.on("POST /google/complete", (body) => (body.cancel === true ? {} : body.password === "right" ? { body: { user: api.login() } } : refuse(401, "Unauthorized", { reason: "WrongCredential" })));
+  api.on("POST /google/complete", (body) =>
+    body.cancel === true ? {} : body.password === "right" ? { body: { user: api.login() } } : refuse(401, "Unauthorized", { reason: "WrongCredential" }),
+  );
   await page.goto("/login#google=prove");
   await page.getByRole("button", { name: "换一种方式登录" }).click();
   await expect(page.getByLabel("邮箱")).toBeVisible();
@@ -244,63 +250,30 @@ test("new terms come before everything else", async ({ page, api }) => {
   await expect(page.getByRole("checkbox")).toHaveCount(0);
 });
 
-test("from the request to the environment, without touching the page", async ({ page, api }) => {
-  await page.clock.install();
-  api.login();
-  api.on("POST /requests", (body) => {
-    api.requests = [{ ...request, purpose: String(body.purpose) }];
-    return { status: 201, body: api.requests[0] };
-  });
-  await page.goto("/environments");
-  await page.getByLabel("用来做什么").fill("  给一个小网站做构建和测试 ");
-  // What every environment comes with, in install order: nothing to choose (08 §5.24).
-  await expect(page.getByText("会装好这些")).toBeVisible();
-  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "最新版" })).toHaveText([/^nodejs/, /^AI服务/]);
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await looksRight(page);
-  await page.getByRole("button", { name: "提交申请" }).click();
-  await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
-  expect(api.changes).toEqual(['POST /requests {"purpose":"给一个小网站做构建和测试"}']);
-  await looksRight(page);
-
-  api.requests = [approved];
-  api.environments = [queued];
-  await page.clock.runFor(61_000);
-  await expect(page.getByRole("heading", { name: "已经批准，在等空位" })).toBeVisible();
-  api.environments = [{ ...queued, state: "Preparing" }];
-  await page.clock.runFor(6_000);
-  await expect(page.getByRole("heading", { name: "正在准备你的环境" })).toBeVisible();
-  await expect(page.getByText("建虚拟机，再装 nodejs、AI服务")).toBeVisible();
-  api.environments = [environment];
-  await page.clock.runFor(6_000);
-  await expect(page.getByRole("heading", { name: environment.id })).toBeVisible();
-  await expect(page.getByText("ssh -i").first()).toBeVisible();
+test("a visitor selects a term, signs in and returns to pay the original order", async ({ page, api }) => {
+  api.on("POST /session", () => ({ body: { user: api.login() } }));
+  api.on("POST /orders", () => ({ status: 201, body: { order, url: "/orders/ord_1#checkout" } }));
+  api.on("GET /orders/ord_1", () => ({ body: order }));
+  await page.goto("/");
+  await page.getByRole("link", { name: "购买 1 个月" }).click();
+  await expect(page).toHaveURL(/login/);
+  await page.getByLabel("邮箱").fill("alex@example.org");
+  await page.getByLabel("密码").fill("sample-pass");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "确认订单" })).toBeVisible();
+  await page.getByRole("button", { name: "提交订单并支付" }).click();
+  await expect(page.getByRole("heading", { name: "模拟收银台" })).toBeVisible();
+  await page.getByRole("link", { name: "暂不支付" }).click();
+  await expect(page.getByRole("button", { name: "继续支付" })).toBeVisible();
   await looksRight(page);
 });
-
-test("a request is withdrawn, refused, and made again", async ({ page, api }) => {
+test("order validation never creates an environment", async ({ page, api }) => {
   api.login();
-  api.requests = [request];
-  api.on("DELETE /requests/req_1", () => {
-    api.requests = [];
-    return {};
-  });
-  await page.goto("/environments/apply");
-  // One is waiting: there is no second one.
-  await expect(page).toHaveURL(/\/environments$/);
-  await page.getByRole("button", { name: "撤回申请" }).click();
-  await page.getByRole("button", { name: "撤回", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
-  api.requests = [{ ...request, state: "Rejected", decidedAt: "2026-12-24T11:40:00Z", reason: "年底前排满了" }];
-  await page.goto("/environments");
-  await expect(page.getByText("年底前排满了")).toBeVisible();
-  api.on("POST /requests", () => refuse(409, "Conflict", { reason: "TenantLimitReached" }));
-  await page.getByRole("link", { name: "再申请一次" }).click();
-  await page.getByLabel("用来做什么").fill("再试一次");
-  await page.getByRole("button", { name: "提交申请" }).click();
+  api.on("POST /orders", () => refuse(409, "Conflict", { reason: "TenantLimitReached" }));
+  await page.goto("/purchase/prd_1");
+  await page.getByRole("button", { name: "提交订单并支付" }).click();
   await expect(page.getByText("名下的环境已经到上限")).toBeVisible();
 });
-
 test("the private key: proved first, shown for 60 seconds, kept nowhere", async ({ page, api }) => {
   await page.clock.install();
   api.login({}, false);
@@ -339,7 +312,9 @@ test("the server wants a proof the page did not know of: asked, then sent again"
     return { body: api.login({ hasPassword: false }) };
   });
   const access = { ...environment.access, keyFingerprint: "SHA256:theNewOne" };
-  api.on("POST /environments/aB3xQ9/actions/generate-access-key", () => (proved ? { body: { access } } : refuse(403, "Forbidden", { reason: "ReauthRequired" })));
+  api.on("POST /environments/aB3xQ9/actions/generate-access-key", () =>
+    proved ? { body: { access } } : refuse(403, "Forbidden", { reason: "ReauthRequired" }),
+  );
   await page.goto("/environments");
   await page.getByRole("button", { name: "重新生成", exact: true }).click();
   const ask = page.getByRole("alertdialog", { name: "重新生成登录密钥？" });
@@ -422,12 +397,12 @@ test("more than one environment, and one that is not there", async ({ page, api 
   await page.goto("/environments/zzzzzz");
   await expect(page.getByRole("heading", { name: "没有这个环境" })).toBeVisible();
   await page.goto("/environments");
-  await page.getByRole("button", { name: "申请", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await page.getByRole("link", { name: "选购环境", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "选购环境" })).toBeVisible();
   // At the limit there is no way to ask for one more.
   api.login({ tenantLimit: 2 });
   await page.goto("/environments/apply");
-  await expect(page).toHaveURL(/\/environments$/);
+  await expect(page).toHaveURL(/\/products$/);
   await expect(page.getByText("最多可以有")).toHaveCount(0);
 });
 
@@ -495,15 +470,15 @@ test("the Meridian pages: somebody else's environment, and none at all", async (
   await page.goto("/api-keys");
   await expect(page.getByText("还没准备好")).toBeVisible();
   api.environments = [];
-  api.requests = [request];
+  api.orders = [order];
   await page.goto("/subscriptions");
-  await expect(page.getByText("你的申请在等批准")).toBeVisible();
+  await expect(page.getByText("你的订单正在处理")).toBeVisible();
   await page.getByRole("link", { name: "看进度" }).click();
   await expect(page).toHaveURL(/\/environments$/);
-  api.requests = [];
+  api.orders = [];
   await page.goto("/api-keys");
-  await page.getByRole("link", { name: "申请环境" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await page.getByRole("link", { name: "选购环境" }).click();
+  await expect(page.getByRole("heading", { name: "选购环境" })).toBeVisible();
 });
 
 test("API keys: proved first, shown for 60 seconds, kept nowhere", async ({ page, api }) => {
@@ -682,10 +657,10 @@ test("the account: devices, the password, Google", async ({ page, api, baseURL }
 
 test("closing the account needs the address typed, and nothing left", async ({ page, api }) => {
   api.login();
-  api.requests = [request];
+  api.orders = [order];
   await page.goto("/account");
   await expect(page.getByRole("button", { name: "注销", exact: true })).toBeDisabled();
-  api.requests = [];
+  api.orders = [];
   await page.goto("/account");
   api.on("DELETE /me", () => {
     api.me = null;

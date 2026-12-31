@@ -39,6 +39,8 @@
 			wrap json
 			request>uri regexp \?.* ""
 			request>headers>Referer delete
+			request>headers>Stripe-Signature delete
+			request>headers>Idempotency-Key delete
 		}
 	}
 	import pages {args[0]} {args[1]}

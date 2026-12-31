@@ -424,14 +424,21 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	return a, nil
 }
 
+var configureSimulator func(*portal.Server, *App) error
+
 // openPortal builds the user portal and puts it on its host name. The
 // portal gets the database and the functions listed here, nothing that
 // reaches a host or a key (12 §2.2).
 func (a *App) openPortal(cfg Config, pilot []string) error {
-	p := &portal.Server{DB: a.DB, Origin: cfg.UserOrigin, Contact: cfg.UserContact, Log: a.Log, ReadOnly: a.API.ReadOnly,
+	p := &portal.Server{Store: a.API.Commerce, DB: a.DB, Origin: cfg.UserOrigin, Contact: cfg.UserContact, Log: a.Log, ReadOnly: a.API.ReadOnly,
 		SessionIdle: cfg.UserSessionIdle, SessionMax: cfg.UserSessionMax, Mail: a.PortalSettings, Google: portalcfg.GoogleClient{Settings: a.PortalSettings},
 		Environments: &portalenv.Service{DB: a.DB, Vault: a.Keys.Master, Tenants: a.Tenants},
 		PilotOnly:    cfg.UserPilotEmailsFile != "", PilotEmails: pilot}
+	if configureSimulator != nil {
+		if err := configureSimulator(p, a); err != nil {
+			return err
+		}
+	}
 	if cfg.TunePortal != nil {
 		cfg.TunePortal(p)
 	}
@@ -612,7 +619,7 @@ func (a *App) RunJobsOnce(ctx context.Context) {
 	}{
 		// First: until it ran once, every service address answers 503.
 		{"service-routes", a.Routes.Reload}, {"meridian-key-uses", a.saveKeyUses},
-		{"reschedule", a.Sched.Reschedule}, {"expire-deletions", a.Tenants.ExpireDeletions},
+		{"commerce", a.API.Commerce.Run}, {"reschedule", a.Sched.Reschedule}, {"expire-deletions", a.Tenants.ExpireDeletions},
 		{"reevaluate", a.Status.ReevaluateAll}, {"idempotency-cleanup", a.Sched.CleanupKeys},
 		{"event-retention", a.PruneEvents}, {"session-cleanup", a.API.PruneSessions}, {"user-session-cleanup", a.pruneUserSessions},
 	} {

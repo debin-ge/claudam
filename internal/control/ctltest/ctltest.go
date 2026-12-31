@@ -617,15 +617,6 @@ func (e *Env) AddUser(id string, limit int) {
 	e.Exec(`UPDATE users SET tenant_limit = $2 WHERE id = $1`, id, limit)
 }
 
-// Request makes a pending request of a user.
-func (e *Env) Request(id, user string) {
-	e.T.Helper()
-	r := pg.EnvRequest{ID: id, Purpose: "what " + user + " wants it for", CreatedAt: e.Now()}
-	if err := e.DB.SubmitRequest(e.Ctx, pg.NewRequest{Request: r, UserID: user, Session: user + "-s", Audit: pg.Audit{Method: "POST", Path: "requests", ResultStatus: 201, Actor: pg.Actor(user)}}); err != nil {
-		e.T.Fatal(err)
-	}
-}
-
 // Exec runs one statement.
 func (e *Env) Exec(sql string, args ...any) {
 	e.T.Helper()

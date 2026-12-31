@@ -1,15 +1,15 @@
 // The pages behind the login, with their requests (12 §6 to §8).
-import { useCallback, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { Navigate, useNavigate, useParams } from "react-router";
-import { change } from "../api/client";
-import { keys, useActivity, useAnnouncements, useOverview, useSessions, useSoftware, type Overview } from "../api/queries";
-import type { Access, Environment, EnvironmentRequest, Me } from "../api/types";
-import { BoxError, ConfirmButton, type Result } from "../components/dialogs";
+import { useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams } from "react-router";
+import { change, get } from "../api/client";
+import { keys, useActivity, useAnnouncements, useOverview, useSessions, useOrders, outstanding, type Overview } from "../api/queries";
+import type { Access, Environment, Me, ApiKey } from "../api/types";
+import { BoxError, ConfirmButton } from "../components/dialogs";
 import { AppLayout } from "../components/layout";
 import { Loaded } from "../components/loaded";
-import { Row, Rows, Section, Time } from "../components/page";
-import { Button } from "../components/ui/button";
+import { PageHeader, Section, Rows, Row } from "../components/page";
+import { buttonVariants } from "../components/ui/button";
 import { attempt, explain } from "../lib/errors";
 import { googleWords } from "../lib/googleResult";
 import { leave } from "../lib/next";
@@ -17,7 +17,7 @@ import { useTakenHash } from "../lib/takenHash";
 import { AccountPage, ConfirmGoogle } from "../pages/Account";
 import { NotFoundPage } from "../pages/Notices";
 import { ActivityPage, AnnouncementsPage } from "../pages/Records";
-import { ApplyPage, ProgressPage, RejectedPage } from "../pages/Request";
+import { TermPanel, orderLabel } from "../pages/Commerce";
 import { EnvironmentPage, EnvironmentsPage, LatestAnnouncement } from "../pages/environment/Environment";
 import type { EnvironmentActions } from "../pages/environment/actions";
 import { goToGoogle } from "./Public";
@@ -39,25 +39,50 @@ function Latest() {
   return item && <LatestAnnouncement item={item} />;
 }
 
-/** Reads the requests and environments again. */
-function useRefresh(): () => Promise<void> {
+function Revocations({ id }: { id: string }) {
   const { me } = useUser();
   const queries = useQueryClient();
-  return useCallback(() => queries.invalidateQueries({ queryKey: keys.overview(me.id) }), [queries, me.id]);
-}
-
-function useWithdraw(): (request: EnvironmentRequest) => Promise<Result> {
-  const refresh = useRefresh();
-  return (request) =>
+  const path = "/environments/" + id;
+  const query = useQuery({ queryKey: ["of", me.id, "revocations", id], queryFn: () => get<{ items: ApiKey[] }>(path + "/api-keys") });
+  const revoke = (suffix: string) =>
     attempt(async () => {
-      try {
-        await change("DELETE", `/requests/${request.id}`);
-      } finally {
-        await refresh();
-      }
+      await change("DELETE", path + suffix);
+      await queries.invalidateQueries({ queryKey: keys.of(me.id) });
     });
+  return (
+    <Section title="撤销密钥" description="暂停期间不能查看或新建密钥。已撤销的密钥在续费后也不会恢复。">
+      <Rows>
+        <Row
+          title="SSH 登录密钥"
+          actions={
+            <ConfirmButton label="撤销登录密钥" title="撤销登录密钥？" confirmLabel="撤销" run={() => revoke("/access-key")}>
+              恢复后需设置新的登录密钥。
+            </ConfirmButton>
+          }
+        />
+      </Rows>
+      <Loaded query={query}>
+        {({ items }) =>
+          items.length > 0 && (
+            <Rows>
+              {items.map((k) => (
+                <Row
+                  key={k.id}
+                  title={k.name}
+                  actions={
+                    <ConfirmButton label="删除 API 密钥" title="删除这把 API 密钥？" confirmLabel="删除" run={() => revoke("/api-keys/" + k.id)}>
+                      删除后无法恢复。
+                    </ConfirmButton>
+                  }
+                />
+              ))}
+            </Rows>
+          )
+        }
+      </Loaded>
+    </Section>
+  );
 }
-
 function OneEnvironment({ env }: { env: Environment }) {
   const { me, options } = useUser();
   const queries = useQueryClient();
@@ -100,82 +125,58 @@ function OneEnvironment({ env }: { env: Environment }) {
         access((a) => ({ ...a, state: "Unavailable", keySource: null, keyFingerprint: null, privateKeyStored: false }));
       }),
   };
-  return <EnvironmentPage env={env} software={[]} contact={options.contact} actions={actions} />;
-}
-
-/** One environment, or how far it is while it is being made for a request. */
-function EnvironmentOrProgress({ env, requests }: { env: Environment; requests: EnvironmentRequest[] }) {
-  const { me } = useUser();
-  const withdraw = useWithdraw();
-  const request = requests.find((r) => r.environmentId === env.id);
-  if (request && (env.state === "Queued" || env.state === "Preparing")) return <ProgressPage request={request} stage={env.state} email={me.email} installs={env.software} onWithdraw={() => withdraw(request)} />;
-  return <OneEnvironment key={env.id} env={env} />;
-}
-
-/** For an account that may have more than it has (12 §6). */
-function OneMore({ data: { environments, requests } }: { data: Overview }) {
-  const { me } = useUser();
-  const navigate = useNavigate();
-  const withdraw = useWithdraw();
-  const pending = requests.find((r) => r.state === "Pending");
-  if (environments.length === 0 || (!pending && environments.length >= me.tenantLimit)) return null;
+  const blocked = env.term && !["Active", "PendingDelivery"].includes(env.term.state);
   return (
-    <Section title="再要一个环境">
-      <Rows>
-        {pending ? (
-          <Row
-            title="申请在等批准"
-            description={
-              <>
-                <Time at={pending.createdAt} /> 提交 · {pending.purpose}
-              </>
-            }
-            actions={
-              <ConfirmButton label="撤回申请" title="撤回这份申请？" confirmLabel="撤回" run={() => withdraw(pending)}>
-                <p>撤回之后可以改一改再提交。</p>
-              </ConfirmButton>
-            }
-          />
-        ) : (
-          <Row
-            title={`最多可以有 ${me.tenantLimit} 个，现在 ${environments.length} 个`}
-            actions={
-              <Button type="button" size="sm" variant="outline" onClick={() => void navigate("/environments/apply")}>
-                申请
-              </Button>
-            }
-          />
-        )}
-      </Rows>
-    </Section>
+    <>
+      {blocked && <PageHeader title={"环境 " + env.id} />}
+      <TermPanel env={env} contact={options.contact} />
+      {env.term?.state === "Suspended" && <Revocations id={env.id} />}
+      {!blocked && <EnvironmentPage env={env} software={[]} contact={options.contact} actions={actions} />}
+    </>
   );
 }
 
 export function Environments() {
   const { me } = useUser();
   const overview = useOverview(me.id);
-  const withdraw = useWithdraw();
+  const pending = useOrders(me.id).data?.items.find(outstanding);
   const only = overview.data?.environments.length === 1 ? overview.data.environments[0] : undefined;
   return (
     <Page crumbs={only ? ["我的环境", only.id] : ["我的环境"]}>
       <Latest />
       <Loaded query={overview}>
-        {(data) => {
-          const { environments, requests } = data;
-          const [first] = environments;
-          const [latest] = requests;
-          if (first === undefined) {
-            if (latest?.state === "Pending") return <ProgressPage request={latest} stage="Pending" email={me.email} onWithdraw={() => withdraw(latest)} />;
-            if (latest?.state === "Rejected") return <RejectedPage request={latest} />;
-            return <ApplyForm />;
-          }
-          return (
-            <>
-              {environments.length > 1 ? <EnvironmentsPage envs={environments} /> : <EnvironmentOrProgress env={first} requests={requests} />}
-              <OneMore data={data} />
-            </>
-          );
-        }}
+        {({ environments }) => (
+          <>
+            {pending && (
+              <Section
+                title="进行中的订单"
+                actions={
+                  <Link className={buttonVariants({ variant: "outline", size: "sm" })} to={"/orders/" + pending.id}>
+                    查看订单
+                  </Link>
+                }
+                description={pending.product.name + " · " + orderLabel(pending)}
+              />
+            )}
+            {only ? (
+              <OneEnvironment env={only} key={only.id} />
+            ) : environments.length > 1 ? (
+              <EnvironmentsPage envs={environments} />
+            ) : (
+              <PageHeader title="我的环境" description="还没有环境。选好使用时长，付款后自动开通。" />
+            )}
+            {environments.length > 0 && environments.length < me.tenantLimit && (
+              <p className="text-sm text-muted-foreground">
+                最多可以有 {me.tenantLimit} 个，现在 {environments.length} 个
+              </p>
+            )}
+            {environments.length < me.tenantLimit && !pending && (
+              <Link className={buttonVariants()} to="/products">
+                选购环境
+              </Link>
+            )}
+          </>
+        )}
       </Loaded>
     </Page>
   );
@@ -189,46 +190,10 @@ export function EnvironmentByID() {
     <Page crumbs={["我的环境", id]}>
       <Latest />
       <Loaded query={overview}>
-        {({ environments, requests }) => {
+        {({ environments }) => {
           const env = environments.find((e) => e.id === id);
-          return env ? <EnvironmentOrProgress env={env} requests={requests} /> : <NotFoundPage what="没有这个环境" to="/environments" action="看我的环境" />;
+          return env ? <OneEnvironment key={id} env={env} /> : <NotFoundPage what="没有这个环境" to="/environments" action="看我的环境" />;
         }}
-      </Loaded>
-    </Page>
-  );
-}
-
-function ApplyForm() {
-  const { me } = useUser();
-  const software = useSoftware(me.id);
-  const refresh = useRefresh();
-  const navigate = useNavigate();
-  return (
-    <Loaded query={software}>
-      {(items) => (
-        <ApplyPage
-          email={me.email}
-          software={items}
-          onSubmit={(purpose) =>
-            attempt(async () => {
-              await change("POST", "/requests", { purpose });
-              await refresh();
-              void navigate("/environments", { replace: true });
-            })
-          }
-        />
-      )}
-    </Loaded>
-  );
-}
-
-export function Apply() {
-  const { me } = useUser();
-  const overview = useOverview(me.id);
-  return (
-    <Page crumbs={["我的环境", "申请"]}>
-      <Loaded query={overview}>
-        {({ environments, requests }) => (environments.length >= me.tenantLimit || requests.some((r) => r.state === "Pending") ? <Navigate to="/environments" replace /> : <ApplyForm />)}
       </Loaded>
     </Page>
   );
@@ -256,6 +221,7 @@ export function Account() {
   const { me, options } = useUser();
   const queries = useQueryClient();
   const sessions = useSessions(me.id);
+  const orders = useOrders(me.id);
   const overview = useOverview(me.id);
   const google = new URLSearchParams(useTakenHash()).get("google");
   const [closed, setClosed] = useState(false);
@@ -268,17 +234,19 @@ export function Account() {
         <ConfirmGoogle
           email={me.email}
           onClose={() => setClosed(true)}
-          confirm={() => attempt(async () => show((await change<{ user: Me }>("POST", "/google/complete")).user), { pending: "这次绑定过期了，请重新点「绑定」。" })}
+          confirm={() =>
+            attempt(async () => show((await change<{ user: Me }>("POST", "/google/complete")).user), { pending: "这次绑定过期了，请重新点「绑定」。" })
+          }
         />
       )}
       <Loaded query={overview}>
-        {({ environments, requests }) => (
+        {({ environments }) => (
           <Loaded query={sessions}>
             {(items) => (
               <AccountPage
                 me={me}
                 sessions={items}
-                owns={environments.length > 0 ? "environment" : requests.some((r) => r.state === "Pending") ? "request" : null}
+                owns={environments.length > 0 ? "environment" : orders.data?.items.some(outstanding) ? "order" : null}
                 contact={options.contact}
                 googleEnabled={options.googleEnabled}
                 actions={{

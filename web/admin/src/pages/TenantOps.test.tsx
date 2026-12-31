@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answer, encodeReply, fixtureTenants, scenarios, type Reply } from "../fixtures/scenarios";
 import { DevModeContext } from "../lib/dev";
-import { AccessOps, PASSWORD_SHOWN_MS, TenantTier2 } from "./TenantOps";
+import { AccessOps, PASSWORD_SHOWN_MS, TenantActions, TenantTier2 } from "./TenantOps";
 
 describe("AccessOps", () => {
   it("tells that copying failed when the browser has no clipboard", () => {
@@ -115,5 +115,35 @@ describe("RootPassword", () => {
     await vi.waitFor(() => expect(screen.getAllByTestId("gate").some((g) => g.textContent?.includes("开发环境不转发看密码的请求"))).toBe(true));
     expect(openButton().disabled).toBe(true);
     expect(seen.some((r) => r.includes("/credentials"))).toBe(false);
+  });
+});
+
+describe("the power of a paid tenant whose term ran out", () => {
+  const term = { state: "Suspended" as const, canRenew: false, expiresAt: "2026-12-01T00:00:00Z", retainUntil: "2026-12-08T00:00:00Z" };
+  const page = (countdownPaused: boolean) => {
+    const bodies: unknown[] = [];
+    serve({});
+    const plain = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") {
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ generation: 9 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return plain(input, init);
+    });
+    render(wrap(new QueryClient({ defaultOptions: { queries: { retry: false } } }), <TenantActions t={{ ...tenant, term: { ...term, countdownPaused } }} />));
+    return bodies;
+  };
+  it("lets the operator lift their own stop, and nothing else", async () => {
+    const bodies = page(true);
+    const lift = screen.getByRole("button", { name: "解除停机限制" }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(lift.disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "开机" })).toBeNull();
+    fireEvent.click(lift);
+    await vi.waitFor(() => expect(bodies).toEqual([{ work: { power: "Unmanaged" } }]));
+  });
+  it("offers no power at all without one", () => {
+    page(false);
+    expect(screen.queryByRole("button", { name: /解除停机限制|开机|不管电源/ })).toBeNull();
   });
 });

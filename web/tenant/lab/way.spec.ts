@@ -1,38 +1,47 @@
 // The whole way with the real pages of both sites (06 M14 "整条路"):
-// somebody registers, asks, is approved, gets an environment and its login
+// somebody registers, buys, gets an environment and its login
 // key, makes a key for its Meridian, cannot leave while it is there, and
 // leaves once it is gone.
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { address, lab, register, thePassword } from "./lab";
+import { address, lab, PORTAL, register, thePassword } from "./lab";
 import { main, operator, section } from "./operator";
 
 const theAdmin = operator();
 
-test("from registering to leaving", async ({ page }) => {
-  test.setTimeout(240_000);
+test("from registering to leaving", async ({ page, browser }) => {
+  test.setTimeout(300_000);
   const admin = theAdmin();
   const email = address("someone");
   await register(page, email);
-  await page.getByLabel("用来做什么").fill("给一个小网站做构建和测试");
-  // Every environment gets all install items (08 §5.24).
-  await expect(page.getByRole("listitem").filter({ hasText: /^(nodejs|AI服务)/ })).toHaveText([/^nodejs/, /^AI服务/]);
-  await page.getByRole("button", { name: "提交申请" }).click();
-  await expect(page.getByRole("heading", { name: "申请已经收到" })).toBeVisible();
-
-  // The operator sees it and says yes.
-  await admin.goto("/");
-  await main(admin).getByRole("link", { name: /用户端有 1 条申请等你批/ }).click();
-  const card = main(admin).getByRole("listitem", { name: email });
-  await expect(card).toContainText("给一个小网站做构建和测试");
-  await card.getByRole("button", { name: "批准", exact: true }).click();
-  const made = main(admin).getByRole("link", { name: /^\w{6}$/ }).first();
+  await page.getByRole("link", { name: "选购环境" }).click();
+  await page.getByRole("link", { name: "购买 1 个月" }).click();
+  await page.getByRole("button", { name: "提交订单并支付" }).click();
+  await page.getByRole("button", { name: "模拟支付成功" }).click();
+  const made = page.getByRole("link", { name: /查看环境 / });
   await expect(made).toBeVisible();
-  const id = (await made.innerText()).trim();
-  expect(await lab.mail(email, "已批准")).toContain(id);
-
-  // The user's page follows by itself.
-  await expect(page.getByRole("heading", { name: "正在准备你的环境" })).toBeVisible({ timeout: 90_000 });
+  const id = (await made.innerText()).split(" ")[1]!;
+  const order = page.url().split("/").pop()!;
+  // A second signed-in account cannot see or operate on this order,
+  // even with its exact number. Use its own browser session.
+  const other = await browser.newPage({ baseURL: PORTAL, ignoreHTTPSErrors: true });
+  try {
+    await register(other, address("another"));
+    const statuses = await other.evaluate(async (order) => {
+      const path = "/api/user/v1/orders/" + order;
+      const read = await fetch(path);
+      const cancel = await fetch(path + "/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      return [read.status, cancel.status];
+    }, order);
+    expect(statuses).toEqual([404, 404]);
+  } finally {
+    await other.close();
+  }
+  expect(await lab.mail(email, "付款成功")).toContain(order);
+  await admin.goto("/orders");
+  await expect(main(admin).getByText(order)).toBeVisible();
+  await made.click();
+  await expect(page.getByText("正在准备这台机器")).toBeVisible();
   await lab.deliver(id);
   await expect(page.getByRole("heading", { name: id })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("ssh -i").first()).toBeVisible();
@@ -55,6 +64,12 @@ test("from registering to leaving", async ({ page }) => {
   await expect(key).toContainText(own.fingerprint);
   await expect(key.getByRole("button", { name: "看私钥" })).toHaveCount(0);
 
+  await page.getByRole("link", { name: "续费", exact: true }).click();
+  await page.getByRole("link", { name: "续费 1 个月" }).click();
+  await page.getByRole("button", { name: "提交订单并支付" }).click();
+  await page.getByRole("button", { name: "模拟支付成功" }).click();
+  await expect(page.getByText("已生效", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "查看环境 " + id })).toBeVisible();
   await meridian(page, admin, id);
 
   // Not while there is an environment.
@@ -70,7 +85,7 @@ test("from registering to leaving", async ({ page }) => {
   await deleteTenant(admin, id, "0");
   await lab.gone(id);
   await page.goto("/environments");
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
 
   await page.goto("/account");
   await page.getByRole("button", { name: "注销", exact: true }).click();
@@ -136,6 +151,22 @@ async function meridian(page: Page, admin: Page, id: string) {
   await page.goto("/api-keys");
   await expect(main.getByText("暂时停着")).toBeVisible();
   await expect(row.getByRole("button", { name: "轮换" })).toBeDisabled();
+  // A paid renewal must not undo a separate administrative freeze.
+  await lab.expire(id);
+  await page.goto("/environments");
+  await expect(page.getByRole("region", { name: "服务期限" })).toContainText("已暂停");
+  await expect(main.getByText("ssh -i")).toHaveCount(0);
+  await page.getByRole("link", { name: "续费", exact: true }).click();
+  await page.getByRole("link", { name: "续费 1 个月" }).click();
+  await page.getByRole("button", { name: "提交订单并支付" }).click();
+  await page.getByRole("button", { name: "模拟支付成功" }).click();
+  await expect(main.getByText("恢复中", { exact: true })).toBeVisible();
+  await lab.resume(id);
+  await expect(main.getByText("已生效", { exact: true })).toBeVisible();
+  expect(await lab.entrance(id, port, second)).toBe(404);
+  await page.goto("/api-keys");
+  await expect(main.getByText("暂时停着")).toBeVisible();
+  await admin.reload();
   await freeze("恢复 Meridian 入口");
   await expect(opened).toContainText("已生效");
   expect(await lab.entrance(id, port, second)).toBe(200);

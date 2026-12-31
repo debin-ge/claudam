@@ -244,7 +244,7 @@ func (b *Backups) write(ctx context.Context) (Result, error) {
 	// search_path, so the table is qualified.
 	fmt.Fprintf(&db, "\n-- claudam-control: a restored database stays read-only until a takeover.\nUPDATE public.instance SET read_only_reason = %s;\n"+
 		"-- Its service ports stay closed until the operator has looked at them.\n%s\n",
-		quote(RestoredReason), pg.HoldServicePorts)
+		quote(RestoredReason), pg.HoldServicePorts+"\n"+pg.HoldCommerce)
 	sum := sha256.Sum256(db.Bytes())
 	man := Manifest{Version: version.Version, ControllerID: b.Keys.Inst().ControllerID, Epoch: b.Keys.Inst().Epoch,
 		At: at.Format(time.RFC3339), DBSHA256: hex.EncodeToString(sum[:])}

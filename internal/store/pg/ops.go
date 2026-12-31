@@ -135,7 +135,17 @@ func (db *DB) GetHost(ctx context.Context, name string) (Host, error) {
 
 // ListHosts reads all hosts not yet removed, by host number.
 func (db *DB) ListHosts(ctx context.Context) ([]Host, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT `+hostCols+` FROM hosts WHERE phase <> 'Removed' ORDER BY host_number`)
+	return ListHosts(ctx, db.Pool)
+}
+
+// RowsQuery is implemented by both a connection pool and an open transaction.
+type RowsQuery interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// ListHosts also works inside a capacity reservation, without acquiring a second connection.
+func ListHosts(ctx context.Context, q RowsQuery) ([]Host, error) {
+	rows, err := q.Query(ctx, `SELECT `+hostCols+` FROM hosts WHERE phase <> 'Removed' ORDER BY host_number`)
 	if err != nil {
 		return nil, err
 	}

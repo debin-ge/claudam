@@ -27,7 +27,7 @@ const shots: [name: string, scenario: keyof typeof scenarios, path: string][] = 
   ["16-read-session", "overview", "/tenants/aB3xQ9"],
   ["21-users", "followUp", "/users"],
   ["22-user", "followUp", "/users/usr_anna000000000000000000"],
-  ["23-requests", "followUp", "/requests"],
+  ["23-orders", "followUp", "/orders"],["24-products","followUp","/products"],
   ["24-announcements", "followUp", "/announcements"],
   ["25-tenant-handover", "followUp", "/tenants/oWnEd2"],
   ["26-portal-off", "portalOff", "/system"],

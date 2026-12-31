@@ -134,6 +134,12 @@ const (
 	// EvCPMailLimitReached: the day's mails with a link or a code reached a
 	// limit for the whole site (12 §5).
 	EvCPMailLimitReached = "CP_MAIL_LIMIT_REACHED"
+	// EvCPCleanupDisarmed: the deletion of expired tenants turned itself
+	// off and stays off until the operator turns it on again (14 §3).
+	EvCPCleanupDisarmed = "CP_CLEANUP_DISARMED"
+	// EvCPPaymentUnmatched: the provider reported a payment that belongs to
+	// no order (14 §2).
+	EvCPPaymentUnmatched = "CP_PAYMENT_UNMATCHED"
 )
 
 // The end of a layout migration (04 §15.5, 02 §8).
@@ -181,6 +187,7 @@ var EventLevels = map[string]string{
 	EvCPLoginFailed: LevelWarning, EvCPLoginPaused: LevelCritical, EvCPFirewallConfirmedLocally: LevelWarning,
 	EvCPLoginOTPChanged:      LevelWarning,
 	EvCPEnvironmentRequested: LevelInfo, EvCPMailFailed: LevelWarning, EvCPMailLimitReached: LevelWarning,
+	EvCPCleanupDisarmed: LevelWarning, EvCPPaymentUnmatched: LevelCritical,
 }
 
 // EventResource identifies the subject of an event.

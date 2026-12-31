@@ -11,6 +11,7 @@ import { Code, Dot, Fields, Loaded, None, PageHeader, Phase, Section, Time, type
 import { Badge } from "../components/ui/badge";
 import { Card } from "../components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { cleanupOffLabels } from "../lib/labels";
 import { proxyCapacity } from "../lib/proxies";
 import { ago, olderThanADay } from "../lib/time";
 import { cn } from "../lib/utils";
@@ -53,7 +54,10 @@ function Stat({ label, value, note, tone, to }: { label: string; value: ReactNod
   const cls = "gap-1.5 px-5 py-4";
   if (to)
     return (
-      <Card render={<Link to={to} />} className={cn(cls, "transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring")}>
+      <Card
+        render={<Link to={to} />}
+        className={cn(cls, "transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring")}
+      >
         {body}
       </Card>
     );
@@ -69,7 +73,12 @@ function Stats({ s }: { s: Status }) {
   const unseenCount = unseen.data === undefined ? "—" : all.length > UNSEEN_CRITICAL ? `${UNSEEN_CRITICAL}+` : String(all.length);
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="要看一眼的">
-      <Stat label="要关注的组" value={total} tone={total > 0 ? "bad" : "good"} note={total > 0 ? "失败、被挡、降级、调度不上或等得太久，列在下面" : "都没问题"} />
+      <Stat
+        label="要关注的组"
+        value={total}
+        tone={total > 0 ? "bad" : "good"}
+        note={total > 0 ? "失败、被挡、降级、调度不上或等得太久，列在下面" : "都没问题"}
+      />
       <Stat
         label="没看过的严重事件"
         value={unseenCount}
@@ -95,15 +104,33 @@ function Stats({ s }: { s: Status }) {
   );
 }
 
-/** Requests nobody decided yet; nothing when there are none. */
-function PendingRequests({ n }: { n: number }) {
+/** Surface payment or fulfillment exceptions first. */
+function OrderIssues({ n }: { n: number }) {
   if (n === 0) return null;
   return (
-    <Card render={<Link to="/requests" />} className="flex-row items-center gap-3 px-5 py-3 text-sm transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring">
+    <Card
+      render={<Link to="/orders?state=Attention" />}
+      className="flex-row items-center gap-3 px-5 py-3 text-sm transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <InboxIcon className="size-4 shrink-0 text-warning-text" />
       <span>
-        用户端有 <span className="font-semibold tabular-nums">{n}</span> 条申请等你批
+        用户端有 <span className="font-semibold tabular-nums">{n}</span> 笔订单需要核对
       </span>
+      <ChevronRightIcon className="ml-auto size-4 opacity-50 transition-opacity group-hover/card:opacity-100" />
+    </Card>
+  );
+}
+
+/** The deletion of expired tenants stays off until someone turns it on again. */
+function CleanupOff({ why }: { why: string }) {
+  if (!why) return null;
+  return (
+    <Card
+      render={<Link to="/products" />}
+      className="flex-row items-center gap-3 px-5 py-3 text-sm transition-shadow outline-none hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <AlertTriangleIcon className="size-4 shrink-0 text-warning-text" />
+      <span>自动销毁已自动关闭：{cleanupOffLabels[why] ?? why}。核对后在产品页重新打开</span>
       <ChevronRightIcon className="ml-auto size-4 opacity-50 transition-opacity group-hover/card:opacity-100" />
     </Card>
   );
@@ -124,12 +151,28 @@ function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
         </p>
       )}
       <Stats s={s} />
-      <PendingRequests n={s.portal?.pendingRequests ?? 0} />
+      <OrderIssues n={s.portal?.issues ?? 0} />
+      <CleanupOff why={s.portal?.cleanupOff ?? ""} />
+      {s.portal?.enabled && (
+        <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
+          <Link className="underline" to="/orders">
+            已付款待交付 {s.portal.outstanding ?? 0}
+          </Link>
+          <span>已暂停 {s.portal.suspended ?? 0}</span>
+          <span>即将销毁 {s.portal.ending ?? 0}</span>
+        </div>
+      )}
 
       <Section
         title={`需要关注 (${total})`}
         description="失败、被挡住、降级、调度不上、删除卡住或等得太久的组；在等自己的任务的不算"
-        aside={total > attention.length && <span className="text-warning-text">共 {total} 组，这里列出前 {attention.length} 组；全部在组列表里筛选</span>}
+        aside={
+          total > attention.length && (
+            <span className="text-warning-text">
+              共 {total} 组，这里列出前 {attention.length} 组；全部在组列表里筛选
+            </span>
+          )
+        }
       >
         {attention.length === 0 ? (
           <None text="没有要关注的组" />
@@ -190,7 +233,12 @@ function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
 
       <div className="grid gap-6 md:grid-cols-2">
         <Section title="组" description="各阶段有几组；点一下看那些组">
-          <Counts counts={s.tenants?.byPhase} order={meta?.resources?.Tenant?.controlPhases} kind="phase" link={(p) => `/tenants?phase=${encodeURIComponent(p)}`} />
+          <Counts
+            counts={s.tenants?.byPhase}
+            order={meta?.resources?.Tenant?.controlPhases}
+            kind="phase"
+            link={(p) => `/tenants?phase=${encodeURIComponent(p)}`}
+          />
         </Section>
         <Section title="代理池" description="各状态有几个代理；点一下看那些代理">
           <Counts counts={s.proxies?.byState} order={meta?.proxyStates} kind="state" link={(p) => `/proxies?state=${encodeURIComponent(p)}`} />
@@ -211,10 +259,7 @@ function Overview({ s, meta }: { s: Status; meta: Meta | undefined }) {
       </Section>
 
       {held.length > 0 && (
-        <Section
-          title={`接管后暂不下发的资源 (${held.length})`}
-          description="接管之后，这些资源的声明比 agent 手上的旧，先不下发，等人确认（09 第 3.1 节）"
-        >
+        <Section title={`接管后暂不下发的资源 (${held.length})`} description="接管之后，这些资源的声明比 agent 手上的旧，先不下发，等人确认（09 第 3.1 节）">
           <Table>
             <TableHeader>
               <TableRow>
@@ -274,7 +319,9 @@ function HostRows({ h }: { h: HostSummary }) {
           <code className="font-mono text-xs">{h.agentVersion || "—"}</code>
         </TableCell>
         <TableCell className="min-w-36 whitespace-normal">
-          <div>已放 {h.tenants ?? 0} 组，还能放 {h.capacity?.tenantsFit ?? "?"} 组</div>
+          <div>
+            已放 {h.tenants ?? 0} 组，还能放 {h.capacity?.tenantsFit ?? "?"} 组
+          </div>
           <div className="text-xs text-muted-foreground">空号位 {h.capacity?.slotsFree ?? "?"}</div>
         </TableCell>
         <TableCell className="min-w-32 whitespace-normal">
@@ -415,7 +462,10 @@ export function UnseenCritical() {
       description="不管多久以前的，没标已看就一直列在这里"
       aside={more && <span className="text-xs">这里列出最新的 {UNSEEN_CRITICAL} 条</span>}
       actions={
-        <Link to="/events?level=Critical&acknowledged=false" className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+        <Link
+          to="/events?level=Critical&acknowledged=false"
+          className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        >
           去事件页看全部、标为已看
           <ChevronRightIcon className="size-4" />
         </Link>

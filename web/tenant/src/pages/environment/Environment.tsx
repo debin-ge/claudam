@@ -69,7 +69,12 @@ function Notice({ env, contact }: { env: Environment; contact: string | null }) 
       <Alert>
         <PowerOffIcon />
         <AlertTitle>机器关着</AlertTitle>
-        <AlertDescription>{env.canManage ? "开机之后才能连，服务也才有回应。" : `现在连不上，服务也没有回应。要开机，${contact === null ? "请联系管理员" : "点右上角「联系我们」"}。`}磁盘上的东西都在。</AlertDescription>
+        <AlertDescription>
+          {env.canManage
+            ? "开机之后才能连，服务也才有回应。"
+            : `现在连不上，服务也没有回应。要开机，${contact === null ? "请联系管理员" : "点右上角「联系我们」"}。`}
+          磁盘上的东西都在。
+        </AlertDescription>
       </Alert>
     );
   return null;
@@ -154,7 +159,15 @@ export function EnvironmentPage({
                   开机
                 </Button>
               ) : (
-                <ConfirmButton label="关机" icon={<PowerIcon />} size="default" disabled={!settled} title={`关掉 ${env.id}？`} confirmLabel="关机" run={manage.stop}>
+                <ConfirmButton
+                  label="关机"
+                  icon={<PowerIcon />}
+                  size="default"
+                  disabled={!settled}
+                  title={`关掉 ${env.id}？`}
+                  confirmLabel="关机"
+                  run={manage.stop}
+                >
                   <p>连着的会话会断开，开着的服务没有回应。磁盘上的东西都在。关了以后不会自己开，要在这一页点「开机」。</p>
                 </ConfirmButton>
               ))}
@@ -189,7 +202,12 @@ export function EnvironmentPage({
       )}
       {!leaving && delivered && <ServicesCard env={env} save={manage?.putServices} />}
       {manage && <DangerCard env={env} software={software} reset={manage.reset} />}
-      {shown !== null && ("key" in shown ? <KeyDialog fileName={keyFileName(env.id)} privateKey={shown.key} onClose={closeKey} /> : <KeyFailed error={shown.error} onClose={closeKey} />)}
+      {shown !== null &&
+        ("key" in shown ? (
+          <KeyDialog fileName={keyFileName(env.id)} privateKey={shown.key} onClose={closeKey} />
+        ) : (
+          <KeyFailed error={shown.error} onClose={closeKey} />
+        ))}
     </>
   );
 }
@@ -209,7 +227,12 @@ export function EnvironmentsPage({ envs }: { envs: Environment[] }) {
                   <Link to={`/environments/${env.id}`} className="font-mono underline-offset-4 hover:underline">
                     {env.id}
                   </Link>
-                  <StateBadge env={env} />
+                  {env.term?.state === "Suspended" ? "已暂停" : env.term?.state === "Restoring" ? "恢复中" : <StateBadge env={env} />}
+                  {env.term?.expiresAt && (
+                    <span className="text-muted-foreground">
+                      <Time at={env.term.expiresAt} /> 到期
+                    </span>
+                  )}
                 </>
               }
               description={
@@ -218,9 +241,16 @@ export function EnvironmentsPage({ envs }: { envs: Environment[] }) {
                 </>
               }
               actions={
-                <Link to={`/environments/${env.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                  打开
-                </Link>
+                <>
+                  {env.term?.canRenew && (
+                    <Link to={"/products?env=" + env.id} className={buttonVariants({ size: "sm" })}>
+                      续费
+                    </Link>
+                  )}
+                  <Link to={`/environments/${env.id}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                    打开
+                  </Link>
+                </>
               }
             />
           ))}

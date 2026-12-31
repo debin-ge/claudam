@@ -11,13 +11,12 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
-	"claudam/internal/control/scheduler"
 	"claudam/internal/control/tenants"
 	"claudam/internal/resources"
 	"claudam/internal/store/pg"
 )
 
-// Users of the portal, their requests, who owns a tenant, and
+// Users of the portal, their orders, who owns a tenant, and
 // announcements (03 §4.13).
 
 func (s *Server) routesPortalUsers() {
@@ -25,9 +24,6 @@ func (s *Server) routesPortalUsers() {
 	s.handle("GET /api/v1/users/{id}", s.getUser)
 	s.handle("PATCH /api/v1/users/{id}", s.patchUser)
 	s.handle("DELETE /api/v1/users/{id}", s.deleteUser)
-	s.handle("GET /api/v1/environment-requests", s.listEnvRequests)
-	s.handle("POST /api/v1/environment-requests/{id}/approve", s.approveRequest)
-	s.handle("POST /api/v1/environment-requests/{id}/reject", s.rejectRequest)
 	s.handle("PUT /api/v1/tenants/{id}/owner", s.putOwner)
 	s.handle("GET /api/v1/announcements", s.listAnnouncements)
 	s.handle("POST /api/v1/announcements", s.postAnnouncement)
@@ -44,11 +40,11 @@ func conflictErr(reason, format string, args ...any) error {
 func portalRefusal(err error) error {
 	switch {
 	case errors.Is(err, pg.ErrAlreadyDecided):
-		return conflictErr("AlreadyDecided", "the request was approved, rejected or withdrawn already")
+		return conflictErr("AlreadyDecided", "the operation is not applicable in this state")
 	case errors.Is(err, pg.ErrTenantLimit):
 		return conflictErr("TenantLimitReached", "the user has as many tenants as they may")
 	case errors.Is(err, pg.ErrOwnsTenants):
-		return conflictErr("OwnsTenants", "the user still has tenants, a handover or a pending request")
+		return conflictErr("OwnsTenants", "the user still has tenants, a handover or an unsettled order")
 	}
 	return err
 }
@@ -142,7 +138,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) error {
 		return invalid("tenantLimit", "tenantLimit must be 0 to %d", maxTenantLimit)
 	}
 	if _, err := s.DB.PatchUser(r.Context(), id, pg.UserPatch{Disabled: req.Disabled, TenantLimit: req.TenantLimit, At: s.Now().UTC()}); err != nil {
-		return err
+		return portalRefusal(err)
 	}
 	if req.Disabled != nil {
 		// Their Meridian entrances stop with them, and open again.
@@ -173,94 +169,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) error {
 	return OK(w, map[string]any{"deleted": true})
 }
 
-// ---------- requests ----------
-
-type envRequestRow struct {
-	ID        string            `json:"id"`
-	User      *tenants.OwnerRef `json:"user"`
-	Purpose   string            `json:"purpose"`
-	State     string            `json:"state"`
-	Reason    string            `json:"reason"`
-	Tenant    *string           `json:"tenant"`
-	CreatedAt time.Time         `json:"createdAt"`
-	DecidedAt *time.Time        `json:"decidedAt"`
-	DecidedBy string            `json:"decidedBy"`
-}
-
-func envRequestView(q pg.EnvRequest) envRequestRow {
-	v := envRequestRow{ID: q.ID, Purpose: q.Purpose, State: q.State, Reason: q.Reason, Tenant: q.TenantID,
-		CreatedAt: q.CreatedAt.UTC(), DecidedAt: utc(q.DecidedAt), DecidedBy: q.DecidedBy}
-	if q.UserID != nil {
-		v.User = &tenants.OwnerRef{ID: *q.UserID, Email: q.Email}
-	}
-	return v
-}
-
-func (s *Server) listEnvRequests(w http.ResponseWriter, r *http.Request) error {
-	limit, err := pageLimit(r)
-	if err != nil {
-		return err
-	}
-	q := r.URL.Query()
-	switch q.Get("state") {
-	case "", pg.RequestPending, pg.RequestApproved, pg.RequestRejected, pg.RequestWithdrawn:
-	default:
-		return invalid("state", "state must be Pending, Approved, Rejected or Withdrawn")
-	}
-	list, err := s.DB.Requests(r.Context(), pg.RequestQuery{State: q.Get("state"), UserID: q.Get("user"), Before: q.Get("before"), Limit: limit})
-	if err != nil {
-		return err
-	}
-	items := make([]envRequestRow, 0, len(list))
-	for _, x := range list {
-		items = append(items, envRequestView(x))
-	}
-	return page(w, items, limit, func(x envRequestRow) any { return x.ID })
-}
-
-type approveReq struct{}
-
-func (s *Server) approveRequest(w http.ResponseWriter, r *http.Request) error {
-	id := r.PathValue("id")
-	Target(r, "EnvironmentRequest", id)
-	var req approveReq
-	if err := DecodeJSON(r, &req); err != nil {
-		return err
-	}
-	b, err := s.Sched.Approve(r.Context(), scheduler.Approval{Request: id, By: info(r).actor})
-	if err != nil {
-		return portalRefusal(err)
-	}
-	return OK(w, map[string]any{"tenant": b})
-}
-
-type rejectReq struct {
-	Reason string `json:"reason" claudam:"optional"`
-}
-
-func (s *Server) rejectRequest(w http.ResponseWriter, r *http.Request) error {
-	id := r.PathValue("id")
-	Target(r, "EnvironmentRequest", id)
-	var req rejectReq
-	if err := DecodeJSON(r, &req); err != nil {
-		AuditSummary(r, map[string]any{"invalid": true})
-		return err
-	}
-	req.Reason = strings.TrimSpace(req.Reason)
-	// The text goes when the user closes the account (05 §2.7), so the
-	// audit record does not keep it.
-	AuditSummary(r, map[string]any{"withReason": req.Reason != ""})
-	if req.Reason != "" && !plainText(req.Reason, 500, true) {
-		return invalid("reason", "reason must be at most 500 characters of text")
-	}
-	q, err := s.DB.RejectRequest(r.Context(), id, req.Reason, info(r).actor, s.Now().UTC())
-	if err != nil {
-		return portalRefusal(err)
-	}
-	return OK(w, envRequestView(q))
-}
-
-// ---------- the owner of a tenant ----------
+// ---------- ownership ----------
 
 type putOwnerReq struct {
 	// User is a user's id or null; it has to be there.
@@ -283,7 +192,7 @@ func (s *Server) putOwner(w http.ResponseWriter, r *http.Request) error {
 	}
 	pending, err := s.Tenants.SetOwner(r.Context(), id, user)
 	if err != nil {
-		return err
+		return portalRefusal(err)
 	}
 	t, err := tenants.Get(r.Context(), s.DB.Pool, id)
 	if err != nil {

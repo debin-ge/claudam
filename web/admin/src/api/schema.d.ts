@@ -125,8 +125,12 @@ export interface paths {
                             portal?: {
                                 /** @description CLAUDAM_USER_ORIGIN is set */
                                 enabled?: boolean;
-                                /** @description Requests for a tenant waiting for an answer */
-                                pendingRequests?: number;
+                                outstanding?: number;
+                                issues?: number;
+                                suspended?: number;
+                                ending?: number;
+                                /** @description Why the automatic deletion turned itself off. Empty if it did not */
+                                cleanupOff?: string;
                             };
                         };
                     };
@@ -182,8 +186,12 @@ export interface paths {
                             portal?: {
                                 /** @description CLAUDAM_USER_ORIGIN is set */
                                 enabled?: boolean;
-                                /** @description Requests for a tenant waiting for an answer */
-                                pendingRequests?: number;
+                                outstanding?: number;
+                                issues?: number;
+                                suspended?: number;
+                                ending?: number;
+                                /** @description Why the automatic deletion turned itself off. Empty if it did not */
+                                cleanupOff?: string;
                             };
                         };
                     };
@@ -1810,23 +1818,85 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/v1/environment-requests": {
+    "/api/v1/products": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Users' requests for a tenant, newest first (03 §4.13) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Catalog"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProductInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Product"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         get: {
             parameters: {
                 query?: {
-                    state?: "Pending" | "Approved" | "Rejected" | "Withdrawn";
-                    /** @description A user's id */
+                    id?: string;
                     user?: string;
-                    /** @description The previous page's nextBefore */
+                    tenant?: string;
+                    state?: string;
+                    progress?: string;
+                    from?: string;
+                    to?: string;
+                    limit?: number;
                     before?: string;
-                    limit?: components["parameters"]["PageLimit"];
                 };
                 header?: never;
                 path?: never;
@@ -1840,14 +1910,10 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            items?: components["schemas"]["EnvironmentRequest"][];
-                            /** @description The last item's id when the page is full */
-                            nextBefore?: string | null;
-                        };
+                        "application/json": components["schemas"]["OrderList"];
                     };
                 };
-                400: components["responses"]["Error"];
+                default: components["responses"]["Error"];
             };
         };
         put?: never;
@@ -1858,22 +1924,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/environment-requests/{id}/approve": {
+    "/api/v1/orders/{id}": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                id: string;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
             };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         get?: never;
         put?: never;
-        /**
-         * Approve a request and open its tenant
-         * @description The tenant, its owner and the end of the request come in one transaction. Approving it again answers with the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. The tenant gets all install items, as at POST /api/v1/tenants.
-         */
-        post: {
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
             parameters: {
                 query?: never;
                 header?: never;
@@ -1884,7 +1986,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": Record<string, unknown>;
+                    "application/json": components["schemas"]["EditProduct"];
                 };
             };
             responses: {
@@ -1894,18 +1996,44 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            tenant?: {
-                                id?: string;
-                                phase?: string;
-                            };
-                        };
+                        "application/json": components["schemas"]["Product"];
                     };
                 };
-                400: components["responses"]["Error"];
-                404: components["responses"]["Error"];
-                409: components["responses"]["Error"];
-                503: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                default: components["responses"]["Error"];
             };
         };
         delete?: never;
@@ -1914,18 +2042,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/environment-requests/{id}/reject": {
+    "/api/v1/orders/{id}/hold": {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         get?: never;
         put?: never;
-        /** Reject a request; 409 AlreadyDecided when it is no longer Pending */
         post: {
             parameters: {
                 query?: never;
@@ -1938,8 +2063,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description Shown and mailed to the user; not in the audit log */
-                        reason?: string;
+                        reason: string;
                     };
                 };
             };
@@ -1950,13 +2074,258 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["EnvironmentRequest"];
+                        "application/json": components["schemas"]["Order"];
                     };
                 };
-                400: components["responses"]["Error"];
-                404: components["responses"]["Error"];
-                409: components["responses"]["Error"];
-                503: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settle an order the provider's answers cannot end. Neither delivers nor refunds (14 §1) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaymentStatus"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["PaymentSettings"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaymentStatus"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/end-recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the protection after a restore or a takeover. The switches stay off (14 §4) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                        /** @enum {string} */
+                        confirm: "recovery";
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["PaymentStatus"];
+                    };
+                };
+                default: components["responses"]["Error"];
             };
         };
         delete?: never;
@@ -3977,6 +4346,7 @@ export interface paths {
                             owner?: components["schemas"]["PortalUserRef"];
                             ownership?: components["schemas"]["TenantOwnership"];
                             access?: components["schemas"]["Access"];
+                            term?: components["schemas"]["Term"];
                             services?: components["schemas"]["TenantServices"];
                             /** @description The latest 20 phase changes, oldest first; older ones from /history */
                             history?: components["schemas"]["HistoryEntry"][];
@@ -4488,6 +4858,7 @@ export interface paths {
                         "application/json": {
                             /** @description null when the tenant is not scheduled yet */
                             generation?: number | null;
+                            term?: components["schemas"]["Term"];
                             services?: components["schemas"]["TenantServices"];
                         };
                     };
@@ -4540,6 +4911,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            term?: components["schemas"]["Term"];
                             services?: components["schemas"]["TenantServices"];
                         };
                     };
@@ -4670,23 +5042,116 @@ export interface components {
             /** Format: date-time */
             lastLoginAt?: string | null;
         };
-        EnvironmentRequest: {
-            id?: string;
-            user?: components["schemas"]["PortalUserRef"];
-            /** @description Untrusted text; empty once the user closed the account */
-            purpose?: string;
+        Product: {
+            id: string;
+            version: number;
+            name: string;
+            description: string;
+            months: number;
+            amount: number;
+            currency: string;
+            published: boolean;
+            allowNew: boolean;
+            allowRenew: boolean;
+            position: number;
+        };
+        Order: {
+            id: string;
             /** @enum {string} */
-            state?: "Pending" | "Approved" | "Rejected" | "Withdrawn";
-            /** @description What the operator wrote for the user when rejecting it */
+            kind: "New" | "Renew";
+            product: components["schemas"]["Product"];
+            /** @enum {string} */
+            state: "PendingPayment" | "Processing" | "Paid" | "Closed";
+            /** @enum {string} */
+            progress: "Waiting" | "Preparing" | "Queued" | "Attention" | "Restoring" | "Delivered" | "Closed";
+            environmentId?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            startsAt?: string;
+            /** Format: date-time */
+            endsAt?: string;
+            adjustment?: string;
+            userId: string;
+            email: string;
+            sessionId: string;
+            intentId: string;
+            held: boolean;
+            issue: string;
+            /** @description Why the last check or delivery did not succeed. A code */
             reason?: string;
-            /** @description The tenant opened for it */
-            tenant?: string | null;
+            provider: string;
+            cancelled: boolean;
+            attempts?: number;
             /** Format: date-time */
-            createdAt?: string;
+            checkedAt?: string;
+        };
+        Term: {
+            /** @enum {string} */
+            state: "PendingDelivery" | "Active" | "Suspended" | "Restoring" | "Ending" | "Ended";
             /** Format: date-time */
-            decidedAt?: string | null;
-            /** @description As the audit log's actor; empty while Pending */
-            decidedBy?: string;
+            expiresAt?: string;
+            /** Format: date-time */
+            retainUntil?: string;
+            /** Format: date-time */
+            anchor?: string;
+            months?: number;
+            /** Format: date-time */
+            lastRenewedAt?: string;
+            stopConfirmed?: boolean;
+            /** @description The operator stopped the work VM. The data is kept until the stop is lifted */
+            countdownPaused?: boolean;
+            renewalId?: string;
+            canRenew: boolean;
+        };
+        OrderList: {
+            items: components["schemas"]["Order"][];
+            nextBefore: string | null;
+        };
+        ProductInput: {
+            name: string;
+            description: string;
+            months: number;
+            amount: number;
+            currency: string;
+            published: boolean;
+            allowNew: boolean;
+            allowRenew: boolean;
+            position: number;
+        };
+        EditProduct: {
+            version: number;
+            product: components["schemas"]["ProductInput"];
+        };
+        Catalog: {
+            items: components["schemas"]["Product"][];
+        };
+        PaymentSettings: {
+            sales: boolean;
+            payments: boolean;
+            cleanup: boolean;
+            confirm: string;
+        };
+        PaymentStatus: {
+            mode: string;
+            sales: boolean;
+            payments: boolean;
+            cleanup: boolean;
+            /** @description Restored or taken over. Nothing is collected */
+            recovery: boolean;
+            /**
+             * @description Why the automatic deletion turned itself off
+             * @enum {string}
+             */
+            cleanupOff?: "ScanGap" | "ClockBack" | "BulkExpiry";
+            /** Format: date-time */
+            lastEvent?: string;
+            /** Format: date-time */
+            lastCheck?: string;
         };
         /** @description Who a tenant belongs to, and how far a handover is (05 §2.8) */
         TenantOwnership: {

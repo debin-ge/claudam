@@ -28,8 +28,8 @@ test("不可信内容: addresses, purposes, reasons and announcements are text",
   await api.use("followUp");
   for (const [path, times] of [
     ["/users", 1],
-    ["/users/usr_hostile000000000000000", 2],
-    ["/requests", 5],
+    ["/users/usr_hostile000000000000000", 1],
+    ["/products", 1],
     ["/announcements", 2],
     ["/system", 1],
   ] as const) {
@@ -39,31 +39,27 @@ test("不可信内容: addresses, purposes, reasons and announcements are text",
   }
 });
 
-test("the sidebar counts what waits; a request approved with one click", async ({ page, api }) => {
+test("open exceptions from the dashboard and reconcile a payment", async ({ page, api }) => {
   const seen = await api.use("followUp");
   await page.goto("/");
-  await main(page).getByRole("link", { name: /用户端有 3 条申请等你批/ }).click();
-  await expect(page).toHaveURL(/\/requests$/);
-  await expect(page.getByRole("navigation", { name: "导航" }).getByRole("link", { name: /申请/ })).toContainText("3");
-  const card = main(page).getByRole("listitem", { name: ben.email });
-  await card.getByRole("button", { name: "批准", exact: true }).click();
-  await expect(main(page).getByRole("link", { name: "nEw001" })).toHaveAttribute("href", "/tenants/nEw001");
-  expect(changes(seen)).toEqual(["POST /api/v1/environment-requests/req_ben/approve"]);
+  await main(page)
+    .getByRole("link", { name: /用户端有 3 笔订单需要核对/ })
+    .click();
+  await expect(page).toHaveURL(/orders.*Attention/);
+  await main(page).getByRole("button", { name: "核对付款" }).first().click();
+  await expect.poll(() => changes(seen)).toEqual(["POST /api/v1/orders/ord_0/reconcile"]);
 });
-
-test("a refusal: the reason goes with it", async ({ page, api }) => {
-  await api.use("followUp");
-  await page.goto("/requests");
-  await main(page).getByRole("listitem", { name: address(hostile) }).getByRole("button", { name: "拒绝…" }).click();
-  const box = page.getByRole("form", { name: "拒绝申请" });
-  await box.getByLabel(/理由/).fill("写清楚用来做什么");
-  const sent = page.waitForRequest((r) => r.method() === "POST");
-  await box.getByRole("button", { name: "拒绝", exact: true }).click();
-  expect((await sent).postDataJSON()).toEqual({ reason: "写清楚用来做什么" });
-  await expect(box).toHaveCount(0);
-  await expect(main(page).getByText(/^已拒绝/)).toBeVisible();
+test("create a product with a fixed term", async ({ page, api }) => {
+  const seen = await api.use("followUp");
+  await page.goto("/products");
+  await main(page).getByRole("button", { name: "新增产品" }).click();
+  const form = page.getByRole("form", { name: "新增产品" });
+  await form.getByLabel("产品名称").fill("季度环境");
+  await form.getByLabel("价格").fill("39.90");
+  await form.getByLabel("时长（自然月）").fill("3");
+  await form.getByRole("button", { name: "保存" }).click();
+  await expect.poll(() => changes(seen)).toEqual(["POST /api/v1/products"]);
 });
-
 test("归属: chosen by search, sent after the typed id; the audit log by the user", async ({ page, api }) => {
   const seen = await api.use("followUp");
   await page.goto("/tenants/aB3xQ9");
@@ -88,7 +84,10 @@ test("归属: chosen by search, sent after the typed id; the audit log by the us
   await page.goto("/audit");
   await main(page).getByRole("button", { name: "选用户…" }).click();
   await page.getByRole("dialog").getByLabel("找用户").fill("anna");
-  await page.getByRole("dialog").getByRole("button", { name: `选 ${anna.email}` }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: `选 ${anna.email}` })
+    .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => seen).toContain(`GET /api/v1/audit?actor=${encodeURIComponent(`user:${anna.id}`)}&limit=50`);
   await expect(main(page).getByRole("link", { name: anna.id }).first()).toHaveAttribute("href", `/users/${anna.id}`);
@@ -185,7 +184,8 @@ test("只读: every change greyed with the reason", async ({ page, api }) => {
   await api.use("readOnly");
   for (const [path, names] of [
     [`/users/${ben.id}`, ["停用账号", "删除账号…"]],
-    ["/requests", ["批准", "拒绝…"]],
+    ["/products", ["新增产品", "编辑"]],
+    ["/orders", ["核对付款", "重试交付"]],
     ["/announcements", ["写公告…", "改…", "删除"]],
     ["/tenants/aB3xQ9", ["分给用户…"]],
     ["/system", ["打开注册", "修改邮件…", "修改 Google 登录…"]],

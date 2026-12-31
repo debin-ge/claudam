@@ -29,7 +29,7 @@ export function ForEnvironment({
   children,
 }: {
   page: keyof typeof texts;
-  environments: Pick<Environment, "id" | "deliveredAt">[];
+  environments: Pick<Environment, "id" | "deliveredAt" | "term">[];
   /** A request waits for approval. */
   pending: boolean;
   requested: string | null;
@@ -62,7 +62,13 @@ export function ForEnvironment({
           )
         }
       />
-      {env !== undefined && env.deliveredAt !== null ? (
+      {env?.term && !["Active", "PendingDelivery"].includes(env.term.state) ? (
+        <Say icon={HourglassIcon} title="环境已暂停" text="请在环境详情中查看期限和续费状态。">
+          <Link to={"/environments/" + env.id} className={buttonVariants()}>
+            查看环境
+          </Link>
+        </Say>
+      ) : env !== undefined && env.deliveredAt !== null ? (
         <>
           <Link to={`/environments/${env.id}`} className="flex w-fit items-center gap-2 text-sm text-muted-foreground underline-offset-4 hover:underline">
             <SquareTerminalIcon className="size-4" />
@@ -89,15 +95,15 @@ export function ForEnvironment({
           </div>
         </Say>
       ) : pending ? (
-        <Say icon={HourglassIcon} title="还没有环境" text="你的申请在等批准。环境开通以后才能用这一页。">
+        <Say icon={HourglassIcon} title="还没有环境" text="你的订单正在处理。环境开通以后才能用这一页。">
           <Link to="/environments" className={buttonVariants({ variant: "outline" })}>
             看进度
           </Link>
         </Say>
       ) : (
         <Say icon={SquareTerminalIcon} title="还没有环境" text="环境开通以后才能用这一页。">
-          <Link to="/environments/apply" className={buttonVariants({ variant: "outline" })}>
-            申请环境
+          <Link to="/products" className={buttonVariants({ variant: "outline" })}>
+            选购环境
           </Link>
         </Say>
       )}

@@ -1,5 +1,7 @@
 # 13 用户端与 Meridian 的接入
 
+> 2026-12-30 · [购买与续费](14-commerce.md)更新　服务期限独立于 Claude 订阅。组过期立即停止新请求，续费后仍尊重管理员冻结、注销密钥和接管时的限制。
+
 **状态（2026-12-30）**　[方案 C](proposals/meridian-origin-auth.md) 已上线，新建工作 VM 使用受管安装项时启用实例认证。平台仍在入口核对用户密钥，每个 Meridian 最多 10 把（08 第 1.24、8.16 条）。真机交付和升级记录见 [07 第 2.44 节](07-facts-and-environment.md#meridian-delivery)。
 
 | 要查的 | 在哪 |

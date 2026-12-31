@@ -6,8 +6,13 @@ import { ApiError } from "../api/client";
 import type { Result } from "../components/dialogs";
 
 const reasons: Record<string, string> = {
+  TermSuspended: "环境已暂停，请到我的环境查看服务期限。",
+  PaymentsDisabled: "付款暂不可用，稍后再试。",
   AccountDisabled: "这个账号停用了。有疑问请联系我们。",
-  AlreadyDecided: "这份申请已经处理过了，刷新页面看结果。",
+  ProductChanged: "产品已更新，请返回产品页重新确认价格和时长。",
+  KeyReused: "这次下单的内容已改变，请重新确认。",
+  CannotRenew: "暂时无法续费，请查看环境期限和未完成订单。",
+  CheckoutClosed: "这笔订单已经不能支付，请重新查看订单。",
   IdentityInUse: "这个 Google 账号已经绑给别的账号，或者你的账号已经绑了另一个。",
   KeyLimitReached: "密钥已经有 10 把，删掉不用的才能再建。",
   LastLoginMethod: "先设一个密码再解绑，不然就没法登录了。",
@@ -15,17 +20,18 @@ const reasons: Record<string, string> = {
   NoStoredKey: "我们这边没有存着的私钥。",
   NotAvailable: "现在做不了，过一会儿再试。",
   OriginMismatch: "页面打开的地址不对。关掉这一页，重新打开网站再试。",
-  OwnsTenants: "名下还有环境或者等批准的申请，处理完才能注销。",
+  OwnsTenants: "名下还有环境或者未完成的订单，处理完才能注销。",
   ReauthRequired: "没有确认是你本人，什么都没改。",
   RegistrationClosed: "现在不接受新注册。",
-  RequestPending: "已经有一份申请在等批准。",
-  TenantLimitReached: "名下的环境已经到上限，不能再申请。",
+  SoldOut: "环境暂时售罄，请稍后再试。",
+  TenantLimitReached: "名下的环境已经到上限，不能再购买。",
   TermsNotAccepted: "条款更新了，要先同意新的一版。",
   ViewOnly: "这个现在还不能自己操作，请联系我们。",
   WrongCredential: "密码或验证码不对。",
 };
 
 const fields: Record<string, string> = {
+  kind: "请选择新购或续费。",
   code: "验证码不对，或者已经过期。",
   email: "邮箱写得不对，检查一下。",
   name: "名称要 1 到 48 个字符。",

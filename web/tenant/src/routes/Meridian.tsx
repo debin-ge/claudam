@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useSearchParams } from "react-router";
 import { change } from "../api/client";
-import { keys, useApiKeys, useOverview, useSubscriptions, type KeysOfMeridian } from "../api/queries";
+import { keys, useApiKeys, useOrders, outstanding, useOverview, useSubscriptions, type KeysOfMeridian } from "../api/queries";
 import type { ApiKeyValue } from "../api/types";
 import { Failed, Loaded, Loading } from "../components/loaded";
 import { explain, type Words } from "../lib/errors";
@@ -20,6 +20,7 @@ const visit: { env: string | null } = { env: null };
 function About({ page, crumb, children }: { page: "subscriptions" | "apiKeys"; crumb: string; children: (env: string) => ReactNode }) {
   const { me } = useUser();
   const overview = useOverview(me.id);
+  const pending = useOrders(me.id).data?.items.some(outstanding) ?? false;
   const [params, setParams] = useSearchParams();
   const requested = params.get("env");
   useEffect(() => {
@@ -28,11 +29,11 @@ function About({ page, crumb, children }: { page: "subscriptions" | "apiKeys"; c
   return (
     <Page crumbs={[crumb]}>
       <Loaded query={overview}>
-        {({ environments, requests }) => {
+        {({ environments }) => {
           const last = environments.find((e) => e.id === visit.env) ?? environments[0];
           if (requested === null && last !== undefined) return <Navigate to={{ search: `?env=${last.id}` }} replace />;
           return (
-            <ForEnvironment page={page} environments={environments} pending={requests.some((r) => r.state === "Pending")} requested={requested} onSelect={(env) => setParams({ env })}>
+            <ForEnvironment page={page} environments={environments} pending={pending} requested={requested} onSelect={(env) => setParams({ env })}>
               {children}
             </ForEnvironment>
           );
@@ -81,14 +82,18 @@ function OneApiKeys({ env }: { env: string }) {
   async function run(op: KeyOperation): Promise<KeyAnswer> {
     const path = `/environments/${env}/api-keys`;
     // The list says at once what the answer says; the next reading confirms it.
-    const show = (next: (old: KeysOfMeridian["apiKeys"]) => KeysOfMeridian["apiKeys"]) => queries.setQueryData<KeysOfMeridian>(at, (old) => old && { ...old, apiKeys: next(old.apiKeys) });
+    const show = (next: (old: KeysOfMeridian["apiKeys"]) => KeysOfMeridian["apiKeys"]) =>
+      queries.setQueryData<KeysOfMeridian>(at, (old) => old && { ...old, apiKeys: next(old.apiKeys) });
     try {
       if (op.kind === "delete") {
         await change("DELETE", `${path}/${op.key.id}`);
         show((old) => old.filter((k) => k.id !== op.key.id));
         return { kind: "deleted" };
       }
-      const { key, value } = op.kind === "create" ? await change<ApiKeyValue>("POST", path, { name: op.name }) : await change<ApiKeyValue>("POST", `${path}/${op.key.id}/${op.kind}`);
+      const { key, value } =
+        op.kind === "create"
+          ? await change<ApiKeyValue>("POST", path, { name: op.name })
+          : await change<ApiKeyValue>("POST", `${path}/${op.key.id}/${op.kind}`);
       show((old) => (op.kind === "create" ? [key, ...old] : old.map((k) => (k.id === key.id ? key : k))));
       return { kind: "value", name: key.name, value };
     } catch (err) {

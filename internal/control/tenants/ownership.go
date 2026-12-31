@@ -95,6 +95,18 @@ func (s *Service) SetOwner(ctx context.Context, id string, user *string) (pendin
 		if user != nil && u.DisabledAt != nil {
 			return UserDisabled(u.ID)
 		}
+		term, err := pg.ReadTerm(ctx, tx, id, s.now())
+		if err != nil {
+			return err
+		}
+		if term != nil && term.State != "Ended" {
+			return resources.Errf(resources.CodeConflict, "a paid term belongs to this account")
+		}
+		if user != nil {
+			if err := pg.CheckReservations(ctx, tx, u.ID, u.TenantLimit, 1); err != nil {
+				return err
+			}
+		}
 		if t.Ownership == Unassigned {
 			return Assign(ctx, tx, &t, user)
 		}

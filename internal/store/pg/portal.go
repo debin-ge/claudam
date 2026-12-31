@@ -28,8 +28,6 @@ func (db *DB) PortalState(ctx context.Context) (PortalState, error) {
 
 // Kinds of notifications (mail_outbox.kind, 12 §4).
 const (
-	NoticeApproved     = "RequestApproved"
-	NoticeRejected     = "RequestRejected"
 	NoticeDelivered    = "EnvironmentReady"
 	NoticeAnnouncement = "Announcement"
 )
@@ -38,8 +36,10 @@ const (
 // kind. An announcement is named, not copied: its text is read when the
 // mail goes out.
 type NoticeData struct {
-	Environment  string `json:"environment,omitempty"`
-	Reason       string `json:"reason,omitempty"`
+	Order       string `json:"order,omitempty"`
+	Version     int64  `json:"version,omitempty"`
+	Environment string `json:"environment,omitempty"`
+
 	Announcement string `json:"announcement,omitempty"`
 }
 

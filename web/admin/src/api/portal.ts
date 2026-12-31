@@ -9,8 +9,9 @@ import { usePaged } from "./secondbatch";
 
 export type PortalUser = components["schemas"]["PortalUser"];
 export type PortalUserRef = NonNullable<components["schemas"]["PortalUserRef"]>;
-export type EnvironmentRequest = components["schemas"]["EnvironmentRequest"];
-export type RequestState = NonNullable<EnvironmentRequest["state"]>;
+export type Product = components["schemas"]["Product"];
+export type Order = components["schemas"]["Order"];
+export type PaymentStatus = components["schemas"]["PaymentStatus"];
 export type TenantOwnership = components["schemas"]["TenantOwnership"];
 export type OwnershipCleanup = NonNullable<components["schemas"]["OwnershipCleanup"]>;
 export type Announcement = components["schemas"]["Announcement"];
@@ -74,23 +75,11 @@ export const patchUser = (id: string, body: { disabled?: boolean; tenantLimit?: 
 /** The API wants the id as confirm; the page has the address typed (11 §6). */
 export const deleteUser = (id: string) => request<{ deleted?: boolean }>("DELETE", `/api/v1/users/${e(id)}?confirm=${e(id)}`);
 
-// ---------- requests ----------
-
-export interface RequestFilter {
-  state?: string;
-  user?: string;
-}
-
-export function useEnvironmentRequests(filter: RequestFilter) {
-  return usePaged<EnvironmentRequest>(["environment-requests", filter], "/api/v1/environment-requests", { ...filter });
-}
-
-export const approveRequest = (id: string) =>
-  request<{ tenant?: { id?: string; phase?: string } }>("POST", `/api/v1/environment-requests/${e(id)}/approve`, { body: {} });
-
-export const rejectRequest = (id: string, reason: string) =>
-  request<EnvironmentRequest>("POST", `/api/v1/environment-requests/${e(id)}/reject`, { body: reason ? { reason } : {} });
-
+export const useProducts = () =>
+  useQuery({ queryKey: ["products"], queryFn: ({ signal }) => request<{ items: Product[] }>("GET", "/api/v1/products", { signal }), ...polled });
+export const usePayments = () =>
+  useQuery({ queryKey: ["payments"], queryFn: ({ signal }) => request<PaymentStatus>("GET", "/api/v1/payments/status", { signal }), ...polled });
+export const useOrders = (filter: Record<string, string>) => usePaged<Order>(["orders", filter], "/api/v1/orders", filter);
 // ---------- the owner of a tenant ----------
 
 /** null for nobody. 200: theirs now; 202: handed over, once the work VM was made anew. */

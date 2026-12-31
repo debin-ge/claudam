@@ -5,6 +5,7 @@ package api
 
 import (
 	"bytes"
+	"claudam/internal/control/commerce"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -42,10 +43,11 @@ const MaxBody = 8 << 20
 
 // Server is the public API.
 type Server struct {
-	DB     *pg.DB
-	Keys   *keys.Dir
-	Sync   *ccsync.Syncer
-	Enroll *enroll.Enroller
+	Commerce *commerce.Service
+	DB       *pg.DB
+	Keys     *keys.Dir
+	Sync     *ccsync.Syncer
+	Enroll   *enroll.Enroller
 	// Firewall runs firewall transactions (03 §3.3).
 	Firewall *fwconfirm.Confirmer
 	// Sched, Tenants and Status run the tenant lifecycle (M5).
@@ -163,6 +165,14 @@ func New(s *Server) *Server {
 	s.routesTakeover()
 	s.routesPortalAdmin()
 	s.routesPortalUsers()
+	if s.Commerce == nil {
+		s.Commerce = &commerce.Service{DB: s.DB, Sched: s.Sched, Tenants: s.Tenants, Now: s.Now}
+	}
+	s.Commerce.ReadOnly = s.ReadOnly
+	if s.Commerce.Log == nil {
+		s.Commerce.Log = s.Log
+	}
+	s.routesCommerce()
 	for _, r := range extraRoutes {
 		r(s)
 	}

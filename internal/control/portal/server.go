@@ -49,11 +49,15 @@ const (
 // TermsVersion is the version of the terms and the privacy policy a user
 // agrees to (12 §8.2). web/tenant has the same constant next to the text;
 // a test compares the two.
-const TermsVersion = "draft-2026-12-28"
+const TermsVersion = "draft-2026-12-30"
 
 // Server is the portal's API.
 type Server struct {
-	DB *pg.DB
+	Store Store
+	// TestCheckout is injected only by the isolated payment simulator.
+	TestCheckout   func(context.Context, string, string, string) error
+	checkoutLimits *windows
+	DB             *pg.DB
 	// Origin is CLAUDAM_USER_ORIGIN, checked by ParseOrigin. The Host
 	// name, the Origin check, links in mails and Google's callback address
 	// all come from it, never from a request.
@@ -195,7 +199,8 @@ func New(s *Server) (*Server, error) {
 	s.routesSession()
 	s.routesRegister()
 	s.routesGoogle()
-	s.routesRequests()
+	s.routesInformation()
+	s.initCheckouts()
 	s.routesEnvironments()
 	return s, nil
 }
@@ -260,6 +265,7 @@ func (c *call) ctx() context.Context { return c.r.Context() }
 // route is one row of the portal's route table, with what the checks of 03
 // §4.12 need to know about it.
 type route struct {
+	webhook bool
 	pattern string
 	run     func(c *call) error
 	// public: no login wanted.
@@ -303,7 +309,7 @@ func (s *Server) handle(rt route) {
 }
 
 func (s *Server) serve(c *call, rt route) error {
-	if rt.mutating() {
+	if rt.mutating() && !rt.webhook {
 		if o := c.r.Header.Values("Origin"); len(o) != 1 || o[0] != s.Origin {
 			// Not a user's doing: nothing to audit.
 			c.audited = true
@@ -331,6 +337,15 @@ func (s *Server) serve(c *call, rt route) error {
 			return err
 		}
 		c.env = id
+		if c.r.Method != "DELETE" && rt.pattern != "GET "+Prefix+"/environments/{id}" && rt.pattern != "GET "+Prefix+"/environments/{id}/api-keys" {
+			term, err := pg.ReadTerm(c.ctx(), s.DB.Pool, id, s.Now())
+			if err != nil {
+				return err
+			}
+			if term.Paused() {
+				return conflict("TermSuspended", "service suspended")
+			}
+		}
 		c.target("Tenant", id)
 	}
 	if rt.closed {

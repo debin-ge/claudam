@@ -98,7 +98,7 @@ func DistrustEntrances(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM meridian_keys`); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, pg.HoldServicePorts)
+	_, err := tx.Exec(ctx, pg.HoldServicePorts+"\n"+pg.HoldCommerce)
 	return err
 }
 

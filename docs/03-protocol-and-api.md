@@ -1,5 +1,7 @@
 # 03 协议与接口规格
 
+> 2026-12-30 · [购买与续费](14-commerce.md)更新　用户和管理两侧已切换为产品和订单 API。申请和审批路径已退役。具体字段见两份 OpenAPI。
+
 日期：2026-12-09（北京时间）
 配套：《01-architecture.md》v0.4 第 7、8.4 节；资源和对象的结构见《02-resources.md》。
 本文分两部分：控制面与 agent 之间的接口（第 1 到 3 节），claudam-control 对你的接口（第 4 节）。实现时各出一份 OpenAPI 文件（`api/agent/openapi.yaml`、`api/public/openapi.yaml`），以本文为准。
@@ -488,7 +490,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 | `CLAUDAM_ALLOWED_HOSTS` | 每项去掉首尾的空白（第 5 节）；现在 `a, b` 里的 ` b` 永远匹配不上 |
 | `GET /api/v1/meta` | 新加。02 里的几张表，从 `internal/resources` 给出，界面不另抄一份：`{resources: {<种类>: {phases, conditions: [{type, class, reasons}], blockedReasons}}, genericStepReasons, events: {<代码>: <级别>}, proxyStates}`。四种资源各一项；`phases` 是这种资源 `status.phase` 的全部阶段（02 第 7 节、01 第 4.3 节）；`Tenant`、`HostConfig` 另给 `controlPhases`：组列表、宿主机列表里的 `phase` 是控制面的阶段（组的 `Requested` 到 `Purged`，第 4.6 节；宿主机的 `Registered`、`Enrolling`、`EnrollFailed` 加上 `HostConfig` 的阶段，第 4.3 节），和 `status.phase` 不是同一套；`conditions` 按 02 第 7 节的顺序，`class` 标明是步骤条件还是健康条件。只读，内容随程序版本固定 |
 | `GET /api/v1/status` | `attention` 加上阶段为 `Unschedulable` 的组，和组列表一致；另给 `attentionTotal`（`attention` 按组号列，最多 100 组）。`hosts` 每一项加 `tenants`（这台宿主机上没清除的组数）、`capacity: {slotsFree, tenantsFit}`、`writeBlocked`（第 4.1 节「只读模式」那一行的原因，没有时为空）、`proxySwap: {suspended, failStreak}`。`backup` 加 `lastOkAt`：最近一次成功的备份的时间（`lastAt` 照旧是最近一次，含失败的）。`backup` 里的时间一律是 UTC |
-| `GET /api/v1/status/brief` | 新加。状态栏用的轻接口，每 15 秒取一次：`{controller: {id, epoch, epochLabel, readOnly, version}, backup: {lastOkAt}}`。M14 加 `portal: {enabled, pendingRequests}`，侧边栏的待批数用它 |
+| `GET /api/v1/status/brief` | 新加。状态栏用的轻接口，每 15 秒取一次：`{controller: {id, epoch, epochLabel, readOnly, version}, backup: {lastOkAt}}`。M14 加 `portal: {enabled, outstanding, issues, suspended, ending}`，侧边栏的待批数用它 |
 | `GET /api/v1/hosts`、`GET /api/v1/hosts/{h}` | 加 `writeBlocked`、`proxySwap: {suspended, failStreak}`、`firewallConfirm: {running, attempt}`（第 3.3 节的确认流程在不在跑，只在控制面的内存里，重启后为空）、`agentUpgrade: {running, version}`（第 3.4 节，同样只在内存里）。详情的 `facts` 改为带 `?facts=1` 才向 agent 现取，平时为空：现在每次取详情都要等 agent，最长 10 秒 |
 | `PATCH /api/v1/hosts/{h}/config` | 收 `If-Match: "<generation>"`：和现在的版本号不同时不改，返回 412 `PreconditionFailed`，`details.generation` 是现在的版本号。合并之前比一次，在事务里锁住那一行后再比一次。写法只认带双引号的十进制数，别的返回 400 `SchemaInvalidValue`，`details.field` 为 `If-Match`。还没有 `HostConfig` 时版本号算 0。不带这个头照旧（脚本不受影响）。响应带 `ETag: "<generation>"`，`GET /api/v1/hosts/{h}` 也带，没有 `HostConfig` 时是 `"0"`（08 第 7.21 条） |
 | `GET /api/v1/events` | 加 `order=desc`：按事件的时间从新到旧，时间相同按编号；返回 `{items, nextCursor}`，翻页用 `nextCursor` 作下一页的 `cursor`（不透明的字符串），不用 `after`；这一页不满 `limit` 条时 `nextCursor` 为空。缺省照旧按编号从小到大，返回的样子不变。`order` 不是 `asc`、`desc`，正序带 `cursor`，倒序带 `after`，`cursor` 解不开，都返回 400。另加两个筛选参数，两种顺序都能用：`code`（事件代码）、`since`（RFC 3339，只要事件的时间在这之后的） |
@@ -528,7 +530,7 @@ M9 要给 `status` 加的字段、`attention` 的改动和状态栏用的轻接�
 **要先装（`requires`）**（2026-12-27 加，08 第 5.23 条）。一项的脚本要用到别的安装项装的东西时，写上它们的名字，如 `meridian` 写 `["nodejs"]`。
 
 - 存的时候核：名字合规、不重复、至多 15 个、不是它自己、都是现有的安装项（不存在的列在 `details.unknown`）、都排在它前面（排在后面的列在 `details.behind`：先调次序再存）。不对的 400 `SchemaInvalidValue`，`details.field` 为 `requires`。要先装的总在前面，所以绕不回自己，不另外查。`requires` 自己的次序没有含义，存的时候按给的存。
-- 排次序和用的时候核：排次序（`PUT /api/v1/software`）、`PATCH` 一组的 `software`、开通、重装、批准申请，列表里每一项「要先装」的都要在列表里、排在它前面。不对的 400 `SchemaInvalidValue`，`details.field` 为 `software`（排次序时为 `order`），`details.item` 是哪一项，`details.requires` 列出它缺的或者排在它后面的。控制面不补、不改次序。
+- 排次序和用的时候核：排次序（`PUT /api/v1/software`）、`PATCH` 一组的 `software`、开通、重装、付款开组，列表里每一项「要先装」的都要在列表里、排在它前面。不对的 400 `SchemaInvalidValue`，`details.field` 为 `software`（排次序时为 `order`），`details.item` 是哪一项，`details.requires` 列出它缺的或者排在它后面的。控制面不补、不改次序。
 - 改 `requires` 不影响已经有声明的组：它不在声明里，不动任何组，那一组下次改安装项时才按新的核。
 
 **次序和合计**（2026-12-28 加，08 第 5.24 条）。每一组都装全部安装项，所以次序和上限管的是整张表：
@@ -643,8 +645,8 @@ M14（08 第 8.13 条，《12-user-portal.md》）。下面的都有了；开关
 | `POST …/reauth/code`、`POST …/reauth` | 发验证码，202，只给没有密码的账号，有密码的和没配置 SMTP 时 409（`NotAvailable`）；`{password}` 或 `{code}`，只给一样，对了从现在起 10 分钟有效 |
 | `PUT …/me/password`、`DELETE …/me/google`、`PUT …/me/terms` | 设或改密码（`{password}`，200 返回和 `GET …/me` 一样的）、解绑 Google（200，返回同上；没绑过 404）（都要重新验证）；同意新版条款 |
 | `GET …/software` | 会装好的安装项，按安装的次序：`{items:[{name, description}]}`。只给看，不能选（08 第 5.24 条） |
-| `GET …/requests`、`POST …/requests`、`DELETE …/requests/{id}` | 自己的申请，新的在前，最近 50 条；提交 `{purpose}`，201 返回申请；撤回，204，不是待批的 409（`AlreadyDecided`）。用途 1 到 500 个字符，除了换行和制表不许有控制字符 |
-| `GET …/environments`、`GET …/environments/{id}` | 自己的组。环境对象字段见下表。申请、准备、已交付、删除中的可用信息分别显示 |
+| `GET …/products`、`POST …/orders`、`GET …/orders`、`GET …/orders/{id}` | 公开目录、幂等购买和本人订单。可继续付款、撤单或回查，详见[用户 OpenAPI](../api/user/openapi.yaml) |
+| `GET …/environments`、`GET …/environments/{id}` | 自己的组。环境对象字段见下表。排队、准备、已交付、删除中的可用信息分别显示 |
 | `GET …/environments/{id}/meridian` | `{state, baseUrl, maxKeys}`，见下文。没有标记过端口也返回 |
 | `GET …/environments/{id}/subscriptions` | `{observedAt, items}`，见下文。没有能用的入口，或者连不上、读不成，都是 503 `Unavailable`（`MeridianUnavailable`）；确认没有订阅才返回空列表 |
 | `GET …/environments/{id}/api-keys` | `{items}`，新的在前，不含内容 |
@@ -675,7 +677,7 @@ M14（08 第 8.13 条，《12-user-portal.md》）。下面的都有了；开关
 | 对象 | 字段 |
 |---|---|
 | 登录中的设备 | `{id, client, address, lastUsedAt, current}`。`client` 由控制面从 `User-Agent` 归成「浏览器 · 系统」，认不出的写「未知设备」 |
-| 申请 | `{id, state, purpose, software, createdAt, decidedAt?, reason?, environmentId?}`。批准后给 `environmentId` |
+| 订单 | 产品快照、付款状态、交付进度、本人环境编号、服务起止。环境另有可选 `term` 字段 |
 | 公告 | `{id, title, body, publishedAt}`。`publishedAt` 是开始时间；没到开始时间、过了结束时间的不给 |
 | 操作记录 | `{id, at, text, address}`。`text` 由控制面从审计的接口和结果换成固定的一句话，不带请求摘要；没有对应句子的不给，没做成的也不给，只有验证身份时填错的例外（可能是别人在试）。`id` 不是审计的编号：那是全平台连着数的，会让人看出别处有多忙 |
 
@@ -698,9 +700,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 | `GET /api/v1/users?state=&q=&before=&limit=`、`GET /api/v1/users/{id}` | 用户，新的在前：`{id, email, hasPassword, googleLinked, disabledAt, tenantLimit, tenants:[{id, phase, ownershipState}], createdAt, lastLoginAt}`。`state` 是 `Active` 或 `Disabled`；`q` 是邮箱的一段，或完整的标识；`before` 是上一页最后一个的标识。`tenants` 是归在他名下、没删掉的，交接中的也列 |
 | `PATCH /api/v1/users/{id}` | `{disabled?, tenantLimit?}`。停用在同一个事务里作废全部会话和他名下各组的 Meridian 密钥，这些组的 Meridian 入口停着。恢复账号不恢复旧密钥。组数上限 0 到 20 |
 | `DELETE /api/v1/users/{id}?confirm=<用户标识>` | 删除账号，规则同用户自己注销 |
-| `GET /api/v1/environment-requests?state=&user=&before=&limit=` | 申请，新的在前：`{id, user:{id, email}|null, purpose, software, state, reason, tenant, createdAt, decidedAt, decidedBy}`。注销了的用户，`user` 是 `null`，用途和理由是空的 |
-| `POST /api/v1/environment-requests/{id}/approve` | `{}`。建组、写归属、改申请在一个事务里，返回 `{tenant:{id, phase}}`。已经批准过的返回同一组；首次批准复核停用（409 `UserDisabled`）和配额（409 `TenantLimitReached`），装什么和开通一样，是全部安装项；拒绝、撤回过的 409（`AlreadyDecided`） |
-| `POST /api/v1/environment-requests/{id}/reject` | `{reason?}`，给用户看，最多 500 个字符 |
+| `/api/v1/products`、`/api/v1/orders`、`/api/v1/payments` | 产品维护、查单和异常处理、付款设置。详见[管理 OpenAPI](../api/public/openapi.yaml) |
 | `PUT /api/v1/tenants/{id}/owner` | `{user: <用户标识>或 null}`。手动指派不受组数上限限制，不能给停用用户。相同归属幂等。现在没有归属的直接生效，200。跨用户转交或解除进入交接，202；重复提交相同目标返回进度，换目标 409 `OwnershipPending`；完成后再提交是 200。交接中只能把目标改成 `null`。`user` 必须给，不给的 400。返回 `{owner, ownership}`，同组详情。待删除、正在删除、已清除的组 409。这一组的内容怎么处理见 05 第 2.8 节 |
 | 组的 Meridian 入口 | 在第 4.6 节：`PUT …/services` 里标记，`PUT …/meridian/frozen` 停掉和恢复，`services.meridianKeys` 看有几把。没有管理员创建、查看、删除用户密钥的接口 |
 | `GET`、`PUT`、`DELETE /api/v1/system/mail`；`POST /api/v1/system/mail/test` | SMTP 的配置：`{host, port, security, username, password, from, fromName?}`。密码只写不读，返回里是 `passwordSet`；没配置时 `GET` 返回 `null`。修改时不给密码就沿用；换了服务器（`host`）或用户名必须重给密码，否则 400 `SchemaMissingField`。`DELETE` 要 `?confirm=mail`。测试：同样的正文加 `to`，发一封到这个地址，不保存配置，返回 `{result, code?}` |
@@ -710,7 +710,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 
 **邮件的结果**：测试的 `result` 和 `CP_MAIL_FAILED` 的 `details.class` 取同一组值：`ok`（只有测试有）、`Unreachable`（连不上）、`Timeout`（30 秒内没做完）、`TLSFailed`（证书不对或握手失败）、`NoStartTLS`（服务器不给 `STARTTLS`）、`AuthFailed`（不认用户名和密码，或没有能用的认证方式）、`Refused`（服务器拒收发件人、收件人或正文）、`ProtocolError`（回的不是 SMTP，或中途断开）。事件另有 `Internal`（控制面自己的问题，例如解不开存着的密码，原因在日志里）。`code` 是服务器回的三位数字，没有就不给。服务器回的文字不给，也不记
 
-另外：`GET /api/v1/status` 和 `status/brief` 加 `portal: {enabled, pendingRequests}`；组列表和详情加 `owner: {id, email}|null`，列表可按 `owner` 筛。组详情还给 `ownership: {state, version, startedAt, nextOwner: {id, email}|null, cleanup: {ssh, services, data}|null}`（05 第 2.8 节）。`cleanup` 只在交接中有，三项各是 `Done` 或 `Pending`。管理端路由权限见 11 第 6 节。
+另外：`GET /api/v1/status` 和 `status/brief` 加 `portal: {enabled, outstanding, issues, suspended, ending}`；组列表和详情加 `owner: {id, email}|null`，列表可按 `owner` 筛。组详情还给 `ownership: {state, version, startedAt, nextOwner: {id, email}|null, cleanup: {ssh, services, data}|null}`（05 第 2.8 节）。`cleanup` 只在交接中有，三项各是 `Done` 或 `Pending`。管理端路由权限见 11 第 6 节。
 
 ### 4.14 控制面读 Meridian
 
@@ -952,7 +952,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 
 2026-12-27：安装项加「要先装」（`requires`，08 第 5.23 条）：第 4.10 节的读写、校验和删除时的 409，第 3.2、4.6、4.12、4.13 节里收列表的地方跟着核。第一次开通停在 `meridian` 前面没装 `nodejs`（07 第 2.41 节）之后加的。
 
-2026-12-28：安装项改为每一组全部装，次序在控制面排（08 第 5.24 条）：第 4.10 节加排次序的 `PUT /api/v1/software` 和合计的检查，去掉 `details.cycle`、加 `details.behind`；第 4.6 节开通和重装去掉 `software`，`PATCH` 的留作补救；第 4.12 节用户提交申请、第 4.13 节批准申请去掉 `software`；第 3.2 节跟着改。
+2026-12-28：安装项改为每一组全部装，次序在控制面排（08 第 5.24 条）：第 4.10 节加排次序的 `PUT /api/v1/software` 和合计的检查，去掉 `details.cycle`、加 `details.behind`；第 4.6 节开通和重装去掉 `software`，`PATCH` 的留作补救；第 4.12 节用户提交申请、第 4.13 节付款开组去掉 `software`；第 3.2 节跟着改。
 
 2026-12-28：安装项要端口时自动挑、自动开（08 第 5.25 条）：第 3.2 节、`reset-work`、第 4.10 节的 `PUT`。用户端的接口里，安装项和端口备注的文字把 Meridian 换成「AI服务」（08 第 1.29 条）。
 

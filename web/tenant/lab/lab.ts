@@ -34,6 +34,8 @@ export const lab = {
   mail: async (to: string, about: string) => (await ask<{ text: string }>("/mail", { to, about })).text,
   /** The requests the control plane got since the last time. */
   seen: () => ask<Seen[]>("/seen"),
+  expire: (id: string) => ask("/expire", { id }),
+  resume: (id: string) => ask("/resume", { id }),
   deliver: (id: string) => ask("/deliver", { id }),
   /** What the entrance to a tenant's Meridian says to a key: 200, 401 or, closed, 404. */
   entrance: (id: string, port: string, key: string) => ask<number>("/entrance", { id, port, key }),
@@ -68,5 +70,5 @@ export async function register(page: Page, email: string) {
   await expect(page).toHaveURL(`${PORTAL}/register/complete`);
   await page.getByLabel("密码").fill(await thePassword());
   await page.getByRole("button", { name: "建账号并登录" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
 }

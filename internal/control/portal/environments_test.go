@@ -171,7 +171,7 @@ func TestEnvironmentAnswers(t *testing.T) {
 			t.Errorf("alone %v, in the list %v", one, item)
 		}
 		for name := range all {
-			if _, ok := item[name]; !ok && (name != "deleteAfter" || i == 1) {
+			if _, ok := item[name]; !ok && name != "term" && (name != "deleteAfter" || i == 1) {
 				t.Errorf("%s is not in the answer about %s", name, item["id"])
 			}
 		}
@@ -421,6 +421,7 @@ func TestAPIKeyRoutes(t *testing.T) {
 // noSentence are the open routes that change something and are not on the
 // activity page, each for a reason.
 var noSentence = map[string]string{
+	"POST /webhooks/stripe": "server notification",
 	"POST /registrations":   "nobody is logged in; the mail says it",
 	"POST /password-resets": "nobody is logged in; the mail says it",
 	"POST /google/start":    "only the way to Google",
@@ -481,13 +482,10 @@ func TestActivity(t *testing.T) {
 	f := x.withEnvironments(blank("mine01"))
 	b, second := x.browser().logIn(alice, password), x.browser().logIn(alice, password)
 	x.browser().do("POST", "/session", map[string]any{"email": alice, "password": "wrong wrong wrong"}).want(401, "Unauthorized", "")
-	x.browser().logIn("bob"+"@example.com", password).ask("bob's own words")
+	x.browser().logIn("bob"+"@example.com", password)
 
 	b.do("POST", "/reauth", map[string]any{"password": "wrong wrong wrong"}).want(401, "Unauthorized", "WrongCredential")
 	b.do("POST", "/reauth", map[string]any{"password": password}).want(200, "", "")
-	r := b.ask("words for the operator").want(201, "", "").object()["id"].(string)
-	b.ask("again").want(409, "Conflict", "RequestPending")
-	b.do("DELETE", "/requests/"+r, nil).want(204, "", "")
 	env := "/environments/mine01"
 	b.do("PUT", env+"/access-key", map[string]any{"publicKey": "k"}).want(200, "", "")
 	b.do("POST", env+"/actions/generate-access-key", nil).want(200, "", "")
@@ -502,7 +500,7 @@ func TestActivity(t *testing.T) {
 	b.do("PUT", "/me/password", map[string]any{"password": newPassword}).want(200, "", "")
 
 	want := []string{"改密码", "退出登录", "撤销登录密钥", "删掉平台存着的登录私钥", "看登录私钥", "重新生成登录密钥", "换成自己的登录公钥",
-		"撤回申请", "提交申请", "确认身份时填错了", "登录", "登录"}
+		"确认身份时填错了", "登录", "登录"}
 	if got := b.texts(); !slices.Equal(got, want) {
 		t.Fatalf("the page says\n%q, want\n%q", got, want)
 	}
@@ -533,13 +531,13 @@ func TestActivity(t *testing.T) {
 	// between them.
 	for range 120 {
 		x.exec(`INSERT INTO audit_log (method, path, result_status, actor, source, request_summary) VALUES ('POST', $1, 409, $2, '198.51.100.9', $3::jsonb)`,
-			Prefix+"/requests", Actor(u.ID), string(summaryOf("refused")))
+			Prefix+"/orders", Actor(u.ID), string(summaryOf("refused")))
 		x.exec(`INSERT INTO audit_log (method, path, result_status, actor, source, request_summary) VALUES ('POST', $1, 409, $2, '198.51.100.9', $3::jsonb)`,
-			Prefix+"/requests", Actor(u.ID), string(summaryOf("invalid")))
+			Prefix+"/orders", Actor(u.ID), string(summaryOf("invalid")))
 		x.exec(`INSERT INTO audit_log (method, path, result_status, actor, source, request_summary) VALUES ('POST', $1, 201, $2, '198.51.100.9', $3::jsonb)`,
-			Prefix+"/requests", Actor(u.ID), string(summaryOf("submitted")))
+			Prefix+"/orders", Actor(u.ID), string(summaryOf("ordered")))
 	}
-	if got := b.texts(); len(got) != activityShown || slices.ContainsFunc(got, func(s string) bool { return s != "提交申请" }) {
+	if got := b.texts(); len(got) != activityShown || slices.ContainsFunc(got, func(s string) bool { return s != "提交订单" }) {
 		t.Fatalf("%d entries: %q", len(got), got)
 	}
 }

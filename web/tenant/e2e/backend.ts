@@ -2,8 +2,8 @@
 // no control plane. Every test also checks that the pages asked nothing of
 // another address and broke no rule of the content security policy.
 import { test as base, expect, type Page } from "@playwright/test";
-import type { Activity, Announcement, ApiKey, Environment, EnvironmentRequest, Me, Meridian, Options, Session, SoftwareItem, Subscription } from "../src/api/types";
-import { activity, announcements, apiKeys, environment, maxPlan, me, meridian, options, sessions, software } from "../preview/data";
+import type { Activity, Announcement, ApiKey, Environment, Order, Me, Meridian, Options, Session, SoftwareItem, Subscription } from "../src/api/types";
+import { activity, announcements, apiKeys, catalog, environment, maxPlan, me, meridian, options, sessions, software } from "../preview/data";
 
 const PREFIX = "/api/user/v1";
 
@@ -26,7 +26,7 @@ export class Backend {
   options: Options = { ...options };
   /** null: nobody is logged in. */
   me: Me | null = null;
-  requests: EnvironmentRequest[] = [];
+  orders: Order[] = [];
   environments: Environment[] = [];
   sessions: Session[] = sessions;
   announcements: Announcement[] = announcements;
@@ -63,11 +63,12 @@ export class Backend {
     const own = this.answers.get(`${method} ${path}`);
     if (own) return own(body);
     if (method !== "GET") throw new Error(`no answer for ${method} ${path}`);
+    if(path==="/products") return {body:catalog};
     if (path === "/options") return { body: this.options };
     if (path === "/google/pending") return refuse(404, "NotFound");
     if (this.me === null) return refuse(401, "Unauthorized");
     const lists: Record<string, unknown[]> = {
-      "/requests": this.requests,
+      "/orders": this.orders,
       "/environments": this.environments,
       "/sessions": this.sessions,
       "/announcements": this.announcements,

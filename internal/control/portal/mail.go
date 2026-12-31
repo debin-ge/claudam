@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"sync"
 	"time"
 
@@ -294,16 +295,72 @@ func (s *Server) noticeMail(ctx context.Context, n pg.Notice) (mailer.Mail, erro
 	m := mailer.Mail{To: n.Email}
 	home := "\n" + s.Origin + "/\n"
 	switch n.Kind {
-	case pg.NoticeApproved:
-		m.Subject = "环境申请已批准"
-		m.Text = "你的环境申请批准了，编号 " + d.Environment + "，正在准备，好了会再发一封邮件。\n\n进度在这里看：\n" + home
-	case pg.NoticeRejected:
-		m.Subject = "环境申请没有通过"
-		m.Text = "你的环境申请这次没有通过。\n"
-		if d.Reason != "" {
-			m.Text += "\n原因：" + d.Reason + "\n"
+	case "RequestsClosed":
+		m.Subject = "工作环境已改为直接购买"
+		m.Text = "原申请已关闭，不会扣款。登录后可以选择产品购买。" + home
+	case "PaymentReceived":
+		m.Subject = "付款成功"
+		m.Text = "已收到订单 " + d.Order + " 的付款。无需重复支付，请登录查看进度。" + home
+	case "Renewed", "TermSuspended", "RetentionExtended", "RetentionEnding", "DeletionScheduled", "ExpiresSoon", "ExpiresTomorrow":
+		var end, until time.Time
+		var state string
+		var version int64
+		var stopped bool
+		var deletion *time.Time
+		err := s.DB.Pool.QueryRow(ctx, `SELECT d.expires_at,d.retain_until,d.state,d.version,coalesce(d.previous_power='Stopped',false),t.delete_after FROM tenant_terms d JOIN tenants t ON t.id=d.tenant_id
+ WHERE d.tenant_id=$1 AND t.owner_user_id=$2 AND t.owner_version=d.owner_version`, d.Environment, n.UserID).Scan(&end, &until, &state, &version, &stopped, &deletion)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return m, pg.ErrNotFound
 		}
-		m.Text += "\n可以重新提交申请：\n" + home
+		if err != nil {
+			return m, err
+		}
+		if d.Version != 0 && version != d.Version {
+			return m, pg.ErrNotFound
+		}
+		if n.Kind == "DeletionScheduled" {
+			if state != "Ending" || deletion == nil || !s.Now().Before(*deletion) {
+				return m, pg.ErrNotFound
+			}
+			help := "联系我们"
+			if s.Contact != "" {
+				help = "写邮件到 " + s.Contact
+			}
+			m.Subject = "环境即将销毁"
+			m.Text = "环境 " + d.Environment + " 的续费期已过，最早在 " + deletion.UTC().Format(time.RFC3339) + " 开始销毁，之后数据无法找回。现在不能自助续费，想保留请在这之前" + help + "。" + home
+			break
+		}
+		if n.Kind == "TermSuspended" || n.Kind == "RetentionEnding" || n.Kind == "RetentionExtended" {
+			if state != "Suspended" {
+				return m, pg.ErrNotFound
+			}
+			if stopped {
+				// By the operator: there is no deadline and no renewal.
+				if n.Kind != "TermSuspended" {
+					return m, pg.ErrNotFound
+				}
+				m.Subject = "环境已到期，暂时不能续费"
+				m.Text = "环境 " + d.Environment + " 已到期。它此前被管理员停机，处理完之前不能续费，数据会保留。处理完后会再发邮件告诉你续费截止时间，有疑问请联系我们。" + home
+				break
+			}
+			if !s.Now().Before(until) {
+				return m, pg.ErrNotFound
+			}
+			m.Subject = "环境已暂停，请及时续费"
+			if n.Kind == "RetentionExtended" {
+				m.Subject = "续费已恢复，环境保留期已顺延"
+			}
+			m.Text = "环境 " + d.Environment + " 可续费至 " + until.UTC().Format(time.RFC3339) + "，逾期将进入销毁流程。" + home
+		} else {
+			if state != "Active" || !s.Now().Before(end) {
+				return m, pg.ErrNotFound
+			}
+			m.Subject = "工作环境即将到期"
+			if n.Kind == "Renewed" {
+				m.Subject = "续费已生效"
+			}
+			m.Text = "环境 " + d.Environment + " 有效至 " + end.UTC().Format(time.RFC3339) + "。请登录查看或续费。" + home
+		}
 	case pg.NoticeDelivered:
 		m.Subject = "环境准备好了"
 		m.Text = "你的环境 " + d.Environment + " 准备好了，现在可以连接。\n\n登录后照页面上的步骤做：\n" + home

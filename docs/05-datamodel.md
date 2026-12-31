@@ -1,5 +1,7 @@
 # 05 数据模型
 
+> 2026-12-30 · [购买与续费](14-commerce.md)更新　迁移 22 新增产品、订单、支付、事件、退款争议、服务期限、发放记录、提醒去重和运营开关。迁移 23 加 `orders.reason`（回查或交付没成的原因码）和 `commerce_settings.cleanup_off`（自动销毁自己关掉的原因码）。历史申请仅保留用于查询和注销清理。未完成新购占用配额。
+
 日期：2026-12-09（北京时间）
 配套：《01-architecture.md》v0.4、《02-resources.md》、《03-protocol-and-api.md》。
 本文给出两边的表结构。控制面是 PostgreSQL，agent 是 SQLite。类型写的是意图，具体写法以迁移文件为准。

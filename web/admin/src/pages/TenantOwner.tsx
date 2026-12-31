@@ -23,7 +23,7 @@ export function TenantOwner({ t }: { t: TenantDetail }) {
   const gate = useWriteGate();
   const ops = useOps();
   const [to, setTo] = useState<PortalUser | null>(null);
-  const why = gone.includes(t.phase ?? "") ? `这一组是 ${t.phase}，不能再换归属` : undefined;
+  const why = t.term?"付费组不能转交":gone.includes(t.phase ?? "") ? `这一组是 ${t.phase}，不能再换归属` : undefined;
   const open = () => setTo(null);
   const give = async (): Promise<Outcome> => ({ kind: "done", body: <Given a={await putOwner(id, to!.id ?? "")} /> });
   const take = async (): Promise<Outcome> => ({ kind: "done", body: <Given a={await putOwner(id, null)} /> });

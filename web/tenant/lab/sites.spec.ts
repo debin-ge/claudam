@@ -46,7 +46,7 @@ test("a new Google account: the terms, the session, and straight in the next tim
   expect(await cookie(context, PENDING)).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/", domain: "claudam.example" });
   await page.getByRole("checkbox").click();
   await page.getByRole("button", { name: "建账号并登录" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
   let seen = await lab.seen();
   expect(of(seen, "GET", "/google/callback")).toMatchObject([{ cookies: [OAUTH], status: 303 }]);
   expect(of(seen, "GET", "/google/pending").at(-1)).toMatchObject({ cookies: [PENDING], status: 200 });
@@ -58,7 +58,7 @@ test("a new Google account: the terms, the session, and straight in the next tim
   await expect(page).toHaveURL(/\/login$/);
   await page.getByRole("button", { name: /Google/ }).click();
   await viaGoogle(page, who);
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
   await expect(page).toHaveURL(`${PORTAL}/environments`);
   seen = await lab.seen();
   // The session was made by the answer to a redirect from another site; the
@@ -66,7 +66,7 @@ test("a new Google account: the terms, the session, and straight in the next tim
   expect(of(seen, "GET", "/google/callback")).toMatchObject([{ status: 303 }]);
   expect(of(seen, "GET", "/me").at(-1)).toMatchObject({ cookies: [SESSION], status: 200 });
   await page.reload();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
 });
 
 test("somebody logged in links Google; the way back does not show who", async ({ page }) => {
@@ -97,7 +97,7 @@ test("an address that has an account is proved with its password", async ({ page
   await expect(page.getByText("这个邮箱已经有账号")).toBeVisible();
   await page.getByLabel("密码").fill(await thePassword());
   await page.getByRole("button", { name: "绑定 Google 并登录" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
 });
 
 test("an address Google does not vouch for is proved with a code", async ({ page }) => {
@@ -110,7 +110,7 @@ test("an address Google does not vouch for is proved with a code", async ({ page
   await page.getByLabel("验证码").fill(code);
   await page.getByRole("checkbox").click();
   await page.getByRole("button", { name: "建账号并登录" }).click();
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
 });
 
 test("given up at Google", async ({ page }) => {
@@ -134,7 +134,7 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
     for (const [method, path] of [
       ["GET", "/me"],
       ["DELETE", "/session"],
-      ["POST", "/requests"],
+      ["POST", "/orders"],
     ] as const) {
       const body = method === "POST" ? JSON.stringify({ purpose: "x" }) : undefined;
       const headers: Record<string, string> = body ? { "Content-Type": "application/json" } : {};
@@ -145,19 +145,19 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
     }
     return out;
   }, PORTAL);
-  expect(asked).toEqual(["GET /me failed", "DELETE /session failed", "POST /requests failed"]);
+  expect(asked).toEqual(["GET /me failed", "DELETE /session failed", "POST /orders failed"]);
 
   // What needs no question is sent, with the Strict cookie: the same site.
   await other.evaluate(
     (portal) =>
-      fetch(`${portal}/api/user/v1/requests`, { method: "POST", mode: "no-cors", credentials: "include", body: JSON.stringify({ purpose: "x" }) }),
+      fetch(`${portal}/api/user/v1/orders`, { method: "POST", mode: "no-cors", credentials: "include", body: JSON.stringify({ purpose: "x" }) }),
     PORTAL,
   );
   await other.evaluate((portal) => {
     const f = document.createElement("form");
     f.method = "post";
     f.enctype = "text/plain";
-    f.action = `${portal}/api/user/v1/requests`;
+    f.action = `${portal}/api/user/v1/orders`;
     const i = document.createElement("input");
     i.name = '{"purpose":"x","y":"';
     i.value = '"}';
@@ -165,8 +165,8 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
     document.body.append(f);
     f.submit();
   }, PORTAL);
-  await expect(other).toHaveURL(`${PORTAL}/api/user/v1/requests`);
-  const seen = of(await lab.seen(), "POST", "/requests");
+  await expect(other).toHaveURL(`${PORTAL}/api/user/v1/orders`);
+  const seen = of(await lab.seen(), "POST", "/orders");
   expect(seen).toHaveLength(2);
   for (const r of seen) expect(r).toMatchObject({ origin: OTHER, cookies: [SESSION], status: 403 });
 
@@ -187,5 +187,5 @@ test("a page of another name of the domain changes nothing", async ({ page, cont
   expect(await lab.seen()).toEqual([]);
 
   await page.goto("/environments");
-  await expect(page.getByRole("heading", { name: "申请环境" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "我的环境" })).toBeVisible();
 });

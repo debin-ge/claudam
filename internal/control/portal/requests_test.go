@@ -1,9 +1,8 @@
 package portal
 
 import (
-	"slices"
 	"strings"
-	"sync"
+
 	"testing"
 	"time"
 
@@ -11,141 +10,19 @@ import (
 	"claudam/internal/store/pg"
 )
 
-// ask submits a request that is fine.
-func (b *browser) ask(purpose string) *answer {
-	b.x.t.Helper()
-	return b.do("POST", "/requests", map[string]any{"purpose": purpose})
-}
-
-// Asking for an environment, and taking it back (12 §6).
-func TestRequests(t *testing.T) {
+func TestRetiredRequests(t *testing.T) {
 	x := newEnv(t)
-	u, other := x.addUser(alice, password), x.addUser("bob"+"@example.com", password)
-	b, o := x.browser().logIn(alice, password), x.browser().logIn("bob"+"@example.com", password)
-
-	items := b.do("GET", "/software", nil).want(200, "", "").items()
-	if len(items) != 2 || items[0]["name"] != "nodejs" || items[1]["name"] != "AI服务" {
-		t.Fatalf("not in install order: %v", items)
-	}
-	for _, i := range items {
-		if i["description"] == "" || len(i) != 2 {
-			t.Fatalf("%v", i)
-		}
-	}
-
-	for name, c := range map[string]struct {
-		body  map[string]any
-		field string
-	}{
-		"no purpose":     {map[string]any{}, "purpose"},
-		"blank purpose":  {map[string]any{"purpose": " \n "}, "purpose"},
-		"long purpose":   {map[string]any{"purpose": strings.Repeat("写", 501)}, "purpose"},
-		"control":        {map[string]any{"purpose": "a\x00b"}, "purpose"},
-		"something else": {map[string]any{"purpose": "p", "user": other.ID}, "user"},
-		"not a text":     {map[string]any{"purpose": 7}, "purpose"},
-		// What is installed is not the user's to say (08 rule 5.24).
-		"install items": {map[string]any{"purpose": "p", "software": []string{"nodejs"}}, "software"},
-	} {
-		if a := b.do("POST", "/requests", c.body); a.status != 400 {
-			t.Errorf("%s: %d %s", name, a.status, a.body)
-		} else {
-			a.field(c.field)
-		}
-	}
-	if n := x.count(`SELECT count(*) FROM environment_requests`); n != 0 {
-		t.Fatalf("%d requests stored", n)
-	}
-
-	purpose := strings.Repeat("写", 498) + "\n。"
-	r := b.ask(" "+purpose+" ").want(201, "", "").object()
-	if r["state"] != "Pending" || r["purpose"] != purpose || r["decidedAt"] != nil || r["environmentId"] != nil {
-		t.Fatalf("%v", r)
-	}
-	id := r["id"].(string)
-	b.ask("another").want(409, "Conflict", "RequestPending")
-	if got := b.do("GET", "/requests", nil).want(200, "", "").items(); len(got) != 1 || got[0]["id"] != id {
-		t.Fatalf("%v", got)
-	}
-
-	// Someone else neither sees nor withdraws it.
-	if got := o.do("GET", "/requests", nil).want(200, "", "").items(); len(got) != 0 {
-		t.Fatalf("%v", got)
-	}
-	o.do("DELETE", "/requests/"+id, nil).want(404, "NotFound", "")
-	o.do("DELETE", "/requests/req_none", nil).want(404, "NotFound", "")
-
-	b.do("DELETE", "/requests/"+id, nil).want(204, "", "")
-	b.do("DELETE", "/requests/"+id, nil).want(409, "Conflict", "AlreadyDecided")
-	x.advance(time.Second)
-
-	// What the operator answered.
-	second := b.ask("again").want(201, "", "").object()["id"].(string)
-	if _, err := x.e.DB.RejectRequest(x.e.Ctx, second, "写清楚一点", "token", x.now()); err != nil {
-		t.Fatal(err)
-	}
-	b.do("DELETE", "/requests/"+second, nil).want(409, "Conflict", "AlreadyDecided")
-	got := b.do("GET", "/requests", nil).want(200, "", "").items()
-	if len(got) != 2 || got[0]["id"] != second || got[0]["state"] != "Rejected" || got[0]["reason"] != "写清楚一点" || got[0]["decidedAt"] == nil || got[1]["state"] != "Withdrawn" {
-		t.Fatalf("%v", got)
-	}
-
-	// The operator hears of each, without the text; the audit has the
-	// user and what came of it.
-	if n := x.count(`SELECT count(*) FROM events WHERE code = 'CP_ENVIRONMENT_REQUESTED' AND details->>'user' = $1`, u.ID); n != 2 {
-		t.Fatalf("%d events", n)
-	}
-	for result, want := range map[string]int{"submitted": 2, "refused": 3, "withdrawn": 1, "invalid": 7} {
-		if n := x.count(`SELECT count(*) FROM audit_log WHERE actor = $1 AND request_summary->>'result' = $2`, pg.Actor(u.ID), result); n != want {
-			t.Errorf("%d audit records %q, want %d", n, result, want)
-		}
-	}
-	for _, tb := range []string{"audit_log", "events"} {
-		if n := x.count(`SELECT count(*) FROM ` + tb + ` r WHERE r::text LIKE '%写写%' OR r::text LIKE '%again%' OR r::text LIKE '%写清楚%'`); n != 0 {
-			t.Errorf("the text of a request is in %s", tb)
-		}
-	}
-	if strings.Contains(x.log.String(), "写写") {
-		t.Error("the text of a request is in the log")
-	}
-}
-
-// How many environments a user may have counts when they ask (12 §6); one
-// being taken from them still counts, a deleted one does not.
-func TestRequestLimit(t *testing.T) {
-	x := newEnv(t)
-	u := x.addUser(alice, password)
+	x.addUser(alice, password)
 	b := x.browser().logIn(alice, password)
-	x.addTenant("aaaa", u.ID, "Ready")
-	b.ask("p").want(409, "Conflict", "TenantLimitReached")
-	x.exec(`UPDATE tenants SET ownership_state = 'Transferring', transfer_started_at = now() WHERE id = 'aaaa'`)
-	b.ask("p").want(409, "Conflict", "TenantLimitReached")
-	x.exec(`UPDATE tenants SET ownership_state = 'Assigned', transfer_started_at = NULL, phase = 'Deleted' WHERE id = 'aaaa'`)
-
-	// Many at once: one.
-	var wg sync.WaitGroup
-	got := make([]int, 6)
-	for i := range got {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c := x.browser()
-			for k, v := range b.cookies {
-				c.cookies[k] = v
-			}
-			got[i] = c.ask("p").status
-		}()
+	b.do("POST", "/requests", map[string]any{"purpose": "test"}).want(404, "NotFound", "")
+	b.do("GET", "/requests", nil).want(404, "NotFound", "")
+	b.do("DELETE", "/requests/old", nil).want(404, "NotFound", "")
+	items := b.do("GET", "/software", nil).want(200, "", "").items()
+	if len(items) != 2 || items[1]["name"] != "AI服务" {
+		t.Fatal(items)
 	}
-	wg.Wait()
-	slices.Sort(got)
-	if !slices.Equal(got, []int{201, 409, 409, 409, 409, 409}) {
-		t.Fatalf("%v", got)
-	}
-	x.exec(`DELETE FROM environment_requests`)
-	x.exec(`UPDATE users SET tenant_limit = 0`)
-	b.ask("p").want(409, "Conflict", "TenantLimitReached")
 }
 
-// Users see what is on now, as plain text and nothing more.
 func TestAnnouncements(t *testing.T) {
 	x := newEnv(t)
 	x.addUser(alice, password)
@@ -188,7 +65,8 @@ func TestCloseAccount(t *testing.T) {
 	p := x.withMail(false)
 	u := x.addUser(alice, password)
 	b, second := x.browser().logIn(alice, password), x.browser().logIn(alice, password)
-	id := b.ask("my own words").want(201, "", "").object()["id"].(string)
+	id := "old"
+	x.exec(`INSERT INTO environment_requests(id,user_id,purpose,state,created_at) VALUES($1,$2,'my own words','Pending',now())`, id, u.ID)
 	me := map[string]any{"confirm": strings.ToUpper(alice)}
 
 	x.advance(11 * time.Minute)
@@ -197,10 +75,8 @@ func TestCloseAccount(t *testing.T) {
 	b.do("DELETE", "/me", nil).field("confirm")
 	b.do("DELETE", "/me", map[string]any{"confirm": "bob" + "@example.com"}).want(400, "ConfirmationRequired", "")
 	b.do("DELETE", "/me", me).want(409, "Conflict", "OwnsTenants")
-	if _, err := x.e.DB.RejectRequest(x.e.Ctx, id, "answer to my words", "token", x.now()); err != nil {
-		t.Fatal(err)
-	}
-
+	x.exec(`UPDATE environment_requests SET state='ClosedByMigration',reason='answer to my words' WHERE id=$1`, id)
+	x.notice(u.ID, "RequestsClosed", pg.NoticeData{})
 	x.addTenant("aaaa", u.ID, "Ready")
 	b.do("DELETE", "/me", me).want(409, "Conflict", "OwnsTenants")
 	x.exec(`UPDATE tenants SET ownership_state = 'Transferring', transfer_started_at = now() WHERE id = 'aaaa'`)
@@ -228,7 +104,7 @@ func TestCloseAccount(t *testing.T) {
 		+ (SELECT count(*) FROM tenants WHERE owner_user_id = $1)`, u.ID); n != 0 {
 		t.Fatalf("%d rows left", n)
 	}
-	if n := x.count(`SELECT count(*) FROM environment_requests WHERE id = $1 AND user_id IS NULL AND state = 'Rejected'`, id); n != 1 {
+	if n := x.count(`SELECT count(*) FROM environment_requests WHERE id = $1 AND user_id IS NULL AND state = 'ClosedByMigration'`, id); n != 1 {
 		t.Fatal("the old request is not there without its user")
 	}
 	if n := x.count(`SELECT count(*) FROM audit_log WHERE actor = $1 AND method = 'DELETE' AND result_status = 204 AND request_summary->>'result' = 'closed'`, pg.Actor(u.ID)); n != 1 {

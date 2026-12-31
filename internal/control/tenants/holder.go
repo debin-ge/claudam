@@ -11,6 +11,7 @@ import (
 // Holder is a user of the portal who changes the login key or the Meridian
 // keys of a tenant of theirs (12 §7, §8.1).
 type Holder struct {
+	Revoke          bool
 	UserID, Session string
 	// Audit is the record of the change. key says which one: a login key's
 	// fingerprint, a Meridian key's id, or "" for none. It is written in the
@@ -49,6 +50,15 @@ func (s *Service) keyTx(ctx context.Context, id string, fn func(tx pgx.Tx, t Ten
 		}
 		if h != nil && !t.HeldBy(h.UserID) {
 			return pg.ErrNotFound
+		}
+		if h != nil && !h.Revoke {
+			term, err := pg.ReadTerm(ctx, tx, id, s.now())
+			if err != nil {
+				return err
+			}
+			if term.Paused() {
+				return pg.ErrNotFound
+			}
 		}
 		fp, err := fn(tx, t)
 		if err != nil || h == nil {

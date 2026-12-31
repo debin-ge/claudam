@@ -187,8 +187,8 @@ export const scenarios = {
       ...operateReads,
       ...tier2,
       ...portalOffReads,
-      "GET /api/v1/status/brief": ok({ ...brief, portal: { enabled: false, pendingRequests: 0 } }),
-      "GET /api/v1/status": ok({ ...status, portal: { enabled: false, pendingRequests: 0 } }),
+      "GET /api/v1/status/brief": ok({ ...brief, portal: { enabled: false, issues: 0, outstanding: 0, suspended: 0, ending: 0 } }),
+      "GET /api/v1/status": ok({ ...status, portal: { enabled: false, issues: 0, outstanding: 0, suspended: 0, ending: 0 } }),
       "PUT /api/v1/system/mail": [err(403, "Forbidden", "enter a one-time code again: POST /api/v1/session/reauth", { reason: "ReauthRequired" }), ok(portalMail)],
       "POST /api/v1/session/reauth": ok({ session: { ...operator.session, reauthUntil: ago(-5) } }),
     },
@@ -198,7 +198,7 @@ export const scenarios = {
     routes: { ...operateReads, ...tier1, "GET /api/v1/system/registration": ok({ open: false, pilotEnabled: true }) },
   },
   portalOpen: {
-    title: "用户端开着注册，待批的申请放不下：没有空闲的代理",
+    title: "用户端开着注册，没有可供新购的空闲代理",
     routes: {
       ...operateReads,
       ...tier1,

@@ -11,11 +11,11 @@ import { HomePage } from "../src/pages/Home";
 import { LegalPage } from "../src/pages/Legal";
 import { NotFoundPage } from "../src/pages/Notices";
 import { ActivityPage, AnnouncementsPage } from "../src/pages/Records";
-import { ApplyPage, ProgressPage, RejectedPage } from "../src/pages/Request";
+import { ProductCards, OrderInfo, OrderRows, TermPanel } from "../src/pages/Commerce";
 import { CheckMailPage, ForgotPage, GoogleLinkPage, GoogleTermsPage, LoginPage, NewTermsPage, RegisterPage, SetPasswordPage } from "../src/pages/SignIn";
 import { EnvironmentPage, EnvironmentsPage, LatestAnnouncement } from "../src/pages/environment/Environment";
 import type { EnvironmentActions } from "../src/pages/environment/actions";
-import { activity, announcements, apiKeys, contact, environment, maxPlan, me, meridianPort, options, origin, privateKey, proPlan, request, secondEnvironment, sessions, software } from "./data";
+import { activity, announcements, apiKeys, contact, environment, maxPlan, me, meridianPort, options, origin, privateKey, proPlan, order, catalog, secondEnvironment, sessions, software } from "./data";
 import { ApiKeysPreview, SubscriptionsPreview } from "./MeridianPreview";
 import { click, shown, type } from "./play";
 
@@ -113,8 +113,6 @@ function Nav({ to, children }: { to: string; children: (go: () => Promise<Result
   return children(useGo(to));
 }
 
-const rejected = { ...request, state: "Rejected" as const, decidedAt: "2026-12-24T11:40:00Z", reason: "年底前机器都排满了，请 1 月再申请一次。" };
-const approved = { ...request, state: "Approved" as const, decidedAt: "2026-12-24T11:40:00Z" };
 const withoutPassword: Me = { ...me, hasPassword: false };
 const withoutGoogle: Me = { ...me, googleLinked: false };
 
@@ -162,7 +160,7 @@ export const scenes: Scene[] = [
   { key: "new-terms", page: "登录", name: "条款改过了", path: "/environments", element: <Nav to={env}>{(go) => <NewTermsPage origin={origin} outdated={false} onAgree={go} onLogout={nothing} />}</Nav> },
   { key: "register", page: "注册", name: "填邮箱", path: "/register", element: <Nav to="/register?s=register-sent">{(go) => <RegisterPage origin={origin} options={options} onSubmit={go} onGoogle={go} />}</Nav> },
   { key: "register-sent", page: "注册", name: "邮件已发", path: "/register", element: <CheckMailPage origin={origin} email={me.email} purpose="register" /> },
-  { key: "register-password", page: "注册", name: "点开链接：设密码", path: "/register", element: <Nav to="/environments/apply">{(go) => <SetPasswordPage origin={origin} purpose="register" onSubmit={go} />}</Nav> },
+  { key: "register-password", page: "注册", name: "点开链接：设密码", path: "/register", element: <Nav to="/products">{(go) => <SetPasswordPage origin={origin} purpose="register" onSubmit={go} />}</Nav> },
   { key: "register-broken", page: "注册", name: "链接不完整", path: "/register", element: <SetPasswordPage origin={origin} purpose="register" /> },
   {
     key: "register-pilot",
@@ -172,20 +170,17 @@ export const scenes: Scene[] = [
     element: <Nav to="/register?s=register-sent">{(go) => <RegisterPage origin={origin} options={{ ...options, registrationOpen: false, pilotEnabled: true }} onSubmit={go} onGoogle={go} />}</Nav>,
   },
   { key: "register-closed", page: "注册", name: "暂停注册", path: "/register", element: <RegisterPage origin={origin} options={{ ...options, registrationOpen: false }} onSubmit={done} onGoogle={done} /> },
-  { key: "google-terms", page: "注册", name: "用 Google：同意条款", path: "/register", element: <Nav to="/environments/apply">{(go) => <GoogleTermsPage origin={origin} email={me.email} onSubmit={go} onCancel={nothing} />}</Nav> },
-  { key: "google-code", page: "注册", name: "用 Google：先确认邮箱", path: "/register", element: <Nav to="/environments/apply">{(go) => <GoogleTermsPage origin={origin} email="alex@example.org" sendCode={done} onSubmit={go} onCancel={nothing} />}</Nav> },
+  { key: "google-terms", page: "注册", name: "用 Google：同意条款", path: "/register", element: <Nav to="/products">{(go) => <GoogleTermsPage origin={origin} email={me.email} onSubmit={go} onCancel={nothing} />}</Nav> },
+  { key: "google-code", page: "注册", name: "用 Google：先确认邮箱", path: "/register", element: <Nav to="/products">{(go) => <GoogleTermsPage origin={origin} email="alex@example.org" sendCode={done} onSubmit={go} onCancel={nothing} />}</Nav> },
   { key: "google-link", page: "注册", name: "用 Google：邮箱已有账号", path: "/register", element: <Nav to={env}>{(go) => <GoogleLinkPage origin={origin} pending={{ email: me.email, passwordAvailable: true, codeAvailable: true }} onSubmit={go} onSendCode={done} onCancel={nothing} />}</Nav> },
-  {
-    key: "apply",
-    page: "申请",
-    name: "填申请",
-    path: "/environments/apply",
-    element: <App crumbs={["我的环境"]}><Nav to="/environments?s=pending">{(go) => <ApplyPage email={me.email} software={software} onSubmit={go} />}</Nav></App>,
-  },
-  { key: "pending", page: "申请", name: "等批准", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={request} stage="Pending" email={me.email} onWithdraw={done} /></App> },
-  { key: "queued", page: "申请", name: "没有空位", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={approved} stage="Queued" email={me.email} onWithdraw={done} /></App> },
-  { key: "preparing", page: "申请", name: "准备中", path: env, element: <App crumbs={["我的环境"]}><ProgressPage request={approved} stage="Preparing" email={me.email} installs={environment.software} onWithdraw={done} /></App> },
-  { key: "rejected", page: "申请", name: "没有批准", path: env, element: <App crumbs={["我的环境"]}><RejectedPage request={rejected} /></App> },
+  {key:"products",page:"产品",name:"选择时长",path:"/products",element:<App crumbs={["产品"]}><ProductCards catalog={catalog}/></App>},
+  ...catalog.items.map(p=>({key:"confirm-"+p.months,page:"产品",name:"确认 "+p.months+" 个月",path:"/purchase/"+p.id,element:<App crumbs={["产品","确认订单"]}><OrderInfo order={{...order,product:p}}/></App>})),
+  {key:"orders",page:"订单",name:"订单列表",path:"/orders",element:<App crumbs={["我的订单"]}><OrderRows items={[order]}/></App>},
+  {key:"pending",page:"订单",name:"等待付款",path:"/orders/ord_1",element:<App crumbs={["我的订单"]}><OrderInfo order={order}/></App>},
+  {key:"queued",page:"订单",name:"付款后排队",path:"/orders/ord_2",element:<App crumbs={["我的订单"]}><OrderInfo order={{...order,id:"ord_2",state:"Paid",progress:"Queued",environmentId:environment.id}}/></App>},
+  {key:"expired",page:"我的环境",name:"已暂停",path:env,element:<App crumbs={["我的环境"]}><TermPanel env={{...environment,term:{state:"Suspended",expiresAt:"2027-01-24T10:12:00Z",retainUntil:"2027-01-31T10:12:00Z",canRenew:true}}}/></App>},
+  {key:"expired-stopped",page:"我的环境",name:"已暂停，管理员停机",path:env,element:<App crumbs={["我的环境"]}><TermPanel env={{...environment,term:{state:"Suspended",expiresAt:"2027-01-24T10:12:00Z",retainUntil:"2027-01-31T10:12:00Z",canRenew:false,countdownPaused:true}}}/></App>},
+  {key:"expired-ending",page:"我的环境",name:"即将销毁",path:env,element:<App crumbs={["我的环境"]}><TermPanel contact={contact} env={{...environment,state:"Closing",deleteAfter:"2027-02-01T10:12:00Z",term:{state:"Ending",expiresAt:"2027-01-24T10:12:00Z",retainUntil:"2027-01-31T10:12:00Z",canRenew:false}}}/></App>},
   { key: "env", page: "我的环境", name: "正常", path: env, element: <Env /> },
   { key: "env-updating", page: "我的环境", name: "更新中", path: env, element: <Env change={{ state: "Updating" }} /> },
   { key: "env-problem", page: "我的环境", name: "有问题", path: env, element: <Env change={{ state: "Problem" }} /> },
@@ -205,7 +200,7 @@ export const scenes: Scene[] = [
   subscriptions("subscriptions-closed", "入口停着", { entrance: "Closed" }),
   subscriptions("subscriptions-later", "没开入口", { entrance: "NotSet" }),
   subscriptions("subscriptions-unassigned", "没有环境", { environments: [] }),
-  subscriptions("subscriptions-waiting", "申请在等批准", { environments: [], pending: true }),
+  subscriptions("subscriptions-waiting", "等待付款", { environments: [], pending: true }),
   subscriptions("subscriptions-preparing", "环境还没准备好", { environments: [{ ...environment, deliveredAt: null }] }),
   keysOf("api-keys", "平时"),
   keysOf("api-create", "创建", {}, () => click("创建")),
@@ -262,7 +257,7 @@ export const scenes: Scene[] = [
     element: (
       <App crumbs={["账号"]} user={withoutGoogle}>
         <ConfirmGoogle email={me.email} confirm={done} onClose={nothing} />
-        <AccountPage me={withoutGoogle} sessions={sessions} owns="request" contact={contact} googleEnabled actions={account} />
+        <AccountPage me={withoutGoogle} sessions={sessions} owns="order" contact={contact} googleEnabled actions={account} />
       </App>
     ),
   },

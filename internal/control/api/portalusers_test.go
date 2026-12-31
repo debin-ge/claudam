@@ -1,7 +1,6 @@
 package api_test
 
 import (
-	"fmt"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -109,93 +108,23 @@ func TestUserRoutes(t *testing.T) {
 	x.want("DELETE", "/users/a", "", 400, "ConfirmationRequired")
 	x.want("DELETE", "/users/a?confirm=b", "", 400, "ConfirmationRequired")
 	x.e.Exec(`UPDATE user_sessions SET revoked_at = NULL`)
-	x.e.Request("r1", "a")
+	x.e.Exec("INSERT INTO environment_requests(id,user_id,purpose,state,created_at) VALUES('r1','a','old','Pending',now())")
 	x.want("DELETE", "/users/a?confirm=a", "", 409, "Conflict/OwnsTenants")
-	x.want("POST", "/environment-requests/r1/reject", `{}`, 200, "")
+	x.e.Exec("UPDATE environment_requests SET state='ClosedByMigration'")
 	x.want("DELETE", "/users/a?confirm=a", "", 200, "")
 	x.want("DELETE", "/users/a?confirm=a", "", 404, "NotFound")
 	if got := x.ids("/users"); got != "b" || !slices.Equal(x.forgot, []string{"a", "a"}) {
 		t.Fatalf("%s, forgot %v", got, x.forgot)
 	}
-	if r := x.want("GET", "/environment-requests", "", 200, "")["items"].([]any)[0].(map[string]any); r["user"] != nil || r["purpose"] != "" || r["state"] != "Rejected" {
-		t.Fatalf("%v", r)
+	if n := x.e.Count("SELECT count(*) FROM environment_requests WHERE user_id IS NULL AND purpose=''"); n != 1 {
+		t.Fatal(n)
 	}
 }
-
-func TestEnvironmentRequestRoutes(t *testing.T) {
+func TestEnvironmentRequestRoutesRetired(t *testing.T) {
 	x := newPortalAdmin(t)
-	x.e.Request("r1", "a")
-	x.e.Advance(time.Second)
-	x.e.Request("r2", "b")
-	if st := x.want("GET", "/status/brief", "", 200, "")["portal"].(map[string]any); st["pendingRequests"] != 2.0 || st["enabled"] != false {
-		t.Errorf("status/brief: %v", st)
-	}
-	if st := x.want("GET", "/status", "", 200, "")["portal"].(map[string]any); st["pendingRequests"] != 2.0 || st["enabled"] != false {
-		t.Fatalf("%v", st)
-	}
-	for path, want := range map[string]string{
-		"/environment-requests": "r2 r1", "/environment-requests?limit=1&before=r2": "r1", "/environment-requests?user=a": "r1",
-		"/environment-requests?state=Pending": "r2 r1", "/environment-requests?state=Approved": "",
-	} {
-		if got := x.ids(path); got != want {
-			t.Errorf("%s: %q, want %q", path, got, want)
-		}
-	}
-	x.want("GET", "/environment-requests?state=Open", "", 400, "SchemaInvalidValue")
-	r := x.want("GET", "/environment-requests?user=a", "", 200, "")["items"].([]any)[0].(map[string]any)
-	if r["purpose"] != "what a wants it for" || r["software"] != nil || r["tenant"] != nil || r["decidedBy"] != "" || r["user"].(map[string]any)["email"] != "a"+"@example.com" {
-		t.Fatalf("%v", r)
-	}
-
-	x.want("POST", "/environment-requests/zz/approve", `{}`, 404, "NotFound")
-	x.want("POST", "/environment-requests/r1/approve", `{"software":["nodejs"]}`, 400, "SchemaUnknownField")
-	first := x.want("POST", "/environment-requests/r1/approve", `{}`, 200, "")["tenant"].(map[string]any)
-	id := first["id"].(string)
-	if again := x.want("POST", "/environment-requests/r1/approve", `{}`, 200, "")["tenant"].(map[string]any); again["id"] != id {
-		t.Fatalf("%v, then %v", first, again)
-	}
-	x.want("POST", "/environment-requests/r1/reject", `{}`, 409, "Conflict/AlreadyDecided")
-	d := x.want("GET", "/tenants/"+id, "", 200, "")
-	if d["owner"].(map[string]any)["id"] != "a" || d["ownership"].(map[string]any)["state"] != "Assigned" || d["ownership"].(map[string]any)["cleanup"] != nil {
-		t.Fatalf("%v %v", d["owner"], d["ownership"])
-	}
-	list := x.want("GET", "/tenants?owner=a", "", 200, "")["tenants"].([]any)
-	if len(list) != 1 || list[0].(map[string]any)["owner"].(map[string]any)["email"] != "a"+"@example.com" {
-		t.Fatalf("%v", list)
-	}
-	if got := x.want("GET", "/tenants?owner=b", "", 200, "")["tenants"].([]any); len(got) != 0 {
-		t.Fatalf("%v", got)
-	}
-	if u := x.want("GET", "/users/a", "", 200, ""); fmt.Sprint(u["tenants"]) != fmt.Sprintf("[map[id:%s ownershipState:Assigned phase:Scheduled]]", id) {
-		t.Fatalf("%v", u["tenants"])
-	}
-
-	x.want("POST", "/environment-requests/r2/reject", `{"reason":"a\u0000b"}`, 400, "SchemaInvalidValue")
-	x.want("POST", "/environment-requests/r2/reject", `{"reason":"`+strings.Repeat("x", 501)+`"}`, 400, "SchemaInvalidValue")
-	if r := x.want("POST", "/environment-requests/r2/reject", `{"reason":" only for the user "}`, 200, ""); r["state"] != "Rejected" || r["reason"] != "only for the user" || r["decidedBy"] != "token" {
-		t.Fatalf("%v", r)
-	}
-	x.want("POST", "/environment-requests/r2/approve", `{}`, 409, "Conflict/AlreadyDecided")
-	if auditHolds(t, x.e, "only for the user") {
-		t.Error("what the user is told is in the audit log")
-	}
-	if n := x.e.Count(`SELECT count(*) FROM audit_log WHERE target_kind = 'EnvironmentRequest' AND target_name = 'r2' AND result_status = 200 AND request_summary->>'withReason' = 'true'`); n != 1 {
-		t.Errorf("%d audit records", n)
-	}
-	if st := x.want("GET", "/status", "", 200, "")["portal"].(map[string]any); st["pendingRequests"] != 0.0 {
-		t.Fatalf("%v", st)
-	}
-
-	// Refusals name what changed since the request.
-	x.want("PATCH", "/users/b", `{"tenantLimit":0}`, 200, "")
-	x.e.Exec(`UPDATE users SET tenant_limit = 1`)
-	x.e.Request("r3", "b")
-	x.want("PATCH", "/users/b", `{"tenantLimit":0}`, 200, "")
-	x.want("POST", "/environment-requests/r3/approve", `{}`, 409, "Conflict/TenantLimitReached")
-	x.want("PATCH", "/users/b", `{"tenantLimit":1,"disabled":true}`, 200, "")
-	x.want("POST", "/environment-requests/r3/approve", `{}`, 409, "Conflict/UserDisabled")
+	x.want("GET", "/environment-requests", "", 404, "")
+	x.want("POST", "/environment-requests/old/approve", `{}`, 404, "")
 }
-
 func TestOwnerRoute(t *testing.T) {
 	x := newPortalAdmin(t)
 	id := readyTenant(t, x.e)

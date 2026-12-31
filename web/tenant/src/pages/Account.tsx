@@ -132,7 +132,7 @@ export function AccountPage({
   me: Me;
   sessions: Session[];
   /** What keeps the account from being closed. */
-  owns: "environment" | "request" | null;
+  owns: "environment" | "order" | null;
   contact: string | null;
   googleEnabled: boolean;
   actions: AccountActions;
@@ -199,10 +199,10 @@ export function AccountPage({
                   <WriteToUs contact={contact} />
                   ，关掉它再来注销。
                 </>
-              ) : owns === "request" ? (
-                "你还有一份申请在等批准。先在「我的环境」里撤回，再来注销。"
+              ) : owns === "order" ? (
+                "你还有未完成的订单。请先到「我的订单」查看或取消。"
               ) : (
-                "账号、登录方式和申请里写的用途都删掉，不能恢复。"
+                "账号和登录方式会删除，不能恢复。订单及付款记录会保留用于核账。"
               )
             }
             actions={
@@ -216,7 +216,7 @@ export function AccountPage({
                 typeToConfirm={{ what: "邮箱", value: me.email }}
                 run={guarded(actions.deleteAccount)}
               >
-                <p>马上退出所有设备。以后想再用，要重新注册、重新申请。</p>
+                <p>马上退出所有设备。以后想再用，要重新注册。</p>
               </ConfirmButton>
             }
           />

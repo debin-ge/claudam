@@ -256,6 +256,11 @@ func (s *Server) getTenant(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v["access"] = acc
+	if term, err := pg.ReadTerm(ctx, s.DB.Pool, t.ID, s.Now()); err != nil {
+		return err
+	} else if term != nil {
+		v["term"] = term
+	}
 	if v["owner"], v["ownership"], err = tenants.Ownership(ctx, s.DB.Pool, t); err != nil {
 		return err
 	}

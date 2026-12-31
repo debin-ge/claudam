@@ -36,7 +36,7 @@ import { addressProblem, checkMail, emptyMail, fromMail, MAIL_FIELDS, mailBody, 
 export function PortalSettings() {
   const enabled = useStatus().data?.portal?.enabled;
   return (
-    <Section title="用户端" description="给外部用户用的网站：注册和登录、看自己的环境、申请新的环境。下面三样在它打开之前就能配置（09 第 16 节）">
+    <Section title="用户端" description="给外部用户用的网站：注册和登录、看自己的环境、购买和续费。下面三样在它打开之前就能配置（09 第 16 节）">
       <div className="space-y-6">
         {enabled === false && (
           <p className="text-sm text-warning-text" data-testid="portal-off">
@@ -106,7 +106,7 @@ function Registration() {
                   gate={gate}
                   label="打开注册"
                   verb="打开"
-                  hint="任何人都能用邮箱或 Google 注册。注册了只能申请，开通还是要你批准"
+                  hint="任何人都能用邮箱或 Google 注册。注册后可选购产品，付款成功自动开通"
                   disabled={r.pilotEnabled}
                   title={r.pilotEnabled ? "受限演练还没结束" : undefined}
                   run={turn(true)}

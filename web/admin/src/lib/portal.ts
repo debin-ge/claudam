@@ -1,7 +1,6 @@
 // What the pages about the user portal check before sending, and the words
 // for its states (11 §5 M14, 03 §4.13). claudam-control checks again.
-import type { Announcement, OwnershipCleanup, PortalMail, RequestState } from "../api/portal";
-import type { Tone } from "../components/status";
+import type { Announcement, OwnershipCleanup, PortalMail } from "../api/portal";
 
 export const TITLE_MAX = 100;
 export const BODY_MAX = 5000;
@@ -36,13 +35,6 @@ export function limitProblem(s: string): string | null {
 }
 
 // ---------- states ----------
-
-export const requestStates: Record<RequestState, { label: string; tone: Tone }> = {
-  Pending: { label: "待批", tone: "warn" },
-  Approved: { label: "批准了", tone: "good" },
-  Rejected: { label: "拒绝了", tone: "muted" },
-  Withdrawn: { label: "用户撤回了", tone: "muted" },
-};
 
 export const cleanupLabels: Record<keyof OwnershipCleanup, string> = {
   ssh: "SSH",

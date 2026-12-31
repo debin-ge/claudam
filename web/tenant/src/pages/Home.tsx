@@ -13,7 +13,7 @@ import { PilotNote } from "./SignIn";
 
 const steps = ({ emailEnabled, googleEnabled }: Options): { title: string; text: string }[] => [
   { title: "注册账号", text: emailEnabled && googleEnabled ? "用邮箱，或者用 Google 账号。" : googleEnabled ? "用 Google 账号。" : "用你能收信的邮箱。" },
-  { title: "申请环境", text: "写一下打算用来做什么。每份申请都由人来看。" },
+  { title: "购买环境", text: "选择使用时长。支付成功后自动开通，首次可用时开始计费。" },
   { title: "连上使用", text: "准备好了发邮件告诉你。照页面上的步骤用 SSH 连上，再登录你的 Claude 账号。" },
 ];
 
@@ -28,7 +28,7 @@ function Heading({ children }: { children: ReactNode }) {
   return <h2 className="text-lg font-semibold tracking-tight">{children}</h2>;
 }
 
-export function HomePage({ options }: { options: Options }) {
+export function HomePage({ options, catalog }: { options: Options; catalog?: ReactNode }) {
   const open = canRegister(options);
   return (
     <PublicLayout registrationOpen={open}>
@@ -39,7 +39,7 @@ export function HomePage({ options }: { options: Options }) {
             <span className="inline-block">使用独立的账号</span>
           </h1>
           <p className="max-w-xl leading-relaxed text-muted-foreground">
-            claudam 给每个人单独开一套工作环境：一台 Linux 虚拟机，加一个只分给你的出口 IP。Claude 账号用你自己的，我们不提供。先申请，批准之后用 SSH 连上，登录你的账号就能用。
+            claudam 给每个人单独开一套工作环境：一台 Linux 虚拟机，加一个只分给你的出口 IP。Claude 账号用你自己的，我们不提供。付款开通后用 SSH 连上，登录你的账号就能用。
           </p>
           {open ? (
             <div className="max-w-xl space-y-4">
@@ -86,6 +86,7 @@ export function HomePage({ options }: { options: Options }) {
         </Card>
       </section>
 
+      {catalog}
       <section className="space-y-4 pb-12">
         <Heading>怎么开通</Heading>
         <ol className="grid gap-4 md:grid-cols-3">

@@ -844,10 +844,11 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 			"POST /hosts/{h}/actions/resume", "POST /hosts/{h}/actions/run-checks",
 			"POST /templates/{name}/actions/retry",
 			"POST /system/backup", "POST /events/ack", "DELETE /sessions/{id}", "PUT /system/registration",
-			"PATCH /users/{id}", "POST /environment-requests/{id}/approve", "POST /environment-requests/{id}/reject",
+			"PATCH /users/{id}", "POST /products", "PATCH /products/{id}", "POST /orders/{id}/reconcile", "POST /orders/{id}/retry",
 			"POST /announcements", "PATCH /announcements/{id}", "DELETE /announcements/{id}",
 		},
 		Tier2: {
+			"PUT /payments/settings", "POST /payments/end-recovery", "POST /orders/{id}/hold", "POST /orders/{id}/release", "POST /orders/{id}/close",
 			"DELETE /proxies/{id}", "DELETE /tenants/{id}", "POST /tenants/{id}/actions/reset-work", "POST /tenants/{id}/actions/rebuild-gateway",
 			"DELETE /tenants/{id}/access-key", "PUT /tenants/{id}/services", "PUT /tenants/{id}/meridian/frozen", "GET /tenants/{id}/credentials", "GET /system/admin-credential/otpauth",
 			"GET /tenants/{id}/credentials/access-key", "DELETE /tenants/{id}/credentials/access-key",
@@ -942,8 +943,8 @@ func TestAllowListMatchesRoutesAndDoc(t *testing.T) {
 	// owner of a tenant, announcements) and M14-08A's one (the entrance to
 	// a Meridian) and M14-17's one (the order of the install items),
 	// plus the three proxy routes (connection, quality and deletion).
-	if mutating != 76 {
-		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one, M13-06's one, M14-05's four, M14-06's two, M14-07's eight, M14-08A's one and M14-17's one plus three proxy routes", mutating)
+	if mutating != 76-2+9 {
+		t.Errorf("%d mutating routes, 11 §6 counts 43, the second batch's two, M10's two, M10-10's two, M11-06's one, M11-07's one, M12's three, M12-11's one, M12-12's one, M13-06's one, M14-05's four, M14-06's two, M14-07's eight, M14-08A's one and M14-17's one plus three proxy routes, replacing two approval routes with nine commerce routes", mutating)
 	}
 	// M9-06 opened tier 1, M9-07 tier 2, M9-08 tier 3 (10 M9-06 to M9-08);
 	// admin-only routes never open.

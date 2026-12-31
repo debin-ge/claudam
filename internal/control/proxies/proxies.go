@@ -124,7 +124,12 @@ type Summary struct {
 
 // Summarize computes all counts from one snapshot.
 func Summarize(ctx context.Context, db *pg.DB) (Summary, error) {
-	rows, err := db.Pool.Query(ctx, `SELECT state, count(*),
+	return SummaryFrom(ctx, db.Pool)
+}
+
+// SummaryFrom counts the pool on the same connection as a reservation.
+func SummaryFrom(ctx context.Context, q pg.RowsQuery) (Summary, error) {
+	rows, err := q.Query(ctx, `SELECT state, count(*),
 		count(*) FILTER (WHERE state IN ('Free', 'Used') AND NOT `+liveReference+`)
 		FROM proxies GROUP BY state`)
 	if err != nil {

@@ -179,80 +179,6 @@ func (s *Scheduler) Provision(ctx context.Context, req Request) (Result, error) 
 	return res, nil
 }
 
-// Approval is the operator's yes to an environment request (12 §6).
-type Approval struct {
-	Request string
-	// By is audit_log.actor of the operator.
-	By string
-}
-
-// Approve opens a tenant for a pending request: the tenant, its owner, the
-// request's end and the mail to the user come together or not at all. A
-// request approved before gets the same tenant again.
-func (s *Scheduler) Approve(ctx context.Context, a Approval) (Brief, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out Brief
-	var host, unsched string
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
-		r, u, err := pg.LockRequest(ctx, tx, a.Request)
-		if err != nil {
-			return err
-		}
-		if r.State == pg.RequestApproved && r.TenantID != nil {
-			t, err := tenants.Get(ctx, tx, *r.TenantID)
-			out = Brief{ID: t.ID, Phase: t.Phase}
-			return err
-		}
-		if r.State != pg.RequestPending {
-			return pg.ErrAlreadyDecided
-		}
-		if u.DisabledAt != nil {
-			return tenants.UserDisabled(u.ID)
-		}
-		have, err := pg.CountTenants(ctx, tx, u.ID)
-		if err != nil {
-			return err
-		}
-		if have+1 > u.TenantLimit {
-			return pg.ErrTenantLimit
-		}
-		if _, _, err := software.All(ctx, tx); err != nil {
-			return err
-		}
-		t, reason, err := s.provisionOne(ctx, tx, Request{})
-		if err != nil {
-			return err
-		}
-		if err := tenants.Assign(ctx, tx, &t, &u.ID); err != nil {
-			return err
-		}
-		at := s.now().UTC()
-		if err := pg.DecideRequest(ctx, tx, r.ID, pg.RequestApproved, "", &t.ID, a.By, at); err != nil {
-			return err
-		}
-		if err := pg.QueueNotice(ctx, tx, u.ID, pg.NoticeApproved, pg.NoticeData{Environment: t.ID}, at); err != nil {
-			return err
-		}
-		out, host = Brief{ID: t.ID, Phase: t.Phase}, t.HostName()
-		if t.Phase == tenants.Unschedulable {
-			unsched = reason
-		}
-		faults.Point("schedule:pre-commit")
-		return nil
-	})
-	if err != nil {
-		return Brief{}, err
-	}
-	if unsched != "" {
-		s.unschedulable(ctx, out.ID, unsched)
-	}
-	if host != "" && s.Kick != nil {
-		s.Kick(host)
-	}
-	return out, nil
-}
-
 // unschedulable records that a new tenant has to wait.
 func (s *Scheduler) unschedulable(ctx context.Context, id, reason string) {
 	_ = s.DB.AddEvent(ctx, nil, resources.LevelWarning, resources.EvCPTenantUnschedulable, resources.KindTenant, id,
@@ -316,6 +242,9 @@ func (s *Scheduler) Reschedule(ctx context.Context) error {
 			if err != nil || t.Phase != tenants.Unschedulable {
 				return err
 			}
+			if blocked, err := pg.DeliveryBlocked(ctx, tx, id); err != nil || blocked {
+				return err
+			}
 			reason, err := s.place(ctx, tx, &t, "")
 			if err != nil {
 				return err
@@ -364,7 +293,7 @@ func (s *Scheduler) place(ctx context.Context, tx pgx.Tx, t *tenants.Tenant, onl
 	if needsPort && s.ServiceDomain == "" {
 		return tenants.ReasonServicesDisabled, nil
 	}
-	hosts, err := s.DB.ListHosts(ctx)
+	hosts, err := pg.ListHosts(ctx, tx)
 	if err != nil {
 		return "", err
 	}

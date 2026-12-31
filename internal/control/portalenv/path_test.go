@@ -2,6 +2,8 @@ package portalenv_test
 
 import (
 	"bytes"
+	"claudam/internal/control/commerce"
+	"claudam/internal/control/mockpay"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,6 +27,7 @@ import (
 	"claudam/internal/control/portalenv"
 	"claudam/internal/control/tenants"
 	"claudam/internal/resources"
+	"claudam/internal/store/pg"
 )
 
 type inbox struct {
@@ -62,6 +65,7 @@ func (x *site) send(host, method, path string, body any, header map[string]strin
 		x.t.Fatal(err)
 	}
 	r.Host = host
+	r.Header.Set("Idempotency-Key", "test-order-1")
 	r.Header.Set("Content-Type", "application/json")
 	for k, v := range header {
 		r.Header.Set(k, v)
@@ -142,7 +146,7 @@ func (x *site) mail(subject string) string {
 
 var someone = "someone" + "@example.com"
 
-// The whole way (06 M14): register, ask, be approved, get it, look at the
+// The whole way (06 M14): register, buy, pay, get it, look at the
 // login key and change it, be refused to leave, and leave once everything
 // is gone.
 func TestWholeWay(t *testing.T) {
@@ -156,7 +160,13 @@ func TestWholeWay(t *testing.T) {
 	var log syncBuffer
 	logger := slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	admin := &api.Server{DB: e.DB, Keys: e.Keys, Sched: e.Sched, Tenants: e.Tenants, Status: e.Status, Now: e.Now, Log: logger}
-	p, err := portal.New(&portal.Server{DB: e.DB, Origin: origin, Log: logger, Now: e.Now, Mail: &x.inbox, ReadOnly: admin.ReadOnly,
+	m, err := mockpay.New(e.Ctx, e.DB, e.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &commerce.Service{DB: e.DB, Sched: e.Sched, Tenants: e.Tenants, Now: e.Now, Provider: m}
+	admin.Commerce = store
+	p, err := portal.New(&portal.Server{Store: store, TestCheckout: m.Checkout(store), DB: e.DB, Origin: origin, Log: logger, Now: e.Now, Mail: &x.inbox, ReadOnly: admin.ReadOnly,
 		PasswordParams: credential.Params{Memory: 64, Time: 1, Threads: 1},
 		Environments:   &portalenv.Service{DB: e.DB, Vault: e.Vault, Tenants: e.Tenants}})
 	if err != nil {
@@ -176,32 +186,28 @@ func TestWholeWay(t *testing.T) {
 	const password = "a long enough password"
 	me := x.user("POST", "/registrations/complete", map[string]any{"token": token[1], "password": password}, 201, "")["user"].(map[string]any)
 
-	// Ask. An open request keeps the account.
-	ask := x.user("POST", "/requests", map[string]any{"purpose": "to write code"}, 201, "")
+	// Publish a plan, reserve an order and pay in the simulated checkout.
+	x.admin("PUT", "/payments/settings", map[string]any{"payments": true, "sales": true, "cleanup": true, "confirm": "payments"}, 200)
+	product := x.admin("POST", "/products", map[string]any{"name": "Test", "description": "Sample", "months": 1, "currency": "USD", "amount": 1500, "position": 1, "published": true, "allowNew": true, "allowRenew": true}, 201)
+	order := x.user("POST", "/orders", map[string]any{"productId": product["id"], "productVersion": 1, "kind": "New"}, 201, "")["order"].(map[string]any)
+	oid := order["id"].(string)
 	leave := map[string]any{"confirm": someone}
 	x.user("DELETE", "/me", leave, 409, "Conflict/OwnsTenants")
-	if l := x.user("GET", "/environments", nil, 200, "")["items"].([]any); len(l) != 0 {
-		t.Fatalf("%v", l)
+	if len(x.user("GET", "/environments", nil, 200, "")["items"].([]any)) != 0 {
+		t.Fatal("early delivery")
 	}
-
-	// Approve.
-	waiting := x.admin("GET", "/environment-requests?state=Pending", nil, 200)["items"].([]any)
-	if len(waiting) != 1 || waiting[0].(map[string]any)["id"] != ask["id"] {
-		t.Fatalf("%v", waiting)
+	paid := x.user("POST", "/mock-checkout/"+oid, map[string]any{"outcome": "Paid"}, 200, "")
+	if paid["state"] != "Paid" || paid["environmentId"] == nil {
+		t.Fatal(paid)
 	}
-	id := x.admin("POST", "/environment-requests/"+ask["id"].(string)+"/approve", map[string]any{}, 200)["tenant"].(map[string]any)["id"].(string)
+	id := paid["environmentId"].(string)
 	env := "/environments/" + id
-	if r := x.user("GET", "/requests", nil, 200, "")["items"].([]any)[0].(map[string]any); r["state"] != "Approved" || r["environmentId"] != id {
-		t.Fatalf("%v", r)
-	}
 	if v := x.user("GET", env, nil, 200, ""); v["state"] != "Preparing" {
-		t.Fatalf("%v", v)
+		t.Fatal(v)
 	}
-
-	if text := x.mail("已批准"); !strings.Contains(text, id) {
-		t.Fatalf("the mail says %q", text)
+	if text := x.mail("付款成功"); !strings.Contains(text, oid) {
+		t.Fatal("wrong order in payment notice")
 	}
-
 	// Deliver.
 	e.Deliver(host)
 	spec, gen := e.Spec(id), e.Gen(id)
@@ -258,6 +264,62 @@ func TestWholeWay(t *testing.T) {
 	x.user("POST", env+"/credentials/access-key/reveal", nil, 404, "NotFound/NoStoredKey")
 	x.user("POST", env+"/actions/stop", nil, 403, "Forbidden/ViewOnly")
 
+	// The payment is disputed. The operator cannot settle the order before
+	// the provider has decided, and the service goes on either way.
+	attention := func(want float64) {
+		t.Helper()
+		if v := x.admin("GET", "/status/brief", nil, 200)["portal"].(map[string]any); v["issues"] != want {
+			t.Fatalf("%v, want %v issues", v, want)
+		}
+	}
+	closing := func(body map[string]any, status int, reason string) map[string]any {
+		t.Helper()
+		v := x.admin("POST", "/orders/"+oid+"/close", body, status)
+		if reason != "" {
+			if d := v["error"].(map[string]any)["details"].(map[string]any); d["reason"] != reason {
+				t.Fatalf("%v, want %s", v, reason)
+			}
+		}
+		return v
+	}
+	why := map[string]any{"reason": "checked at the provider"}
+	attention(0)
+	closing(why, 409, "NothingToSettle")
+	e.Exec(`UPDATE mock_sessions SET adjustment='Disputed'`)
+	x.admin("POST", "/orders/"+oid+"/reconcile", map[string]any{}, 200)
+	attention(1)
+	closing(why, 409, "AdjustmentPending")
+	e.Exec(`UPDATE mock_sessions SET adjustment='DisputeLost'`)
+	x.admin("POST", "/orders/"+oid+"/reconcile", map[string]any{}, 200)
+	closing(map[string]any{"reason": " "}, 400, "")
+	if v := closing(why, 200, ""); v["held"] != false || v["state"] != "Paid" || v["progress"] != "Delivered" {
+		t.Fatal(v)
+	}
+	attention(0)
+	if n := e.Count(`SELECT count(*) FROM audit_log WHERE path LIKE '%/close' AND result_status=200 AND target_name=$1 AND request_summary->>'reason'=$2`, oid, why["reason"]); n != 1 {
+		t.Fatalf("%d audit records of the settlement", n)
+	}
+
+	// A restored control plane: turning a switch does not end the
+	// protection, ending it turns no switch on.
+	settings := map[string]any{"payments": true, "sales": true, "cleanup": false, "confirm": "payments"}
+	e.Exec(pg.HoldCommerce)
+	if v := x.admin("PUT", "/payments/settings", settings, 409)["error"].(map[string]any)["details"].(map[string]any); v["reason"] != "RecoveryActive" {
+		t.Fatal(v)
+	}
+	x.admin("POST", "/payments/end-recovery", map[string]any{"reason": "compared", "confirm": "payments"}, 400)
+	if v := x.admin("POST", "/payments/end-recovery", map[string]any{"reason": "compared", "confirm": "recovery"}, 200); v["recovery"] != false || v["payments"] != false || v["cleanup"] != false {
+		t.Fatal(v)
+	}
+	e.Exec(`UPDATE commerce_settings SET cleanup_off='ScanGap'`)
+	if v := x.admin("GET", "/status/brief", nil, 200)["portal"].(map[string]any); v["cleanupOff"] != "ScanGap" {
+		t.Fatal(v)
+	}
+	if v := x.admin("PUT", "/payments/settings", settings, 200); v["payments"] != true || v["cleanupOff"] != nil {
+		t.Fatal(v)
+	}
+	x.admin("POST", "/orders/"+oid+"/hold", map[string]any{"reason": "too late"}, 409)
+
 	// Not while there is an environment, whatever happens to it.
 	x.user("DELETE", "/me", leave, 409, "Conflict/OwnsTenants")
 	x.admin("DELETE", "/tenants/"+id+"?grace=3600&confirm="+id, nil, 200)
@@ -297,8 +359,8 @@ func TestWholeWay(t *testing.T) {
 			t.Errorf("%d %s left", n, what)
 		}
 	}
-	if n := e.Count(`SELECT count(*) FROM environment_requests WHERE state = 'Approved' AND tenant_id = $1`, id); n != 1 {
-		t.Errorf("%d requests kept", n)
+	if n := e.Count(`SELECT count(*) FROM orders WHERE state='Paid' AND user_id IS NULL AND tenant_id=$1`, id); n != 1 {
+		t.Errorf("%d orders kept", n)
 	}
 
 	// No secret went where it does not belong (06 M14).

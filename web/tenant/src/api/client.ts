@@ -54,6 +54,7 @@ export function serverNow(): number {
 }
 
 export interface SendOptions {
+  idempotencyKey?: string;
   /** A 401 is a wrong password or "nobody is logged in", not a lost session. */
   login?: boolean;
 }
@@ -78,7 +79,11 @@ async function send<T>(method: string, path: string, body: object | undefined, o
   try {
     res = await fetch(PREFIX + path, {
       method,
-      headers: { Accept: "application/json", ...(body !== undefined && { "Content-Type": "application/json" }) },
+      headers: {
+        ...(options.idempotencyKey && { "Idempotency-Key": options.idempotencyKey }),
+        Accept: "application/json",
+        ...(body !== undefined && { "Content-Type": "application/json" }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
       cache: "no-store",
@@ -91,7 +96,7 @@ async function send<T>(method: string, path: string, body: object | undefined, o
   if (!Number.isNaN(date)) clock = { server: date, here: performance.now() };
 
   if (res.ok) {
-    if (res.status === 204 || res.status === 202) return undefined as T;
+    if (res.status === 204 || (res.status === 202 && path !== "/orders")) return undefined as T;
     try {
       return (await res.json()) as T;
     } catch {

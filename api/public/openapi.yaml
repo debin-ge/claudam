@@ -113,18 +113,121 @@ components:
           items: {type: object, properties: {id: {type: string}, phase: {type: string}, ownershipState: {type: string, enum: [Assigned, Transferring]}}}
         createdAt: {type: string, format: date-time}
         lastLoginAt: {type: [string, "null"], format: date-time}
-    EnvironmentRequest:
+    Product:
       type: object
+      additionalProperties: false
+      required: [id, version, name, description, months, amount, currency, published, allowNew, allowRenew, position]
       properties:
         id: {type: string}
-        user: {$ref: "#/components/schemas/PortalUserRef"}
-        purpose: {type: string, description: Untrusted text; empty once the user closed the account}
-        state: {type: string, enum: [Pending, Approved, Rejected, Withdrawn]}
-        reason: {type: string, description: What the operator wrote for the user when rejecting it}
-        tenant: {type: [string, "null"], description: The tenant opened for it}
+        version: {type: integer}
+        name: {type: string}
+        description: {type: string}
+        months: {type: integer}
+        amount: {type: integer}
+        currency: {type: string}
+        published: {type: boolean}
+        allowNew: {type: boolean}
+        allowRenew: {type: boolean}
+        position: {type: integer}
+    Order:
+      type: object
+      additionalProperties: false
+      required: [id, kind, product, state, progress, createdAt, expiresAt, userId, email, sessionId, intentId, held, issue, provider, cancelled]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [New, Renew]}
+        product: {$ref: "#/components/schemas/Product"}
+        state: {type: string, enum: [PendingPayment, Processing, Paid, Closed]}
+        progress: {type: string, enum: [Waiting, Preparing, Queued, Attention, Restoring, Delivered, Closed]}
+        environmentId: {type: string}
         createdAt: {type: string, format: date-time}
-        decidedAt: {type: [string, "null"], format: date-time}
-        decidedBy: {type: string, description: "As the audit log's actor; empty while Pending"}
+        expiresAt: {type: string, format: date-time}
+        paidAt: {type: string, format: date-time}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        adjustment: {type: string}
+        userId: {type: string}
+        email: {type: string}
+        sessionId: {type: string}
+        intentId: {type: string}
+        held: {type: boolean}
+        issue: {type: string}
+        reason: {type: string, description: Why the last check or delivery did not succeed. A code}
+        provider: {type: string}
+        cancelled: {type: boolean}
+        attempts: {type: integer}
+        checkedAt: {type: string, format: date-time}
+    Term:
+      type: object
+      additionalProperties: false
+      required: [state, canRenew]
+      properties:
+        state: {type: string, enum: [PendingDelivery, Active, Suspended, Restoring, Ending, Ended]}
+        expiresAt: {type: string, format: date-time}
+        retainUntil: {type: string, format: date-time}
+        anchor: {type: string, format: date-time}
+        months: {type: integer}
+        lastRenewedAt: {type: string, format: date-time}
+        stopConfirmed: {type: boolean}
+        countdownPaused: {type: boolean, description: The operator stopped the work VM. The data is kept until the stop is lifted}
+        renewalId: {type: string}
+        canRenew: {type: boolean}
+    OrderList:
+      type: object
+      additionalProperties: false
+      required: [items, nextBefore]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Order"}}
+        nextBefore: {type: [string, "null"]}
+    ProductInput:
+      type: object
+      additionalProperties: false
+      required: [name, description, months, amount, currency, published, allowNew, allowRenew, position]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        months: {type: integer}
+        amount: {type: integer}
+        currency: {type: string}
+        published: {type: boolean}
+        allowNew: {type: boolean}
+        allowRenew: {type: boolean}
+        position: {type: integer}
+    EditProduct:
+      type: object
+      additionalProperties: false
+      required: [version, product]
+      properties:
+        version: {type: integer}
+        product: {$ref: "#/components/schemas/ProductInput"}
+    Catalog:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Product"}}
+    PaymentSettings:
+      type: object
+      additionalProperties: false
+      required: [sales, payments, cleanup, confirm]
+      properties:
+        sales: {type: boolean}
+        payments: {type: boolean}
+        cleanup: {type: boolean}
+        confirm: {type: string}
+    PaymentStatus:
+      type: object
+      additionalProperties: false
+      required: [mode, sales, payments, cleanup, recovery]
+      properties:
+        mode: {type: string}
+        sales: {type: boolean}
+        payments: {type: boolean}
+        cleanup: {type: boolean}
+        recovery: {type: boolean, description: Restored or taken over. Nothing is collected, delivered or destroyed until it is ended}
+        cleanupOff: {type: string, enum: [ScanGap, ClockBack, BulkExpiry], description: Why the automatic deletion turned itself off}
+        lastEvent: {type: string, format: date-time}
+        lastCheck: {type: string, format: date-time}
     TenantOwnership:
       type: object
       description: Who a tenant belongs to, and how far a handover is (05 §2.8)
@@ -940,7 +1043,11 @@ paths:
                     description: The user portal (03 §4.12)
                     properties:
                       enabled: {type: boolean, description: CLAUDAM_USER_ORIGIN is set}
-                      pendingRequests: {type: integer, description: Requests for a tenant waiting for an answer}
+                      outstanding: {type: integer}
+                      issues: {type: integer}
+                      suspended: {type: integer}
+                      ending: {type: integer}
+                      cleanupOff: {type: string, description: Why the automatic deletion turned itself off. Empty if it did not}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
   /api/v1/status/brief:
@@ -971,7 +1078,11 @@ paths:
                     description: The user portal (03 §4.12)
                     properties:
                       enabled: {type: boolean, description: CLAUDAM_USER_ORIGIN is set}
-                      pendingRequests: {type: integer, description: Requests for a tenant waiting for an answer}
+                      outstanding: {type: integer}
+                      issues: {type: integer}
+                      suspended: {type: integer}
+                      ending: {type: integer}
+                      cleanupOff: {type: string, description: Why the automatic deletion turned itself off. Empty if it did not}
         "401": {$ref: "#/components/responses/Error"}
   /api/v1/meta:
     get:
@@ -1735,63 +1846,168 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
         "503": {$ref: "#/components/responses/Error"}
-  /api/v1/environment-requests:
+  /api/v1/products:
     get:
-      summary: "Users' requests for a tenant, newest first (03 §4.13)"
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Catalog"}}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ProductInput"}}}
+      responses:
+        "201":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Product"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders:
+    get:
       parameters:
-        - {name: state, in: query, schema: {type: string, enum: [Pending, Approved, Rejected, Withdrawn]}}
-        - {name: user, in: query, description: A user's id, schema: {type: string}}
-        - {name: before, in: query, description: The previous page's nextBefore, schema: {type: string}}
-        - {$ref: "#/components/parameters/PageLimit"}
+        - {name: id, in: query, schema: {type: string}}
+        - {name: user, in: query, schema: {type: string}}
+        - {name: tenant, in: query, schema: {type: string}}
+        - {name: state, in: query, schema: {type: string}}
+        - {name: progress, in: query, schema: {type: string}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer}}
+        - {name: before, in: query, schema: {type: string}}
       responses:
         "200":
           description: OK
-          content: {application/json: {schema: {type: object, properties: {items: {type: array, items: {$ref: "#/components/schemas/EnvironmentRequest"}}, nextBefore: {type: [string, "null"], description: "The last item's id when the page is full"}}}}}
-        "400": {$ref: "#/components/responses/Error"}
-  /api/v1/environment-requests/{id}/approve:
-    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+          content: {application/json: {schema: {$ref: "#/components/schemas/OrderList"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders/{id}:
+    get:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/products/{id}:
+    patch:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/EditProduct"}}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Product"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders/{id}/reconcile:
     post:
-      summary: Approve a request and open its tenant
-      description: >-
-        The tenant, its owner and the end of the request come in one transaction. Approving it again answers with
-        the same tenant. 409 details.reason: AlreadyDecided, UserDisabled, TenantLimitReached. The tenant
-        gets all install items, as at POST /api/v1/tenants.
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders/{id}/hold:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              additionalProperties: false
-      responses:
-        "200":
-          description: OK
-          content: {application/json: {schema: {type: object, properties: {tenant: {type: object, properties: {id: {type: string}, phase: {type: string}}}}}}}
-        "400": {$ref: "#/components/responses/Error"}
-        "404": {$ref: "#/components/responses/Error"}
-        "409": {$ref: "#/components/responses/Error"}
-        "503": {$ref: "#/components/responses/Error"}
-  /api/v1/environment-requests/{id}/reject:
-    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
-    post:
-      summary: Reject a request; 409 AlreadyDecided when it is no longer Pending
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
+              required: [reason]
               properties:
-                reason: {type: string, maxLength: 500, description: Shown and mailed to the user; not in the audit log}
+                reason: {type: string, maxLength: 200}
       responses:
         "200":
           description: OK
-          content: {application/json: {schema: {$ref: "#/components/schemas/EnvironmentRequest"}}}
-        "400": {$ref: "#/components/responses/Error"}
-        "404": {$ref: "#/components/responses/Error"}
-        "409": {$ref: "#/components/responses/Error"}
-        "503": {$ref: "#/components/responses/Error"}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders/{id}/close:
+    post:
+      summary: Settle an order the provider's answers cannot end. Neither delivers nor refunds (14 §1)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, maxLength: 200}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders/{id}/release:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, maxLength: 200}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/orders/{id}/retry:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/payments/status:
+    get:
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/PaymentStatus"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/payments/settings:
+    put:
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/PaymentSettings"}}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/PaymentStatus"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/payments/end-recovery:
+    post:
+      summary: End the protection after a restore or a takeover. The switches stay off (14 §4)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, confirm]
+              properties:
+                reason: {type: string, maxLength: 200}
+                confirm: {type: string, enum: [recovery]}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/PaymentStatus"}}}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/announcements:
     get:
       summary: What users are told, the latest start first (03 §4.13)
@@ -2787,6 +3003,7 @@ paths:
                   owner: {$ref: "#/components/schemas/PortalUserRef"}
                   ownership: {$ref: "#/components/schemas/TenantOwnership"}
                   access: {$ref: "#/components/schemas/Access"}
+                  term: {$ref: "#/components/schemas/Term"}
                   services: {$ref: "#/components/schemas/TenantServices"}
                   history:
                     type: array
@@ -3052,6 +3269,7 @@ paths:
                 type: object
                 properties:
                   generation: {type: [integer, "null"], description: null when the tenant is not scheduled yet}
+                  term: {$ref: "#/components/schemas/Term"}
                   services: {$ref: "#/components/schemas/TenantServices"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
@@ -3082,6 +3300,7 @@ paths:
               schema:
                 type: object
                 properties:
+                  term: {$ref: "#/components/schemas/Term"}
                   services: {$ref: "#/components/schemas/TenantServices"}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}

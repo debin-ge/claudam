@@ -13,6 +13,7 @@ import (
 	"claudam/internal/control/scheduler"
 	"claudam/internal/control/tenants"
 	"claudam/internal/resources"
+	"claudam/internal/store/pg"
 )
 
 // The status schemas of api/public/openapi.yaml have the same property
@@ -67,12 +68,12 @@ func TestStatusSchemasMatchStructs(t *testing.T) {
 		"TenantServicesBlocked": tenants.ServicesBlocked{},
 		"TenantServicePort":     tenants.ServicePortView{},
 		// The user portal's side (03 §4.13).
-		"PortalUserRef":      tenants.OwnerRef{},
-		"PortalUser":         userRow{},
-		"EnvironmentRequest": envRequestRow{},
-		"TenantOwnership":    tenants.OwnershipView{},
-		"OwnershipCleanup":   tenants.Cleanup{},
-		"Announcement":       announcementRow{},
+		"PortalUserRef":    tenants.OwnerRef{},
+		"PortalUser":       userRow{},
+		"Term":             pg.Term{},
+		"TenantOwnership":  tenants.OwnershipView{},
+		"OwnershipCleanup": tenants.Cleanup{},
+		"Announcement":     announcementRow{},
 	}
 	for name, v := range pairs {
 		s, ok := schemas[name]

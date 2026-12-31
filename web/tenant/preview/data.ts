@@ -1,6 +1,20 @@
 // Made-up data for the preview. Addresses are the documentation ranges, and
 // nothing here is a real key.
-import type { Activity, Announcement, ApiKey, Environment, EnvironmentRequest, Me, Meridian, Options, ServicePort, Session, SoftwareItem, Subscription } from "../src/api/types";
+import type {
+  Activity,
+  Announcement,
+  ApiKey,
+  Environment,
+  Order,
+  Catalog,
+  Me,
+  Meridian,
+  Options,
+  ServicePort,
+  Session,
+  SoftwareItem,
+  Subscription,
+} from "../src/api/types";
 import { TERMS_VERSION } from "../src/lib/terms";
 
 export const origin = "https://claudam.example";
@@ -50,11 +64,32 @@ export const environment: Environment = {
 
 export const privateKey = "（样子：真的页面上，这里是私钥的全文）";
 
-export const request: EnvironmentRequest = {
-  id: "req_1",
-  state: "Pending",
-  purpose: "给一个小网站做构建和测试",
+export const catalog: Catalog = {
+  sales: true,
+  payments: true,
+  simulation: true,
+  items: [1, 3].map((months, i) => ({
+    id: "prd_" + months,
+    version: 1,
+    months,
+    name: i ? "季度环境" : "月度环境",
+    description: "独立 Linux 虚拟机与专属出口 IP",
+    amount: i ? 3900 : 1500,
+    currency: "USD",
+    published: true,
+    allowNew: true,
+    allowRenew: true,
+    position: i,
+  })),
+};
+export const order: Order = {
+  id: "ord_1",
+  kind: "New",
+  product: catalog.items[0]!,
+  state: "PendingPayment",
+  progress: "Waiting",
   createdAt: "2026-12-24T10:12:00Z",
+  expiresAt: "2026-12-24T11:12:00Z",
 };
 
 export const announcements: Announcement[] = [
@@ -77,7 +112,7 @@ export const activity: Activity[] = [
   { id: "6", at: "2026-12-24T13:40:00Z", text: "看登录私钥", address: "198.51.100.20" },
   { id: "4", at: "2026-12-24T13:15:00Z", text: "改密码", address: "198.51.100.20" },
   { id: "3", at: "2026-12-24T13:14:00Z", text: "用 Google 登录", address: "198.51.100.20" },
-  { id: "2", at: "2026-12-24T10:12:00Z", text: "提交申请", address: "198.51.100.20" },
+  { id: "2", at: "2026-12-24T10:12:00Z", text: "提交订单", address: "198.51.100.20" },
   { id: "1", at: "2026-12-24T10:05:00Z", text: "注册账号", address: "198.51.100.20" },
 ];
 

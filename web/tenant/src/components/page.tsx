@@ -52,7 +52,7 @@ export function Section({
   );
 }
 
-export function Fields({ rows }: { rows: [ReactNode, ReactNode][] }) {
+export function Fields({ rows }: { rows: (readonly [ReactNode, ReactNode])[] }) {
   return (
     <dl className="grid grid-cols-[max-content_1fr] items-baseline gap-x-6 gap-y-2.5 text-sm">
       {rows.map(([k, v], i) => (

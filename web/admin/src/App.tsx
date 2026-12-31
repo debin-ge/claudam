@@ -17,7 +17,7 @@ import { NotFound } from "./pages/NotFound";
 import { OverviewPage } from "./pages/Overview";
 import { ProxiesPage } from "./pages/Proxies";
 import { AuditPage, BackupsPage } from "./pages/Records";
-import { RequestsPage } from "./pages/Requests";
+import { ProductsPage, OrdersPage } from "./pages/Commerce";
 import { SystemPage } from "./pages/System";
 import { SoftwarePage } from "./pages/Software";
 import { TemplatesPage } from "./pages/Templates";
@@ -54,7 +54,9 @@ export function createApp(dev: DevSetup | null = null) {
     { path: "software", element: <SoftwarePage /> },
     { path: "users", element: <UsersPage /> },
     { path: "users/:id", element: <UserDetailPage /> },
-    { path: "requests", element: <RequestsPage /> },
+    { path: "requests", element: <Navigate to="/orders" replace /> },
+    { path: "products", element: <ProductsPage /> },
+    { path: "orders", element: <OrdersPage /> },
     { path: "announcements", element: <AnnouncementsPage /> },
     { path: "events", element: <EventsPage /> },
     { path: "audit", element: <AuditPage /> },

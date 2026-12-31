@@ -119,9 +119,7 @@ function Tenant({ t, meta }: { t: TenantDetail; meta: Meta | undefined }) {
         {s ? (
           <Conditions meta={meta} kind="Tenant" conditions={s.conditions} generation={t.generation} observed={s.observedGeneration} />
         ) : (
-          <p className="text-sm text-muted-foreground">
-            agent 还没报状态{t.generation != null && `（已下发第 ${t.generation} 版）`}
-          </p>
+          <p className="text-sm text-muted-foreground">agent 还没报状态{t.generation != null && `（已下发第 ${t.generation} 版）`}</p>
         )}
       </Section>
 
@@ -164,6 +162,28 @@ function Tenant({ t, meta }: { t: TenantDetail; meta: Meta | undefined }) {
         <TenantServices t={t} />
       </Section>
 
+      {t.term && (
+        <Section title="服务期限">
+          <Fields
+            rows={[
+              [
+                "状态",
+                { PendingDelivery: "待交付", Active: "使用中", Suspended: "已暂停", Restoring: "恢复中", Ending: "待销毁", Ended: "已结束" }[t.term.state],
+              ],
+              ["停机回报", t.term.state === "Suspended" || t.term.state === "Ending" ? (t.term.stopConfirmed ? "已确认" : "等待对应版本回报") : "—"],
+              ["最近续费生效", <Time at={t.term.lastRenewedAt} />],
+              ["到期", <Time at={t.term.expiresAt} />],
+              ["保留至", t.term.countdownPaused ? "管理员停机中，不计时。解除后重新给 7 天" : <Time at={t.term.retainUntil} />],
+              [
+                "记录",
+                <Link className="underline" to={"/orders?tenant=" + t.id}>
+                  查看相关订单
+                </Link>,
+              ],
+            ]}
+          />
+        </Section>
+      )}
       <Section title="归属" description="这一组归用户端的哪位用户：用户在用户端能看到它、换登录密钥；开关机、重装、服务端口仍由你来做">
         <TenantOwner t={t} />
       </Section>

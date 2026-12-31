@@ -63,6 +63,11 @@ func TestPagesHaveWordsForRefusals(t *testing.T) {
 	fields["name"] = true
 	// Only a page with a fault of its own, or no page at all, gets these.
 	delete(fields, "Content-Type")
+	delete(fields, "signature")       // authenticated provider only
+	delete(fields, "Idempotency-Key") // always provided by the client
+	for _, name := range []string{"SoldOut", "ProductChanged", "KeyReused", "CannotRenew", "CheckoutClosed"} {
+		reasons[name] = true
+	}
 	delete(codes, "Forbidden")
 	delete(codes, "SchemaInvalidValue")
 	// The pages go by the status, 500.

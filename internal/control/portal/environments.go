@@ -62,6 +62,7 @@ var (
 // the same transaction. The record names the key: a login key by its
 // fingerprint, an API key by its id.
 type KeyChange struct {
+	Revoke          bool
 	UserID, Session string
 	Audit           func(key string) pg.Audit
 }
@@ -76,8 +77,9 @@ type LoginKey struct {
 // one by one: nothing here may name the host, the proxy, a reason or the
 // operator's note (12 §2.2).
 type Environment struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
+	Term  *pg.Term `json:"term,omitempty"`
+	ID    string   `json:"id"`
+	State string   `json:"state"`
 	// Power, EgressIP, Resources and DeliveredAt are nil while unknown.
 	Power              *string               `json:"power"`
 	EgressIP           *string               `json:"egressIP"`
@@ -167,7 +169,7 @@ func (c *call) keyChange(status int) KeyChange { return c.changeOf("fingerprint"
 // changeOf is this request as a change to a key; the record has what it is
 // called under name.
 func (c *call) changeOf(name string, status int) KeyChange {
-	return KeyChange{UserID: c.user.ID, Session: c.session.ID, Audit: func(key string) pg.Audit {
+	return KeyChange{Revoke: c.r.Method == http.MethodDelete, UserID: c.user.ID, Session: c.session.ID, Audit: func(key string) pg.Audit {
 		if key != "" {
 			c.summary[name] = key
 		}

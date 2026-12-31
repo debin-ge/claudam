@@ -30,6 +30,7 @@ import (
 // The keys of the tenants' Meridians are in the same table, as digests, so
 // that a port and what opens it are always of one time (docs/13 §3).
 type Routes struct {
+	Now   func() time.Time
 	DB    *pg.DB
 	Vault *vault.Vault
 	Log   *slog.Logger
@@ -46,7 +47,18 @@ type Routes struct {
 	used   map[string]time.Time // Meridian keys used since the last SaveUses
 }
 
+func (r *Routes) expired(t route) bool {
+	if t.until == nil {
+		return false
+	}
+	if r.Now != nil {
+		return !r.Now().Before(*t.until)
+	}
+	return !time.Now().Before(*t.until)
+}
+
 type route struct {
+	until   *time.Time
 	origin  resources.MeridianKeyData
 	tag     string
 	gateway netip.Addr
@@ -81,7 +93,7 @@ func (r *Routes) LookupRoute(idKey string, port int) (netip.AddrPort, ServicePor
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	t, ok := r.byKey[idKey]
-	if !ok {
+	if !ok || r.expired(t) {
 		return netip.AddrPort{}, ServicePort{}, "", false
 	}
 	p, ok := portIn(t.ports, port)
@@ -109,6 +121,9 @@ func (r *Routes) SubscriptionTarget(id string) (netip.AddrPort, string, resource
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	t := r.byKey[core.IDKey(id)]
+	if r.expired(t) {
+		return netip.AddrPort{}, "", resources.MeridianKeyData{}, false
+	}
 	p, ok := meridianPort(t.ports)
 	if !ok {
 		return netip.AddrPort{}, "", resources.MeridianKeyData{}, false
@@ -137,6 +152,9 @@ func (r *Routes) Authorize(idKey string, port int, tag string, keys ...string) (
 	r.mu.RLock()
 	t := r.byKey[idKey]
 	r.mu.RUnlock()
+	if r.expired(t) {
+		return origin, false, false
+	}
 	p, ok := portIn(t.ports, port)
 	if !ok || !p.Meridian || tag != t.tag || tag != "" && !t.origin.Valid() {
 		return
@@ -249,31 +267,32 @@ func (r *Routes) read(ctx context.Context, id, owner string) (map[string]route, 
 		(SELECT COALESCE(jsonb_object_agg(encode(k.digest, 'hex'), k.id), '{}') FROM meridian_keys k WHERE k.tenant_id = t.id),
  ARRAY(SELECT port FROM meridian_ports WHERE tenant_id=t.id
  UNION SELECT jsonb_array_elements_text(r.spec->'work'->'meridianPorts')::int), r.spec->'work'->'meridian', COALESCE(t.meridian_ready_inc,0),
- COALESCE((r.spec->'work'->>'incarnation')::bigint,0), t.host, sk.ciphertext, sk.nonce, COALESCE(sk.key_id,'')
+ COALESCE((r.spec->'work'->>'incarnation')::bigint,0), t.host, sk.ciphertext, sk.nonce, COALESCE(sk.key_id,''),d.expires_at
 		FROM tenants t JOIN resources r ON r.host = t.host AND r.kind = 'Tenant' AND r.name = t.id AND r.deleted_at IS NULL
-		LEFT JOIN users u ON u.id = t.owner_user_id
+		LEFT JOIN users u ON u.id = t.owner_user_id LEFT JOIN tenant_terms d ON d.tenant_id=t.id
  LEFT JOIN secrets sk ON sk.host=t.host AND sk.name='meridian-'||t.id AND sk.type='MeridianKey'
  AND sk.version=(r.spec->'work'->'meridian'->'key'->>'version')::bigint AND sk.purged_at IS NULL
 		WHERE ($1 = '' OR t.id = $1) AND ($2 = '' OR t.owner_user_id = $2) AND t.service_ports <> '[]'::jsonb AND t.delivered_at IS NOT NULL AND t.purged_at IS NULL
-		AND r.held_reason IS NULL AND t.phase NOT IN ('PendingDeletion', 'Deleting', 'Deleted', 'Purged') AND r.spec->>'state' = 'Present'`, id, owner)
+		AND (d.state IS NULL OR d.state='Active') AND r.held_reason IS NULL AND t.phase NOT IN ('PendingDeletion', 'Deleting', 'Deleted', 'Purged') AND r.spec->>'state' = 'Present'`, id, owner)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]route{}
 	var tid, egress, user string
 	var disabled bool
+	var until *time.Time
 	var ports []ServicePort
 	var reserved []int
 	var m *resources.MeridianSpec
 	var ready, inc int64
 	var sk pg.Secret
 	var keys map[string]string
-	_, err = pgx.ForEachRow(rows, []any{&tid, &ports, &egress, &user, &disabled, &keys, &reserved, &m, &ready, &inc, &sk.Host, &sk.Ciphertext, &sk.Nonce, &sk.KeyID}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&tid, &ports, &egress, &user, &disabled, &keys, &reserved, &m, &ready, &inc, &sk.Host, &sk.Ciphertext, &sk.Nonce, &sk.KeyID, &until}, func() error {
 		p, err := netip.ParsePrefix(egress)
 		if err != nil {
 			return fmt.Errorf("tenant %s: egress address: %w", tid, err)
 		}
-		rt := route{gateway: p.Addr(), owner: user, keys: keys}
+		rt := route{until: until, gateway: p.Addr(), owner: user, keys: keys}
 		if m != nil && m.Key.Name == core.MeridianSecretName(tid) && inc > 0 && inc == ready && r.Vault != nil && sk.KeyID != "" {
 			sk.Name, sk.Version = m.Key.Name, m.Key.Version
 			var body struct {

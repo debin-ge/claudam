@@ -376,31 +376,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/requests": {
+    "/products": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * The user's own requests
-         * @description The latest 50, newest first.
-         */
-        get: operations["listRequests"];
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Catalog"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
         put?: never;
-        /**
-         * Ask for an environment
-         * @description 409 RequestPending while one is waiting, 409 TenantLimitReached when the account has as many environments as it may.
-         */
-        post: operations["submitRequest"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/requests/{request}": {
+    "/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    before?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OrderList"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Buy"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Checkout"];
+                    };
+                };
+                /** @description Order saved, waiting for checkout verification */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Checkout"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Order"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/checkout": {
         parameters: {
             query?: never;
             header?: never;
@@ -409,12 +532,158 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post?: never;
-        /**
-         * Withdraw a request
-         * @description 409 AlreadyDecided when it is no longer waiting.
-         */
-        delete: operations["withdrawRequest"];
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Empty"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Checkout"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Empty"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Checkout"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orders/{id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["Empty"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Checkout"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/stripe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "Stripe-Signature": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, unknown>;
+                };
+            };
+            responses: {
+                /** @description OK */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -815,21 +1084,78 @@ export interface components {
             name: string;
             description: string;
         };
-        EnvironmentRequest: {
+        Product: {
+            id: string;
+            version: number;
+            name: string;
+            description: string;
+            months: number;
+            amount: number;
+            currency: string;
+            published: boolean;
+            allowNew: boolean;
+            allowRenew: boolean;
+            position: number;
+        };
+        Order: {
             id: string;
             /** @enum {string} */
-            state: "Pending" | "Approved" | "Rejected" | "Withdrawn";
-            purpose: string;
+            kind: "New" | "Renew";
+            product: components["schemas"]["Product"];
+            /** @enum {string} */
+            state: "PendingPayment" | "Processing" | "Paid" | "Closed";
+            /** @enum {string} */
+            progress: "Waiting" | "Preparing" | "Queued" | "Attention" | "Restoring" | "Delivered" | "Closed";
+            environmentId?: string;
             /** Format: date-time */
             createdAt: string;
-            /**
-             * Format: date-time
-             * @description Left out while Pending.
-             */
-            decidedAt?: string;
-            /** @description What the operator wrote when rejecting it; left out when nothing. */
-            reason?: string;
-            /** @description The environment opened for it; only when Approved. */
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            startsAt?: string;
+            /** Format: date-time */
+            endsAt?: string;
+            adjustment?: string;
+        };
+        Term: {
+            /** @enum {string} */
+            state: "PendingDelivery" | "Active" | "Suspended" | "Restoring" | "Ending" | "Ended";
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: date-time */
+            retainUntil?: string;
+            /** Format: date-time */
+            anchor?: string;
+            months?: number;
+            /** Format: date-time */
+            lastRenewedAt?: string;
+            stopConfirmed?: boolean;
+            /** @description The operator stopped the work VM. The data is kept until the stop is lifted */
+            countdownPaused?: boolean;
+            renewalId?: string;
+            canRenew: boolean;
+        };
+        OrderList: {
+            items: components["schemas"]["Order"][];
+            nextBefore: string;
+        };
+        Catalog: {
+            items: components["schemas"]["Product"][];
+            sales: boolean;
+            payments: boolean;
+            simulation: boolean;
+        };
+        Checkout: {
+            order: components["schemas"]["Order"];
+            url?: string;
+        };
+        Buy: {
+            productId: string;
+            productVersion: number;
+            /** @enum {string} */
+            kind: "New" | "Renew";
             environmentId?: string;
         };
         Announcement: {
@@ -845,6 +1171,7 @@ export interface components {
          *     yet or does not apply; null never means zero.
          */
         Environment: {
+            term?: components["schemas"]["Term"];
             id: string;
             /**
              * @description docs/12 §6.
@@ -1539,82 +1866,6 @@ export interface operations {
                         items: components["schemas"]["SoftwareItem"][];
                     };
                 };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    listRequests: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The list. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["EnvironmentRequest"][];
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    submitRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description What it is for. */
-                    purpose: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Submitted. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EnvironmentRequest"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    withdrawRequest: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                request: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["Empty"];
-            };
-        };
-        responses: {
-            /** @description Withdrawn. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             default: components["responses"]["Error"];
         };

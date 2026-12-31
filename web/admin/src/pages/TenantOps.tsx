@@ -70,6 +70,9 @@ export function TenantActions({ t }: { t: TenantDetail }) {
   const notOnHost = onHost(t);
   const why = unchangeable(t);
   const power = ((t.spec ?? {}) as Spec).work?.power ?? "";
+  // A paid term that ran out: only a renewal starts the VM. The operator can
+  // still lift their own stop, which otherwise keeps the user from renewing.
+  const paused = !!t.term && !["Active", "PendingDelivery"].includes(t.term.state);
   const action = (name: "verify" | "restart-gateway-services" | "retry", body?: object) => async () => {
     const r = await tenantAction(id, name, body);
     return { kind: "action" as const, actionId: r.actionId };
@@ -144,7 +147,9 @@ export function TenantActions({ t }: { t: TenantDetail }) {
             label="取消删除（保留期内）"
             verb="取消删除"
             icon={<RotateCcwIcon />}
-            hint="组回到删除之前的样子，工作 VM 的电源恢复为之前的设置；保留期一过就删了，不能再取消"
+            hint={
+              "组回到删除之前的样子，工作 VM 的电源恢复为之前的设置；保留期一过就删了，不能再取消" + (paused ? "。用户重新有 7 天续费期，并收到邮件" : "")
+            }
             run={async () => {
               const r = await undeleteTenant(id);
               return { kind: "done", body: <p className="text-success-text">已撤销，现在是 {r.phase}</p> };
@@ -159,11 +164,26 @@ export function TenantActions({ t }: { t: TenantDetail }) {
               {power && <code className="ml-1 font-mono text-xs">{power}</code>}。关机时租户会断开，数据不动；「不管电源」就是 agent 不再替它开关机
             </>
           }
-          why={!gate.disabled ? why : undefined}
+          why={
+            gate.disabled
+              ? undefined
+              : (why ??
+                (!paused
+                  ? undefined
+                  : t.term?.countdownPaused
+                    ? "服务已到期。解除停机限制后机器仍关着，用户重新有 7 天续费期并收到邮件，续费后自动开机"
+                    : "服务已到期，用户续费后自动开机"))
+          }
         >
-          {powerButton("Running", "开机", <PowerIcon />)}
-          {powerButton("Stopped", "关机（租户会断开）", <PowerOffIcon />)}
-          {powerButton("Unmanaged", "不管电源")}
+          {!paused ? (
+            <>
+              {powerButton("Running", "开机", <PowerIcon />)}
+              {powerButton("Stopped", "关机（租户会断开）", <PowerOffIcon />)}
+              {powerButton("Unmanaged", "不管电源")}
+            </>
+          ) : (
+            t.term?.countdownPaused && <OpButton ops={ops} gate={gate} label="解除停机限制" run={setPower("Unmanaged")} disabled={!!why} title={why} />
+          )}
         </OpLine>
       </OpBar>
       <OpOutcome ops={ops} observed={t.status?.observedGeneration} />

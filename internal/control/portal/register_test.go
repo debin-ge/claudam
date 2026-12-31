@@ -581,9 +581,8 @@ func TestNotices(t *testing.T) {
 		kind, want string
 		data       pg.NoticeData
 	}{
-		{pg.NoticeApproved, "k7m2", pg.NoticeData{Environment: "k7m2"}},
-		{pg.NoticeRejected, "没有写用途", pg.NoticeData{Reason: "没有写用途"}},
-		{pg.NoticeRejected, "没有", pg.NoticeData{}},
+		{"RequestsClosed", "原申请已关闭", pg.NoticeData{}},
+		{"PaymentReceived", "ord_1", pg.NoticeData{Order: "ord_1"}},
 		{pg.NoticeDelivered, "k7m2", pg.NoticeData{Environment: "k7m2"}},
 		{pg.NoticeAnnouncement, "今晚维护半小时", pg.NoticeData{Announcement: "ann_1"}},
 	} {
@@ -645,6 +644,52 @@ func TestNotices(t *testing.T) {
 	x.notice(u.ID, "Nonsense", pg.NoticeData{})
 	if m := x.take(p); len(m) != 0 || left() != 0 {
 		t.Fatalf("unknown kind: %+v, %d left", m, left())
+	}
+}
+
+// A term that ran out under the operator's stop has no deadline to name and
+// cannot be renewed; once the stop is lifted, the mail names the new one.
+func TestNoticesOfStoppedTerm(t *testing.T) {
+	x := newEnv(t)
+	p := x.withMail(false)
+	u := x.addUser(alice, password)
+	x.exec(`INSERT INTO products VALUES ('prd_1',1,'x','x',1,500,'USD',true,true,true,1)`)
+	x.exec(`INSERT INTO tenants (id, phase, owner_user_id, owner_version, ownership_state) VALUES ('k7m2p3', 'Ready', $1, 1, 'Assigned')`, u.ID)
+	x.exec(`INSERT INTO orders (id,user_id,kind,product_id,snapshot,terms_version,request_key,tenant_id,owner_version,state,created_at,expires_at,next_check)
+ VALUES ('ord_1',$1,'New','prd_1','{}','1','k','k7m2p3',1,'Paid',now(),now(),now())`, u.ID)
+	until := x.now().Add(-time.Hour)
+	x.exec(`INSERT INTO tenant_terms (tenant_id,purchase_id,owner_version,state,anchor,months,expires_at,retain_until,previous_power)
+ VALUES ('k7m2p3','ord_1',1,'Suspended',$1,1,$1,$1,'Stopped')`, until)
+	data := pg.NoticeData{Environment: "k7m2p3", Version: 1}
+	x.notice(u.ID, "TermSuspended", data)
+	if m := x.take(p); len(m) != 1 || !strings.Contains(m[0].Text, "管理员停机") || strings.Contains(m[0].Text, "销毁") || strings.Contains(m[0].Text, until.UTC().Format(time.RFC3339)) {
+		t.Fatalf("%+v", m)
+	}
+	for _, kind := range []string{"RetentionEnding", "RetentionExtended"} {
+		x.notice(u.ID, kind, data)
+		if m := x.take(p); len(m) != 0 || x.count(`SELECT count(*) FROM mail_outbox`) != 0 {
+			t.Fatalf("%s during the stop: %+v", kind, m)
+		}
+	}
+	// The deletion is on its way: when, and who can still stop it.
+	x.s.Contact = "help" + "@claudam.example"
+	until = x.now().Add(24 * time.Hour)
+	x.exec(`UPDATE tenant_terms SET state='Ending',previous_power='Unmanaged'`)
+	x.exec(`UPDATE tenants SET delete_after=$1`, until)
+	x.notice(u.ID, "DeletionScheduled", data)
+	if m := x.take(p); len(m) != 1 || !strings.Contains(m[0].Text, until.UTC().Format(time.RFC3339)) || !strings.Contains(m[0].Text, x.s.Contact) {
+		t.Fatalf("%+v", m)
+	}
+	x.exec(`UPDATE tenant_terms SET state='Suspended'`)
+	x.notice(u.ID, "DeletionScheduled", data)
+	if m := x.take(p); len(m) != 0 {
+		t.Fatalf("taken back, but still mailed: %+v", m)
+	}
+	until = x.now().Add(pg.Retention)
+	x.exec(`UPDATE tenant_terms SET previous_power='Unmanaged',retain_until=$1`, until)
+	x.notice(u.ID, "RetentionExtended", data)
+	if m := x.take(p); len(m) != 1 || !strings.Contains(m[0].Text, until.UTC().Format(time.RFC3339)) {
+		t.Fatalf("%+v", m)
 	}
 }
 

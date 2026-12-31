@@ -13,6 +13,7 @@ import { nextPage } from "../lib/next";
 import { canRegister } from "../lib/options";
 import { TERMS_VERSION } from "../lib/terms";
 import { useTakenHash } from "../lib/takenHash";
+import { PublicCatalog } from "../pages/Commerce";
 import { HomePage } from "../pages/Home";
 import { LegalPage } from "../pages/Legal";
 import { CheckMailPage, ForgotPage, GoogleLinkPage, GoogleTermsPage, LoginPage, RegisterPage, SetPasswordPage } from "../pages/SignIn";
@@ -45,7 +46,7 @@ export function goToGoogle(purpose: "login" | "link"): Promise<Result> {
 }
 
 export function Home() {
-  return <Guest>{(options) => <HomePage options={options} />}</Guest>;
+  return <Guest>{(options) => <HomePage options={options} catalog={<PublicCatalog/>} />}</Guest>;
 }
 
 /** Shown without an answer from the API too, then without the address. */

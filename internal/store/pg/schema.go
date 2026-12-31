@@ -631,6 +631,8 @@ UPDATE software_items s SET script = $script$` + meridianServiceScript + `$scrip
  UPDATE software_items s SET revision=b.last_revision,updated_at=now(),script=$script$` + resources.MeridianInstaller(0) + `$script$
  FROM bumped b WHERE s.name=b.name;
  `,
+	commerceSchema,
+	commerceReasons,
 }
 
 // HoldServicePorts closes every service port that is not marked as a

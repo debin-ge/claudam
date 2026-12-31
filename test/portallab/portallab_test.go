@@ -43,15 +43,18 @@ import (
 	"time"
 
 	"claudam/internal/control/app"
+	"claudam/internal/control/commerce"
 	"claudam/internal/control/credential"
 	"claudam/internal/control/ctltest"
 	"claudam/internal/control/googleid"
 	"claudam/internal/control/keys"
 	"claudam/internal/control/mailer"
+	"claudam/internal/control/mockpay"
 	"claudam/internal/control/portal"
 	"claudam/internal/control/tenants"
 	"claudam/internal/guest/gwapi"
 	"claudam/internal/resources"
+	"claudam/internal/store/pg"
 	"claudam/internal/store/pg/pgtest"
 	"claudam/test/fakegoogle"
 	"claudam/test/fakesmtp"
@@ -76,11 +79,12 @@ func TestMain(m *testing.M) {
 
 // lab is what the browser's tests ask of it.
 type lab struct {
-	t      *testing.T
-	env    *ctltest.Env
-	smtp   *fakesmtp.Server
-	google *fakegoogle.Server
-	log    syncBuffer
+	t           *testing.T
+	env         *ctltest.Env
+	workHostKey string
+	smtp        *fakesmtp.Server
+	google      *fakegoogle.Server
+	log         syncBuffer
 
 	originAuth http.HandlerFunc // private handler, never served on the lab's HTTP listener
 	addr       string           // of the control plane
@@ -195,6 +199,20 @@ func (l *lab) control() string {
 		MailSender: &mailer.Sender{Roots: l.smtp.Roots},
 		Google:     googleid.Endpoints{Auth: "https://" + googleHost + "/auth", Token: l.google.TokenURL()},
 		TunePortal: func(p *portal.Server) {
+			m, err := mockpay.New(t.Context(), p.DB, time.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := p.Store.(*commerce.Service)
+			store.Provider = m
+			p.TestCheckout = m.Checkout(store)
+			_, err = p.DB.SaveProduct(t.Context(), "prd_month", 0, pg.ProductInput{Name: "测试环境", Amount: 1500, Currency: "USD", Months: 1, Published: true, AllowNew: true, AllowRenew: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = p.DB.Pool.Exec(t.Context(), "UPDATE commerce_settings SET sales=true,payments=true"); err != nil {
+				t.Fatal(err)
+			}
 			start := time.Now()
 			p.Mono = func() time.Duration { return time.Since(start) + time.Duration(l.later.Load()) }
 		}}
@@ -390,6 +408,46 @@ func (l *lab) commands() (addr string, work <-chan func()) {
 		return s, nil
 	})
 	handle("/later", func(map[string]any) (any, error) { l.later.Add(int64(time.Hour)); return true, nil })
+	// Move only the synthetic group's deadline. The real worker has to
+	// revoke SSH and routes before the fake host sends a stopped report.
+	handle("/expire", func(in map[string]any) (any, error) {
+		id := text(in, "id")
+		e := l.env
+		if _, err := e.DB.Pool.Exec(e.Ctx, `UPDATE tenant_terms SET expires_at=now(),retain_until=now()+interval '7 days' WHERE tenant_id=$1 AND state='Active'`, id); err != nil {
+			return nil, err
+		}
+		if err := e.Tenants.RunTerms(e.Ctx, true, false); err != nil {
+			return nil, err
+		}
+		ap := e.AccessPoint(host)
+		if _, ok := tenants.Account(&ap, id); ok || e.Spec(id).Work.Power != resources.PowerStopped {
+			return nil, fmt.Errorf("expired environment still has access")
+		}
+		e.Deliver(host)
+		gen := e.Gen(id)
+		e.ReportStatus(host, resources.KindTenant, id, gen, resources.TenantReady, resources.TenantStatus{
+			CommonStatus: resources.CommonStatus{ObservedGeneration: gen, Phase: resources.TenantReady, Conditions: []resources.Condition{}}, EverReady: true,
+			Work: &resources.WorkStatus{Power: "stopped", Incarnation: e.Spec(id).Work.Incarnation}})
+		return true, nil
+	})
+	handle("/resume", func(in map[string]any) (any, error) {
+		id := text(in, "id")
+		e := l.env
+		if e.Spec(id).Work.Power != resources.PowerRunning {
+			return nil, fmt.Errorf("no restart requested")
+		}
+		var order, user string
+		if err := e.DB.Pool.QueryRow(e.Ctx, `SELECT d.renewal_id,o.user_id FROM tenant_terms d JOIN orders o ON o.id=d.renewal_id WHERE d.tenant_id=$1 AND d.state='Restoring'`, id).Scan(&order, &user); err != nil {
+			return nil, err
+		}
+		if err := l.deliver(id); err != nil {
+			return nil, err
+		}
+		if err := e.Tenants.Renew(e.Ctx, user, order); err != nil {
+			return nil, err
+		}
+		return true, l.deliver(id)
+	})
 	handle("/deliver", func(in map[string]any) (any, error) { return true, l.deliver(text(in, "id")) })
 	handle("/entrance", func(in map[string]any) (any, error) {
 		return l.entrance(text(in, "id"), text(in, "port"), text(in, "key"))
@@ -437,7 +495,10 @@ func (l *lab) deliver(id string) error {
 	if err != nil {
 		return err
 	}
-	line := strings.Join(strings.Fields(key.PublicLine)[:2], " ")
+	if l.workHostKey == "" {
+		l.workHostKey = strings.Join(strings.Fields(key.PublicLine)[:2], " ")
+	}
+	line := l.workHostKey
 	installed := []resources.SoftwareProgress{}
 	for _, it := range spec.Work.Software {
 		installed = append(installed, resources.SoftwareProgress{Name: it.Name, Revision: it.Revision, State: resources.SoftwareDone})

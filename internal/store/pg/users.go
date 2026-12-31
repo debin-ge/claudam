@@ -410,6 +410,9 @@ func (db *DB) PatchUser(ctx context.Context, id string, p UserPatch) (User, erro
 			return err
 		}
 		if p.TenantLimit != nil {
+			if err := CheckReservations(ctx, tx, u.ID, *p.TenantLimit, 0); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `UPDATE users SET tenant_limit = $2 WHERE id = $1`, id, *p.TenantLimit); err != nil {
 				return err
 			}
@@ -449,7 +452,9 @@ func (db *DB) DeleteUser(ctx context.Context, id, session string, a *Audit) erro
 		}
 		var busy bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenants t WHERE (t.owner_user_id = $1 OR t.next_owner_user_id = $1) AND `+liveTenant+`)
-			OR EXISTS (SELECT 1 FROM environment_requests WHERE user_id = $1 AND state = 'Pending')`, id).Scan(&busy); err != nil {
+			OR EXISTS (SELECT 1 FROM environment_requests WHERE user_id = $1 AND state = 'Pending')
+            OR EXISTS (SELECT 1 FROM orders o LEFT JOIN term_grants g ON g.order_id=o.id WHERE o.user_id=$1 AND
+              (o.held OR (o.state<>'Closed' AND g.order_id IS NULL) OR EXISTS(SELECT 1 FROM payment_adjustments a WHERE a.order_id=o.id AND a.state IN ('Disputed','RefundPending'))))`, id).Scan(&busy); err != nil {
 			return err
 		}
 		if busy {

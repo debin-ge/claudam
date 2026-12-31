@@ -222,7 +222,8 @@ func Accounts(ctx context.Context, tx pgx.Tx, v *vault.Vault, host string) ([]re
 	rows, err := tx.Query(ctx, `SELECT t.id, t.access_key, t.work_host_key, t.work_host_key_inc, t.ap_host_key_ct IS NOT NULL
 		FROM tenants t JOIN resources r ON r.host = t.host AND r.kind = 'Tenant' AND r.name = t.id AND r.deleted_at IS NULL
 		WHERE t.host = $1 AND t.purged_at IS NULL AND t.phase <> 'PendingDeletion' AND r.spec->>'state' = 'Present'
-			AND t.ever_ready AND t.access_key IS NOT NULL AND t.platform_key_ct IS NOT NULL
+			AND NOT EXISTS(SELECT 1 FROM tenant_terms d WHERE d.tenant_id=t.id AND d.state<>'Active')
+            AND t.ever_ready AND t.access_key IS NOT NULL AND t.platform_key_ct IS NOT NULL
 			AND t.work_host_key IS NOT NULL AND t.work_host_key_inc = (r.spec->'work'->>'incarnation')::bigint`, host)
 	if err != nil {
 		return nil, err

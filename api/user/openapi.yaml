@@ -7,7 +7,7 @@ info:
     host name of CLAUDAM_USER_ORIGIN. It is separate from the operator's API
     in api/public/openapi.yaml: other accounts, other sessions, other routes.
 
-    A request that changes something must carry an Origin header equal to the
+    Except for signed provider webhooks, a request that changes something must carry an Origin header equal to the
     portal's address and a JSON body (`{}` when there is nothing to say).
     Checks run in this order: Host, requests per source, Origin and content
     type, login, requests per session, terms, ownership, whether the feature
@@ -21,7 +21,7 @@ security:
   - session: []
 tags:
   - name: account
-  - name: requests
+  - name: commerce
   - name: environments
   - name: meridian
 components:
@@ -118,18 +118,86 @@ components:
       properties:
         name: { type: string }
         description: { type: string }
-    EnvironmentRequest:
+    Product:
       type: object
       additionalProperties: false
-      required: [id, state, purpose, createdAt]
+      required: [id, version, name, description, months, amount, currency, published, allowNew, allowRenew, position]
       properties:
-        id: { type: string }
-        state: { type: string, enum: [Pending, Approved, Rejected, Withdrawn] }
-        purpose: { type: string }
-        createdAt: { type: string, format: date-time }
-        decidedAt: { type: string, format: date-time, description: Left out while Pending. }
-        reason: { type: string, description: What the operator wrote when rejecting it; left out when nothing. }
-        environmentId: { type: string, description: The environment opened for it; only when Approved. }
+        id: {type: string}
+        version: {type: integer}
+        name: {type: string}
+        description: {type: string}
+        months: {type: integer}
+        amount: {type: integer}
+        currency: {type: string}
+        published: {type: boolean}
+        allowNew: {type: boolean}
+        allowRenew: {type: boolean}
+        position: {type: integer}
+    Order:
+      type: object
+      additionalProperties: false
+      required: [id, kind, product, state, progress, createdAt, expiresAt]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [New, Renew]}
+        product: {$ref: "#/components/schemas/Product"}
+        state: {type: string, enum: [PendingPayment, Processing, Paid, Closed]}
+        progress: {type: string, enum: [Waiting, Preparing, Queued, Attention, Restoring, Delivered, Closed]}
+        environmentId: {type: string}
+        createdAt: {type: string, format: date-time}
+        expiresAt: {type: string, format: date-time}
+        paidAt: {type: string, format: date-time}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        adjustment: {type: string}
+    Term:
+      type: object
+      additionalProperties: false
+      required: [state, canRenew]
+      properties:
+        state: {type: string, enum: [PendingDelivery, Active, Suspended, Restoring, Ending, Ended]}
+        expiresAt: {type: string, format: date-time}
+        retainUntil: {type: string, format: date-time}
+        anchor: {type: string, format: date-time}
+        months: {type: integer}
+        lastRenewedAt: {type: string, format: date-time}
+        stopConfirmed: {type: boolean}
+        countdownPaused: {type: boolean, description: The operator stopped the work VM. The data is kept until the stop is lifted}
+        renewalId: {type: string}
+        canRenew: {type: boolean}
+    OrderList:
+      type: object
+      additionalProperties: false
+      required: [items, nextBefore]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Order"}}
+        nextBefore: {type: string}
+    Catalog:
+      type: object
+      additionalProperties: false
+      required: [items, sales, payments, simulation]
+      properties:
+        items: {type: array, items: {$ref: "#/components/schemas/Product"}}
+        sales: {type: boolean}
+        payments: {type: boolean}
+        simulation: {type: boolean}
+    Checkout:
+      type: object
+      additionalProperties: false
+      required: [order]
+      properties:
+        order: {$ref: "#/components/schemas/Order"}
+        url: {type: string}
+    Buy:
+      type: object
+      additionalProperties: false
+      required: [productId, productVersion, kind]
+      properties:
+        productId: {type: string}
+        productVersion: {type: integer}
+        kind: {type: string, enum: [New, Renew]}
+        environmentId: {type: string}
     Announcement:
       type: object
       additionalProperties: false
@@ -147,6 +215,7 @@ components:
       additionalProperties: false
       required: [id, state, power, egressIP, resources, software, deliveredAt, canManage, access, services, canOpenPorts, plainHttpAvailable]
       properties:
+        term: {$ref: "#/components/schemas/Term"}
         id: { type: string }
         state: { type: string, enum: [Queued, Preparing, Ready, Updating, Problem, Closing, Deleting], description: docs/12 §6. }
         power: { type: [string, "null"], enum: [Running, Stopped, null], description: What the machine really does. }
@@ -625,7 +694,7 @@ paths:
   /software:
     get:
       operationId: listSoftware
-      tags: [requests]
+      tags: [commerce]
       summary: What every new environment comes with
       description: "Names and descriptions, in install order. Not for the user to choose. The operator's texts say AI服务 where they have Meridian (08 rule 1.29); so do the software of an environment and the notes of its services."
       responses:
@@ -640,59 +709,94 @@ paths:
                 properties:
                   items: { type: array, items: { $ref: "#/components/schemas/SoftwareItem" } }
         default: { $ref: "#/components/responses/Error" }
-  /requests:
+  /products:
     get:
-      operationId: listRequests
-      tags: [requests]
-      summary: The user's own requests
-      description: "The latest 50, newest first."
+      security: []
       responses:
         "200":
-          description: The list.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: "#/components/schemas/EnvironmentRequest" } }
-        default: { $ref: "#/components/responses/Error" }
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Catalog"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /orders:
+    get:
+      parameters:
+        - {name: before, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/OrderList"}}}
+        default: {$ref: "#/components/responses/Error"}
     post:
-      operationId: submitRequest
-      tags: [requests]
-      summary: Ask for an environment
-      description: >-
-        409 RequestPending while one is waiting, 409 TenantLimitReached when the account has as many environments
-        as it may.
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
       requestBody:
         required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [purpose]
-              properties:
-                purpose: { type: string, minLength: 1, maxLength: 500, description: What it is for. }
+        content: {application/json: {schema: {$ref: "#/components/schemas/Buy"}}}
       responses:
         "201":
-          description: Submitted.
-          content: { application/json: { schema: { $ref: "#/components/schemas/EnvironmentRequest" } } }
-        default: { $ref: "#/components/responses/Error" }
-  /requests/{request}:
-    delete:
-      operationId: withdrawRequest
-      tags: [requests]
-      summary: Withdraw a request
-      description: 409 AlreadyDecided when it is no longer waiting.
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        "202":
+          description: Order saved, waiting for checkout verification
+          content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /orders/{id}:
+    get:
       parameters:
-        - { name: request, in: path, required: true, schema: { type: string } }
-      requestBody:
-        content: { application/json: { schema: { $ref: "#/components/schemas/Empty" } } }
+        - {name: id, in: path, required: true, schema: {type: string}}
       responses:
-        "204": { description: Withdrawn. }
-        default: { $ref: "#/components/responses/Error" }
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Order"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /orders/{id}/checkout:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Empty"}}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /orders/{id}/cancel:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Empty"}}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /orders/{id}/reconcile:
+    post:
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/Empty"}}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/Checkout"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /webhooks/stripe:
+    post:
+      security: []
+      parameters:
+        - {name: Stripe-Signature, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        "204":
+          description: OK
+        default: {$ref: "#/components/responses/Error"}
   /announcements:
     get:
       operationId: listAnnouncements

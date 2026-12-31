@@ -228,10 +228,21 @@ export const reasonLabels: Record<string, string> = {
   NoPlatformKey: "接入点还没有平台公钥",
   AgentTooOld: "agent 太旧",
   // the user portal (03 §4.13)
-  AlreadyDecided: "这个申请已经批准、拒绝或撤回过",
+  AlreadyDecided: "状态已改变，请刷新",
+  OrderHeld: "付款还没核对一致，或有退款、争议没处理完，不能解除",
+  AdjustmentPending: "退款或争议还没有结果，等支付渠道处理完",
+  CheckoutOpen: "收银台可能还能付款，等它关闭或下单满 24 小时",
+  NothingToSettle: "这笔订单没有要结案的异常，请刷新",
+  UnknownSession: "支付渠道查不到这笔订单的收银台，请在渠道核实后人工结案",
+  PaymentUnavailable: "连不上支付渠道，稍后自动再试",
+  OperatorStopped: "管理员停了机，先在组详情解除停机限制",
+  OwnerChanged: "环境已经不归下单的用户",
+  EnvironmentClosing: "环境正在删除或还没调度",
+  Internal: "控制面内部错误，看控制面日志",
+  RecoveryActive: "接管保护中，先核对订单再结束保护",
   UserDisabled: "这位用户停用了",
   TenantLimitReached: "这位用户的组数到了上限",
-  OwnsTenants: "名下还有组、没完成的交接或待批的申请",
+  OwnsTenants: "名下还有组、没完成的交接或未完成的订单",
   OwnershipPending: "这一组正在交接",
   NotAvailable: "现在不能用",
   // work VM services (02 §7.4)
@@ -292,6 +303,13 @@ export const stateLabels: Record<string, string> = {
 };
 
 /** Event codes (02 §8). */
+/** Why the deletion of expired tenants turned itself off (14 §3). */
+export const cleanupOffLabels: Record<string, string> = {
+  ScanGap: "到期扫描中断超过十分钟",
+  ClockBack: "系统时钟往回跳了",
+  BulkExpiry: "同一台宿主机上要销毁的环境太多",
+};
+
 export const eventLabels: Record<string, string> = {
   HOST_STEP_DONE: "宿主机配置的一段做完",
   HOST_STEP_FAILED: "宿主机配置的一段失败",
@@ -401,6 +419,8 @@ export const eventLabels: Record<string, string> = {
   CP_ENVIRONMENT_REQUESTED: "有用户申请环境",
   CP_MAIL_FAILED: "给用户的邮件发不出去",
   CP_MAIL_LIMIT_REACHED: "当天发给用户的邮件到了上限",
+  CP_CLEANUP_DISARMED: "到期自动销毁自己关掉了",
+  CP_PAYMENT_UNMATCHED: "有一笔付款对不上任何订单",
   CP_FIREWALL_CONFIRMED_LOCALLY: "防火墙事务只在本机确认，没从外面验证",
 };
 

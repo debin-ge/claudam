@@ -162,6 +162,21 @@ func (s *Service) view(ctx context.Context, tx pgx.Tx, t tenants.Tenant) (portal
 	delivered := t.DeliveredAt != nil
 	e := portal.Environment{ID: t.ID, State: stateOf(t.Phase, delivered), Software: t.Software,
 		DeliveredAt: utc(t.DeliveredAt), Services: []portal.EnvironmentService{}}
+	term, err := pg.ReadTerm(ctx, tx, t.ID, s.Tenants.Clock())
+	if err != nil {
+		return e, err
+	}
+	e.Term = term
+	if t.Phase == tenants.PendingDeletion || t.Phase == tenants.Deleting {
+		if term != nil {
+			term.CanRenew = false
+		}
+	}
+	if term.Paused() {
+		e.Access.State = accessUnavailable
+		e.DeleteAfter = utc(t.DeleteAfter)
+		return e, nil
+	}
 	if t.Phase == tenants.PendingDeletion {
 		e.DeleteAfter = utc(t.DeleteAfter)
 	}
@@ -296,7 +311,7 @@ func (s *Service) PrivateKey(ctx context.Context, id string, by portal.KeyChange
 }
 
 func (s *Service) as(by portal.KeyChange) *tenants.Service {
-	return s.Tenants.For(tenants.Holder{UserID: by.UserID, Session: by.Session, Audit: by.Audit})
+	return s.Tenants.For(tenants.Holder{Revoke: by.Revoke, UserID: by.UserID, Session: by.Session, Audit: by.Audit})
 }
 
 // change runs fn unless the tenant's host is not to be written to, as the

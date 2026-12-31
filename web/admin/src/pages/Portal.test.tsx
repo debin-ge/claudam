@@ -5,11 +5,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Order } from "../api/portal";
+import { orders } from "../fixtures/portal";
 import { address, anna, ben } from "../fixtures/tenants";
-import { answer, encodeReply, fixtureTenants, hostile, scenarios, type ScenarioName } from "../fixtures/scenarios";
+import { answer, encodeReply, fixtureTenants, hostile, scenarios, type Reply, type ScenarioName } from "../fixtures/scenarios";
 import { AnnouncementsPage } from "./Announcements";
 import { PortalSettings } from "./PortalSettings";
-import { RequestsPage } from "./Requests";
+import { OrdersPage, ProductsPage } from "./Commerce";
+import { OverviewPage } from "./Overview";
 import { TenantOwner } from "./TenantOwner";
 import { TenantsPage } from "./Tenants";
 import { UserDetailPage, UsersPage } from "./Users";
@@ -19,7 +22,7 @@ interface Sent {
   body: unknown;
 }
 
-function serve(scenario: ScenarioName) {
+function serve(scenario: ScenarioName, extra: Record<string, Reply> = {}) {
   const sent: Sent[] = [];
   const counts = new Map<string, number>();
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -28,7 +31,7 @@ function serve(scenario: ScenarioName) {
     sent.push({ line, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
     const n = counts.get(line) ?? 0;
     counts.set(line, n + 1);
-    const r = answer(scenarios[scenario], method, input, n);
+    const r = extra[line] ?? answer(scenarios[scenario], method, input, n);
     if (!r) throw new TypeError("Failed to fetch");
     const { body, headers } = encodeReply(r);
     return new Response(body, { status: r.status, headers });
@@ -53,7 +56,8 @@ async function press(name: string | RegExp, root: HTMLElement = document.body) {
   await waitFor(() => expect(button(name, root).disabled).toBe(false));
   fireEvent.click(button(name, root));
 }
-const type = (name: string | RegExp, value: string, root: HTMLElement = document.body) => fireEvent.change(within(root).getByLabelText(name), { target: { value } });
+const type = (name: string | RegExp, value: string, root: HTMLElement = document.body) =>
+  fireEvent.change(within(root).getByLabelText(name), { target: { value } });
 const noMarkup = (c: HTMLElement) => expect(c.querySelector("script, img")).toBeNull();
 
 afterEach(() => vi.unstubAllGlobals());
@@ -92,7 +96,7 @@ describe("users", () => {
     show(detail(anna.id), `/users/${anna.id}`);
     expect(await screen.findByRole("heading", { level: 1, name: anna.email })).toBeTruthy();
     expect(screen.getByRole("link", { name: "在组列表里看" }).getAttribute("href")).toBe(`/tenants?owner=${anna.id}`);
-    expect(await screen.findByText("第一个环境")).toBeTruthy();
+    expect(await screen.findByText("查看这个账号的订单")).toBeTruthy();
     expect((await screen.findByTestId("audit-log")).textContent).toContain("/api/user/v1/tenants/oWnEd1/access-key");
     expect(screen.getByText(/Meridian 入口停着，密钥全部作废。组照常跑：SSH 照样连得上/)).toBeTruthy();
     // She has tenants: the account cannot be deleted, and the page says why.
@@ -132,67 +136,110 @@ describe("users", () => {
   });
 });
 
-describe("requests", () => {
-  const card = async (who: string) => within(await screen.findByRole("list", { name: "待批的申请" })).getByRole("listitem", { name: who });
-
-  it("shows the ones waiting with the room there is; the rest in a table; untrusted text as text", async () => {
+describe("commerce", () => {
+  const order: Order = {
+    ...orders[0]!,
+    kind: "New",
+    state: "Paid",
+    progress: "Attention",
+    userId: ben.id!,
+    email: ben.email!,
+    expiresAt: "2026-12-16T12:00:00Z",
+    sessionId: "mock_1",
+    intentId: "",
+    cancelled: false,
+  };
+  it("reconciles one order", async () => {
+    const sent = serve("followUp");
+    show(<OrdersPage />);
+    const buttons = await screen.findAllByRole("button", { name: "核对付款" });
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/reconcile", body: {} }]));
+  });
+  it("settles an order by hand, after its number and a reason", async () => {
+    const odd = { ...order, state: "Closed" as const, held: true, issue: "PaymentMismatch" };
+    const page = (o: Order) => ({ status: 200, body: { items: [o], nextBefore: "" } });
+    const sent = serve("followUp", {
+      "GET /api/v1/orders": page(odd),
+      "GET /api/v1/orders?limit=50": page(odd),
+      "POST /api/v1/orders/ord_0/close": { status: 200, body: odd },
+    });
+    show(<OrdersPage />);
+    expect(((await screen.findByRole("button", { name: "核对并解除暂停" })) as HTMLButtonElement).disabled).toBe(true);
+    await press("人工结案");
+    const box = await screen.findByRole("form", { name: "人工结案" });
+    expect(box.textContent).toContain("结案不会退款");
+    type("处理原因", "已在渠道退款", box);
+    expect(button("确认", box).disabled).toBe(true);
+    type("订单号确认", "ord_0", box);
+    fireEvent.click(button("确认", box));
+    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/close", body: { reason: "已在渠道退款" } }]));
+  });
+  it("says why a delivery failed, and holds an order whose environment is being made", async () => {
+    const waiting = { ...order, issue: "DeliveryPending", reason: "UserDisabled", environmentId: "aB3xQ9" };
+    const page = { status: 200, body: { items: [waiting], nextBefore: "" } };
+    const sent = serve("followUp", {
+      "GET /api/v1/orders": page,
+      "GET /api/v1/orders?limit=50": page,
+      "POST /api/v1/orders/ord_0/hold": { status: 200, body: { ...waiting, held: true } },
+    });
+    show(<OrdersPage />);
+    expect(await screen.findByText("等待交付重试：这位用户停用了")).toBeTruthy();
+    await press("暂停交付");
+    const box = await screen.findByRole("form", { name: "暂停交付" });
+    type("处理原因", "用户要退款", box);
+    type("订单号确认", "ord_0", box);
+    fireEvent.click(button("确认", box));
+    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/hold", body: { reason: "用户要退款" } }]));
+  });
+  it("ends the recovery on its own, and offers no switch before", async () => {
+    const status = { mode: "mock", payments: false, sales: false, cleanup: false, recovery: true };
+    const sent = serve("followUp", {
+      "GET /api/v1/payments/status": { status: 200, body: status },
+      "POST /api/v1/payments/end-recovery": { status: 200, body: { ...status, recovery: false } },
+    });
+    show(<ProductsPage />);
+    await press("结束接管保护…");
+    expect(screen.queryByRole("button", { name: "修改开关", hidden: true })).toBeNull();
+    const box = await screen.findByRole("form", { name: "结束接管保护" });
+    type("核对结果", "逐笔核对过", box);
+    expect(button("结束保护", box).disabled).toBe(true);
+    type("输入 recovery 确认", "recovery", box);
+    fireEvent.click(button("结束保护", box));
+    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/payments/end-recovery", body: { reason: "逐笔核对过", confirm: "recovery" } }]));
+  });
+  it("tells on the overview and the products page that the deletion turned itself off", async () => {
+    const line = "GET /api/v1/status";
+    const now = answer(scenarios.followUp, "GET", "/api/v1/status", 0)!;
+    const body = now.body as { portal?: object };
+    serve("followUp", {
+      [line]: { ...now, body: { ...body, portal: { ...body.portal, cleanupOff: "ScanGap" } } },
+      "GET /api/v1/payments/status": { status: 200, body: { mode: "mock", payments: true, sales: true, cleanup: false, recovery: false, cleanupOff: "ScanGap" } },
+    });
+    show(
+      <>
+        <OverviewPage />
+        <ProductsPage />
+      </>,
+    );
+    expect((await screen.findByText(/自动销毁已自动关闭：到期扫描中断超过十分钟/)).closest("a")?.getAttribute("href")).toBe("/products");
+    expect(await screen.findByText("已自动关闭：到期扫描中断超过十分钟")).toBeTruthy();
+  });
+  it("does not offer to settle an open dispute", async () => {
+    const odd = { ...order, held: true, issue: "Adjustment", adjustment: "Disputed" };
+    const page = { status: 200, body: { items: [odd], nextBefore: "" } };
+    serve("followUp", { "GET /api/v1/orders": page, "GET /api/v1/orders?limit=50": page });
+    show(<OrdersPage />);
+    expect(await screen.findByText("争议中")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "人工结案" })).toBeNull();
+  });
+  it("shows prices and treats product descriptions as text", async () => {
     serve("followUp");
-    const { container } = show(<RequestsPage />);
-    const mine = await card(ben.email);
-    // Said once for all of them, nothing to choose (08 §5.24).
-    await waitFor(() => expect(screen.getByTestId("auto-software").textContent).toContain("node、meridian、ripgrep"));
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(mine.textContent).toContain("跑一个小的 Node 服务，\n再用命令行写点东西。");
-    expect(screen.getByRole("heading", { name: "待批的申请 (3)" })).toBeTruthy();
-    await waitFor(() => expect(screen.getByTestId("room").textContent).toMatch(/^现在还能放 \d+ 组，空闲的代理还有 \d+ 个/));
-    const table = await screen.findByTestId("requests");
-    expect(table.textContent).toContain("已注销");
-    expect(table.textContent).toContain(hostile);
-    expect(within(table).getByRole("link", { name: "oWnEd1" })).toBeTruthy();
-    noMarkup(container);
-  });
-
-  it("approves with one click", async () => {
-    const sent = serve("followUp");
-    show(<RequestsPage />);
-    await press("批准", await card(ben.email));
-    expect((await screen.findByRole("link", { name: "nEw001" })).getAttribute("href")).toBe("/tenants/nEw001");
-    expect(writes(sent)).toEqual([{ line: "POST /api/v1/environment-requests/req_ben/approve", body: {} }]);
-  });
-
-  it("refuses with a reason the user reads", async () => {
-    const sent = serve("followUp");
-    const { container } = show(<RequestsPage />);
-    await press("拒绝…", await card(address(hostile)));
-    const box = await screen.findByRole("form", { name: "拒绝申请" });
-    type(/理由/, "a\u0007b", box);
-    expect(button("拒绝", box).disabled).toBe(true);
-    type(/理由/, " 写清楚用来做什么 ", box);
-    fireEvent.click(button("拒绝", box));
-    await screen.findByText(/已拒绝/);
-    expect(writes(sent)).toEqual([{ line: "POST /api/v1/environment-requests/req_hostile/reject", body: { reason: "写清楚用来做什么" } }]);
-    noMarkup(container);
-  });
-
-  it("no free proxy: approving still works, and the page says it waits", async () => {
-    serve("portalOpen");
-    show(<RequestsPage />);
-    await waitFor(() => expect(screen.getByTestId("room").textContent).toContain("空闲的代理还有 0 个：现在批准，会先排着"));
-    await waitFor(async () => expect(button("批准", await card(ben.email)).disabled).toBe(false));
-  });
-
-  it("a refusal shows why, in the page and in the dialog", async () => {
-    serve("portalRefused");
-    show(<RequestsPage />);
-    await press("批准", await card(ben.email));
-    expect(await screen.findByText(/TenantLimitReached/)).toBeTruthy();
-    await press("拒绝…", await card(address(hostile)));
-    const box = await screen.findByRole("form", { name: "拒绝申请" });
-    fireEvent.click(button("拒绝", box));
-    expect(await within(box).findByText(/AlreadyDecided/)).toBeTruthy();
+    show(<ProductsPage />);
+    expect(await screen.findByText("月度环境")).toBeTruthy();
+    expect(screen.getByText(hostile)).toBeTruthy();
   });
 });
-
 describe("announcements", () => {
   it("shows them as text, with their state", async () => {
     serve("followUp");
@@ -200,7 +247,11 @@ describe("announcements", () => {
     const { container } = show(<AnnouncementsPage />);
     const list = await screen.findByRole("list", { name: "公告" });
     vi.useRealTimers();
-    expect(within(list).getAllByRole("listitem").map((li) => li.querySelector("[data-slot=badge]")?.textContent)).toEqual(["还没开始", "正在显示", "已经结束"]);
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("[data-slot=badge]")?.textContent),
+    ).toEqual(["还没开始", "正在显示", "已经结束"]);
     expect(list.textContent).toContain(hostile);
     noMarkup(container);
     expect(list.querySelector("a")).toBeNull();
@@ -308,7 +359,9 @@ describe("a tenant's owner", () => {
     serve("followUp");
     show(<TenantOwner t={tenant("oWnEd2")} />);
     expect(screen.getByRole("link", { name: ben.email })).toBeTruthy();
-    const left = within(screen.getByRole("list", { name: "交接的清理" })).getAllByRole("listitem").map((li) => li.textContent);
+    const left = within(screen.getByRole("list", { name: "交接的清理" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
     expect(left).toEqual(["SSH做完了", expect.stringContaining("服务端口没做完"), expect.stringContaining("重装工作 VM")]);
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["改成解除归属…"]);
   });
@@ -409,7 +462,14 @@ describe("用户端 on the system page", () => {
     expect(screen.queryByRole("form", { name: "修改邮件" })).toBeNull();
     expect(writes(sent)).toHaveLength(1);
     expect(writes(sent)[0]!.body).toMatchObject({ host: "smtp2.example.com", password: secret });
-    expect(JSON.stringify(cache.getQueryCache().getAll().map((q) => q.state))).not.toContain(secret);
+    expect(
+      JSON.stringify(
+        cache
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state),
+      ),
+    ).not.toContain(secret);
     expect(cache.getMutationCache().getAll()).toHaveLength(0);
     expect(document.body.innerHTML).not.toContain(secret);
   });

@@ -164,8 +164,12 @@ func (s *Server) getStatus(w http.ResponseWriter, r *http.Request) error {
 
 // portalView is the portal object of status and status/brief.
 func (s *Server) portalView(ctx context.Context) (map[string]any, error) {
-	pending, err := s.DB.PendingRequests(ctx)
-	return map[string]any{"enabled": s.Portal != nil, "pendingRequests": pending}, err
+	var waiting, issues, paused, ending int
+	var off string
+	err := s.DB.Pool.QueryRow(ctx, `SELECT count(*) FILTER(WHERE o.state='Paid' AND g.order_id IS NULL),
+ count(*) FILTER(WHERE `+pg.OrderAttentionSQL+`),(SELECT count(*) FROM tenant_terms WHERE state='Suspended'),(SELECT count(*) FROM tenant_terms WHERE state='Ending'),(SELECT cleanup_off FROM commerce_settings) FROM orders o
+ LEFT JOIN term_grants g ON g.order_id=o.id LEFT JOIN tenants t ON t.id=o.tenant_id`).Scan(&waiting, &issues, &paused, &ending, &off)
+	return map[string]any{"enabled": s.Portal != nil, "outstanding": waiting, "issues": issues, "suspended": paused, "ending": ending, "cleanupOff": off}, err
 }
 
 // attentionPhaseSQL is the phase half of attention() for tenants t.

@@ -15,7 +15,6 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 import { limitProblem, TENANT_LIMIT_MAX } from "../lib/portal";
-import { RequestTable } from "./Requests";
 import { AuditLog } from "./SystemLists";
 
 export function UsersPage() {
@@ -38,7 +37,7 @@ export function UsersPage() {
   };
   return (
     <>
-      <PageHeader title="用户" description="用户端的账号，新的在前。点邮箱看这个账号的组、申请和操作记录。邮箱是用户自己填的，没有别的身份信息。" />
+      <PageHeader title="用户" description="用户端的账号，新的在前。点邮箱看这个账号的组、购买和操作记录。邮箱是用户自己填的，没有别的身份信息。" />
       <Section title="用户列表">
         <div className="mb-4 flex flex-wrap items-center gap-3 text-sm">
           <Choose
@@ -125,7 +124,7 @@ function Owned({ user, phases = false }: { user: PortalUser; phases?: boolean })
   return (
     <div className="space-y-1">
       <div className="text-xs text-muted-foreground">
-        {list.length} 组，自己申请最多到 {user.tenantLimit ?? 0} 组
+        {list.length} 组，自己购买最多到 {user.tenantLimit ?? 0} 组
       </div>
       {list.length > 0 && (
         <ul className="flex flex-wrap gap-x-3 gap-y-1" aria-label="名下的组">
@@ -189,8 +188,8 @@ function User({ u }: { u: PortalUser }) {
       <Section title="操作" description="一点就发，不用确认">
         <UserOps u={u} />
       </Section>
-      <Section title="申请" description="这个账号提过的申请，新的在前；待批的到「申请」页去批">
-        <RequestTable filter={{ user: id }} withUser={false} />
+      <Section title="订单">
+        <Link className="underline" to={"/orders?user="+encodeURIComponent(id)}>查看这个账号的订单</Link>
       </Section>
       <Section title="操作记录" description="审计日志里这个账号做过的事，被拒的也在；密码、验证码、密钥不记">
         <AuditLog actor={`user:${id}`} />
@@ -215,7 +214,7 @@ function UserOps({ u }: { u: PortalUser }) {
             gate={gate}
             label="恢复账号"
             verb="恢复"
-            hint="又能登录、能申请。停用时退出的登录不恢复，要重新登录。名下各组的 Meridian 入口跟着恢复，作废的密钥不恢复，要他重新创建"
+            hint="又能登录、能购买。停用时退出的登录不恢复，要重新登录。名下各组的 Meridian 入口跟着恢复，作废的密钥不恢复，要他重新创建"
             run={async () => {
               await patchUser(id, { disabled: false });
               return { kind: "done", body: <p className="text-success-text">已恢复：现在能登录了</p> };
@@ -229,7 +228,7 @@ function UserOps({ u }: { u: PortalUser }) {
             verb="停用"
             hint={
               <>
-                马上退出所有登录，登不进来，也不能申请。名下各组的 Meridian 入口停着，密钥全部作废。组照常跑：SSH 照样连得上，别的服务网址照样能用。要断开，到那一组撤销公钥、关掉服务端口，或者销毁
+                马上退出所有登录，登不进来，也不能购买。名下各组的 Meridian 入口停着，密钥全部作废。组照常跑：SSH 照样连得上，别的服务网址照样能用。要断开，到那一组撤销公钥、关掉服务端口，或者销毁
               </>
             }
             run={async () => {
@@ -271,7 +270,7 @@ function LimitForm({ u, ops, gate }: { u: PortalUser; ops: ReturnType<typeof use
         className="max-w-24"
         fieldClassName="w-auto"
         aria-invalid={problem ? true : undefined}
-        hint={problem ?? `自己申请最多到几组，0 到 ${TENANT_LIMIT_MAX}。你手动分给这个账号的不受它限制；降到比现在少，已有的组不动`}
+        hint={problem ?? `自己购买最多到几组，0 到 ${TENANT_LIMIT_MAX}。未完成的新购订单占用名额，已有的组不动`}
       />
       <Button type="submit" size="sm" variant="outline" className="mb-6" disabled={gate.disabled || ops.pending || problem !== null || same} title={gate.reason ?? (same ? "没改" : undefined)}>
         保存上限
@@ -294,7 +293,7 @@ function DeleteUser({ u }: { u: PortalUser }) {
           gate={gate}
           label="删除账号"
           verb="删除"
-          hint="账号没了，邮箱以后可以重新注册，是一个全新的账号。名下还有组、没完成的交接或待批的申请时删不掉"
+          hint="账号没了，邮箱以后可以重新注册，是一个全新的账号。名下还有组、没完成的交接或未完成的订单时删不掉"
           api="DELETE /api/v1/users/{id}"
           name={u.email ?? ""}
           what="用户的邮箱"
@@ -303,7 +302,7 @@ function DeleteUser({ u }: { u: PortalUser }) {
           consequences={
             <ul className="list-disc pl-5">
               <li className="font-medium text-danger-text">邮箱、密码、Google 绑定、所有登录都删掉，不能恢复</li>
-              <li>以前的申请留着，但用途和拒绝理由清空、不再写是谁；审计日志里留着这个账号的标识，不留邮箱</li>
+              <li>保留订单和付款记录用于核账；审计日志里留着这个账号的标识，不留邮箱</li>
               <li>这个账号还没发出去的通知邮件不发了</li>
             </ul>
           }

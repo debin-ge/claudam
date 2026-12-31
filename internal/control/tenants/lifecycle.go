@@ -208,7 +208,20 @@ func (s *Service) Apply(ctx context.Context, id string, p Patch) (int64, error) 
 			}
 		}
 		if p.WorkPower != nil {
-			spec.Work.Power = *p.WorkPower
+			term, err := pg.ReadTerm(ctx, tx, id, s.now())
+			if err != nil {
+				return err
+			}
+			switch {
+			case !term.Paused():
+				spec.Work.Power = *p.WorkPower
+			case term.CountdownPaused && *p.WorkPower != resources.PowerStopped:
+				if err := liftStop(ctx, tx, *t, *p.WorkPower, s.now().UTC()); err != nil {
+					return err
+				}
+			default:
+				return resources.Errf(resources.CodeConflict, "the paid term is suspended")
+			}
 		}
 		if p.DiskLimits != nil {
 			spec.Work.DiskLimits = *p.DiskLimits
@@ -353,12 +366,52 @@ func (s *Service) ResetWork(ctx context.Context, id, template string) (int64, er
 // PendingDeletion with its work VM stopped; grace 0 deletes at once. An
 // Unschedulable tenant has nothing on any host and is purged directly.
 func (s *Service) Destroy(ctx context.Context, id string, grace time.Duration) (Tenant, error) {
+	return s.destroy(ctx, id, grace, byOperator)
+}
+
+// Who starts a deletion. Each has its own conditions, looked at with the
+// tenant locked.
+type destroyer int
+
+const (
+	byOperator destroyer = iota
+	byExpiry             // the paid term and its retention ran out
+	byRefund             // paid back before the first delivery
+)
+
+func (s *Service) destroy(ctx context.Context, id string, grace time.Duration, by destroyer) (Tenant, error) {
 	var out Tenant
 	var host string
 	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		t, err := Lock(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		switch by {
+		case byRefund:
+			order, err := refundedPurchase(ctx, tx, t)
+			if err != nil || order == "" {
+				return err
+			}
+			if err := pg.OrderAudit(ctx, tx, order, "destroyed"); err != nil {
+				return err
+			}
+		case byExpiry:
+			ok, err := autoDeleteOK(ctx, tx, t, s.now(), "Suspended")
+			if err != nil || !ok || changeable(t) != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE tenant_terms SET state='Ending',automatic=true WHERE tenant_id=$1`, id); err != nil {
+				return err
+			}
+		default:
+			term, err := pg.ReadTerm(ctx, tx, id, s.now())
+			if err != nil {
+				return err
+			}
+			if term != nil && (term.RenewalID != "" || term.State == "Ending" || term.State == "PendingDelivery" && !term.PurchaseClosed) {
+				return resources.Errf(resources.CodeConflict, "pending payment, delivery or automatic deletion")
+			}
 		}
 		host = t.HostName()
 		switch t.Phase {
@@ -367,6 +420,9 @@ func (s *Service) Destroy(ctx context.Context, id string, grace time.Duration) (
 			return nil
 		case Unschedulable:
 			if _, err := tx.Exec(ctx, `UPDATE tenants SET purged_at = now() WHERE id = $1`, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE tenant_terms SET state='Ended' WHERE tenant_id=$1`, id); err != nil {
 				return err
 			}
 			if err := endHandover(ctx, tx, id); err != nil {
@@ -423,6 +479,16 @@ func (s *Service) Destroy(ctx context.Context, id string, grace time.Duration) (
 		if err := SetPhase(ctx, tx, &t, PendingDeletion, ReasonWaitingForDelete, gen); err != nil {
 			return err
 		}
+		if by == byExpiry && t.OwnerID != nil {
+			// The last thing the user hears while it can still be taken back.
+			var version int64
+			if err := tx.QueryRow(ctx, `SELECT version FROM tenant_terms WHERE tenant_id=$1`, id).Scan(&version); err != nil {
+				return err
+			}
+			if err := pg.QueueNotice(ctx, tx, *t.OwnerID, "DeletionScheduled", pg.NoticeData{Environment: id, Version: version}, s.now().UTC()); err != nil {
+				return err
+			}
+		}
 		if _, err := RecomputeAccounts(ctx, tx, s.Vault, host); err != nil {
 			return err
 		}
@@ -452,6 +518,9 @@ func (s *Service) Undelete(ctx context.Context, id string) (Tenant, error) {
 		host = t.HostName()
 		r, spec, err := LoadSpec(ctx, tx, host, id)
 		if err != nil {
+			return err
+		}
+		if err := reopenRetention(ctx, tx, t, s.now().UTC()); err != nil {
 			return err
 		}
 		if t.PowerBeforeDelete != nil {
@@ -507,6 +576,16 @@ func (s *Service) ExpireDeletions(ctx context.Context) error {
 			if err != nil || t.Phase != PendingDeletion || t.DeleteAfter == nil || t.DeleteAfter.After(s.now()) {
 				return err
 			}
+			var auto bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tenant_terms WHERE tenant_id=$1 AND automatic)`, id).Scan(&auto); err != nil {
+				return err
+			}
+			if auto {
+				ok, err := autoDeleteOK(ctx, tx, t, s.now(), "Ending")
+				if err != nil || !ok {
+					return err
+				}
+			}
 			host = t.HostName()
 			_, spec, err := LoadSpec(ctx, tx, host, id)
 			if err != nil {
@@ -542,6 +621,9 @@ func Purge(ctx context.Context, tx pgx.Tx, host, id string) error {
 		return nil
 	}
 	if err != nil || t.PurgedAt != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE tenant_terms SET state='Ended' WHERE tenant_id=$1", id); err != nil {
 		return err
 	}
 	if t.Slot != nil {

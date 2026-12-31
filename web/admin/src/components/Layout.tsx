@@ -9,6 +9,7 @@ import {
   BellIcon,
   ChevronRightIcon,
   GlobeIcon,
+  ShoppingBagIcon,
   InboxIcon,
   LayersIcon,
   LayoutDashboardIcon,
@@ -58,12 +59,13 @@ const groups: { label: string | null; items: NavItem[] }[] = [
     label: "用户端",
     items: [
       { to: "/users", label: "用户", icon: UserRoundIcon, hint: "用户端的账号和他们名下的组" },
+      { to: "/products", label: "产品", icon: ShoppingBagIcon, hint: "配置产品、价格、收款和到期处理" },
       {
-        to: "/requests",
-        label: "申请",
+        to: "/orders",
+        label: "订单",
         icon: InboxIcon,
-        hint: "用户申请开通的环境，在这里批准或拒绝",
-        waiting: (brief) => brief?.portal?.pendingRequests ?? 0,
+        hint: "查询订单、核对收款和交付",
+        waiting: (brief) => brief?.portal?.issues ?? 0,
       },
       { to: "/announcements", label: "公告", icon: MegaphoneIcon, hint: "用户端首页的公告，可以同时发邮件" },
     ],
@@ -144,7 +146,10 @@ export function Layout({ dev }: { dev: DevSetup | null }) {
       <div className="flex min-h-0 flex-1">
         <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
           <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
-            <span aria-hidden className="grid size-8 place-items-center rounded-lg bg-sidebar-primary text-[0.8rem] font-bold tracking-tight text-sidebar-primary-foreground">
+            <span
+              aria-hidden
+              className="grid size-8 place-items-center rounded-lg bg-sidebar-primary text-[0.8rem] font-bold tracking-tight text-sidebar-primary-foreground"
+            >
               cl
             </span>
             <div className="leading-tight">
@@ -192,9 +197,7 @@ export function Layout({ dev }: { dev: DevSetup | null }) {
             {/* The dev server's session is ended by make web-dev, not the page. */}
             {dev === null ? (
               <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">
-                  会话{scope === "read" ? "：只能看" : scope === "operate" ? "：能操作" : ""}
-                </span>
+                <span className="text-muted-foreground">会话{scope === "read" ? "：只能看" : scope === "operate" ? "：能操作" : ""}</span>
                 <Button variant="ghost" size="sm" className="ml-auto" onClick={onLogout}>
                   <LogOutIcon />
                   退出

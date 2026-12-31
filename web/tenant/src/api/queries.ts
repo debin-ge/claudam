@@ -2,7 +2,7 @@
 // that another login in the same browser never shows it.
 import { QueryClient, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ApiError, get } from "./client";
-import type { Activity, Announcement, ApiKey, Environment, EnvironmentRequest, Me, Meridian, Options, PendingGoogle, Session, SoftwareItem, Subscriptions } from "./types";
+import type { Activity, Announcement, ApiKey, Environment, Order, Me, Meridian, Options, PendingGoogle, Session, SoftwareItem, Subscriptions } from "./types";
 
 export function newQueryClient(): QueryClient {
   return new QueryClient({
@@ -70,8 +70,6 @@ export function usePendingGoogle(on: boolean): UseQueryResult<PendingGoogle | nu
 }
 
 export interface Overview {
-  /** The newest first. */
-  requests: EnvironmentRequest[];
   /** The oldest first. */
   environments: Environment[];
 }
@@ -79,31 +77,37 @@ export interface Overview {
 const list = async <T>(path: string) => (await get<{ items: T[] }>(path)).items;
 
 /** Something is about to change on its own. */
-function moving({ state, access }: Environment): boolean {
+function moving({ state, access, term }: Environment): boolean {
+  if (term?.state === "Restoring") return true;
   if (state === "Ready") return access.state === "Preparing";
   return state !== "Problem" && state !== "Closing";
 }
 
-/**
- * Requests and environments together: an approval makes the environment in
- * the same moment, so with the requests read first an approved one is never
- * without it.
- */
+export function useOrders(user: string, before = "") {
+  return useQuery({
+    queryKey: ["of", user, "orders", before],
+    queryFn: () => get<{ items: Order[]; nextBefore: string }>("/orders" + (before ? "?before=" + encodeURIComponent(before) : "")),
+    staleTime: 0,
+    refetchInterval: ({ state }) => (state.data?.items.some(outstanding) ? 10000 : false),
+  });
+}
+export const outstanding = (o: Order) => o.state !== "Closed" && o.progress !== "Delivered";
 export function useOverview(user: string): UseQueryResult<Overview> {
   return useQuery({
     queryKey: keys.overview(user),
     queryFn: async (): Promise<Overview> => {
-      const requests = await list<EnvironmentRequest>("/requests");
-      return { requests, environments: await list<Environment>("/environments") };
+      return { environments: await list<Environment>("/environments") };
     },
     refetchOnWindowFocus: "always",
     refetchInterval: ({ state }) => (state.data?.environments.some(moving) ? 5_000 : 60_000),
   });
 }
 
-export const useSessions = (user: string) => useQuery({ queryKey: keys.sessions(user), queryFn: () => list<Session>("/sessions"), refetchOnWindowFocus: "always" });
+export const useSessions = (user: string) =>
+  useQuery({ queryKey: keys.sessions(user), queryFn: () => list<Session>("/sessions"), refetchOnWindowFocus: "always" });
 export const useActivity = (user: string) => useQuery({ queryKey: keys.activity(user), queryFn: () => list<Activity>("/activity"), staleTime: 0 });
-export const useAnnouncements = (user: string) => useQuery({ queryKey: keys.announcements(user), queryFn: () => list<Announcement>("/announcements"), staleTime: 60_000 });
+export const useAnnouncements = (user: string) =>
+  useQuery({ queryKey: keys.announcements(user), queryFn: () => list<Announcement>("/announcements"), staleTime: 60_000 });
 export const useSoftware = (user: string) => useQuery({ queryKey: keys.software(user), queryFn: () => list<SoftwareItem>("/software"), staleTime: 60_000 });
 
 /** While the entrance opens, often; else once a minute, and only while the page is seen (12 §8.1). */

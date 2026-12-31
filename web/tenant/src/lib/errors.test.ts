@@ -5,7 +5,7 @@ import { attempt, explain, waitText } from "./errors";
 const refused = (status: number, code: string, about = {}) => new ApiError(status, code, "english", about);
 
 test("the reason first, then the field, then the code", () => {
-  expect(explain(refused(409, "Conflict", { reason: "RequestPending" }))).toBe("已经有一份申请在等批准。");
+  expect(explain(refused(409, "Conflict", { reason: "SoldOut" }))).toBe("环境暂时售罄，请稍后再试。");
   expect(explain(refused(400, "SchemaInvalidValue", { field: "email" }))).toBe("邮箱写得不对，检查一下。");
   expect(explain(refused(404, "NotFound"))).toBe("这个已经没有了，刷新页面看看。");
   expect(explain(refused(401, "Unauthorized"), { Unauthorized: "邮箱或密码不对。" })).toBe("邮箱或密码不对。");
