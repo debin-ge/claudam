@@ -23,6 +23,8 @@ export function PublicCatalog() {
   );
 }
 
+export const TestPayments = () => <ToneBadge tone="warning">测试付款 · 不会真实扣款</ToneBadge>;
+
 export function ProductCards({ catalog, env }: { catalog: Catalog; env?: string }) {
   const products = catalog.items.filter((p) => (env ? p.allowRenew : p.allowNew));
   const on = env ? catalog.payments : catalog.sales;
@@ -30,6 +32,7 @@ export function ProductCards({ catalog, env }: { catalog: Catalog; env?: string 
     <>
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         {catalog.simulation && <ToneBadge tone="warning">模拟支付 · 不会扣款</ToneBadge>}
+        {catalog.test && <TestPayments />}
         按自然月计费，手动续费。所有产品使用同一套机器规格和预装软件。
       </div>
       {products.length ? (

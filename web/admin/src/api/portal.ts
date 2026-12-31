@@ -12,6 +12,8 @@ export type PortalUserRef = NonNullable<components["schemas"]["PortalUserRef"]>;
 export type Product = components["schemas"]["Product"];
 export type Order = components["schemas"]["Order"];
 export type PaymentStatus = components["schemas"]["PaymentStatus"];
+export type StripeKeys = components["schemas"]["StripeKeys"];
+export type StripeSettings = components["schemas"]["StripeSettings"];
 export type TenantOwnership = components["schemas"]["TenantOwnership"];
 export type OwnershipCleanup = NonNullable<components["schemas"]["OwnershipCleanup"]>;
 export type Announcement = components["schemas"]["Announcement"];
@@ -79,6 +81,12 @@ export const useProducts = () =>
   useQuery({ queryKey: ["products"], queryFn: ({ signal }) => request<{ items: Product[] }>("GET", "/api/v1/products", { signal }), ...polled });
 export const usePayments = () =>
   useQuery({ queryKey: ["payments"], queryFn: ({ signal }) => request<PaymentStatus>("GET", "/api/v1/payments/status", { signal }), ...polled });
+/** Which keys are set: they are write-only, as the other accounts below. */
+export const useStripe = () =>
+  useQuery({ queryKey: ["payments", "stripe"], queryFn: ({ signal }) => request<StripeSettings>("GET", "/api/v1/payments/stripe", { signal }), ...polled });
+export type StripeMode = "test" | "live";
+export const putStripe = (mode: StripeMode, body: { apiKey?: string; webhookSecret?: string }) => request<StripeSettings>("PUT", `/api/v1/payments/stripe/${mode}`, { body });
+export const deleteStripe = (mode: StripeMode, confirm: string) => request<StripeSettings>("DELETE", `/api/v1/payments/stripe/${mode}?confirm=${e(confirm)}`);
 export const useOrders = (filter: Record<string, string>) => usePaged<Order>(["orders", filter], "/api/v1/orders", filter);
 // ---------- the owner of a tenant ----------
 

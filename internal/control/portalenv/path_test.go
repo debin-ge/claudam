@@ -164,7 +164,7 @@ func TestWholeWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := &commerce.Service{DB: e.DB, Sched: e.Sched, Tenants: e.Tenants, Now: e.Now, Provider: m}
+	store := &commerce.Service{DB: e.DB, Sched: e.Sched, Tenants: e.Tenants, Now: e.Now, Providers: commerce.Only{Provider: m}}
 	admin.Commerce = store
 	p, err := portal.New(&portal.Server{Store: store, TestCheckout: m.Checkout(store), DB: e.DB, Origin: origin, Log: logger, Now: e.Now, Mail: &x.inbox, ReadOnly: admin.ReadOnly,
 		PasswordParams: credential.Params{Memory: 64, Time: 1, Threads: 1},

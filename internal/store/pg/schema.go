@@ -633,6 +633,7 @@ UPDATE software_items s SET script = $script$` + meridianServiceScript + `$scrip
  `,
 	commerceSchema,
 	commerceReasons,
+	commerceStripe,
 }
 
 // HoldServicePorts closes every service port that is not marked as a

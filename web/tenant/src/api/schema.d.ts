@@ -1145,6 +1145,8 @@ export interface components {
             items: components["schemas"]["Product"][];
             sales: boolean;
             payments: boolean;
+            /** @description Payments go to a test environment. No real card is charged */
+            test: boolean;
             simulation: boolean;
         };
         Checkout: {

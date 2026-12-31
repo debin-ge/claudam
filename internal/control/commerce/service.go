@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"claudam/internal/control/scheduler"
@@ -18,13 +19,17 @@ import (
 )
 
 type Service struct {
-	DB       *pg.DB
-	Sched    *scheduler.Scheduler
-	Tenants  *tenants.Service
-	Provider Provider
-	Now      func() time.Time
-	ReadOnly func(context.Context) (bool, error)
-	Log      *slog.Logger
+	DB      *pg.DB
+	Sched   *scheduler.Scheduler
+	Tenants *tenants.Service
+	// Providers may change while the control plane runs; nil: none.
+	Providers Source
+	Now       func() time.Time
+	ReadOnly  func(context.Context) (bool, error)
+	Log       *slog.Logger
+
+	wakeOnce sync.Once
+	wake     chan struct{}
 }
 
 func (s *Service) log() *slog.Logger {
@@ -40,15 +45,12 @@ func (s *Service) now() time.Time {
 	}
 	return time.Now().UTC()
 }
-func (s *Service) mode() string {
-	if s.Provider == nil {
-		return "off"
-	}
-	return s.Provider.Mode()
-}
 
 type Status struct {
+	// Mode is the provider that collects now, "off" when there is none.
+	// Provider is the one the operator chose, set up or not.
 	Mode     string `json:"mode"`
+	Provider string `json:"provider"`
 	Sales    bool   `json:"sales"`
 	Payments bool   `json:"payments"`
 	Cleanup  bool   `json:"cleanup"`
@@ -57,21 +59,34 @@ type Status struct {
 	CleanupOff string     `json:"cleanupOff,omitempty"`
 	LastEvent  *time.Time `json:"lastEvent,omitempty"`
 	LastCheck  *time.Time `json:"lastCheck,omitempty"`
+	// Failure is the class of the provider's last fault (02 §7.4),
+	// FailureCode its own word for it.
+	Failure     string     `json:"failure,omitempty"`
+	FailureCode string     `json:"failureCode,omitempty"`
+	FailedAt    *time.Time `json:"failedAt,omitempty"`
 }
 
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	v := Status{Mode: s.mode()}
-	err := s.DB.Pool.QueryRow(ctx, `SELECT sales,payments,cleanup,recovery,cleanup_off,(SELECT max(received_at) FROM payment_events),last_check FROM commerce_settings`).Scan(&v.Sales, &v.Payments, &v.Cleanup, &v.Recovery, &v.CleanupOff, &v.LastEvent, &v.LastCheck)
+	v := Status{Mode: "off"}
+	p, err := s.Chosen(ctx, "")
+	if err != nil {
+		return v, err
+	}
+	if p != nil {
+		v.Mode = p.Mode()
+	}
+	err = s.DB.Pool.QueryRow(ctx, `SELECT provider,sales,payments,cleanup,recovery,cleanup_off,(SELECT max(received_at) FROM payment_events),last_check,failure,failure_code,failed_at FROM commerce_settings`).
+		Scan(&v.Provider, &v.Sales, &v.Payments, &v.Cleanup, &v.Recovery, &v.CleanupOff, &v.LastEvent, &v.LastCheck, &v.Failure, &v.FailureCode, &v.FailedAt)
 	return v, err
 }
-func (s *Service) Available(ctx context.Context) (bool, bool, error) {
+func (s *Service) Available(ctx context.Context) (pg.Selling, error) {
 	v, err := s.Status(ctx)
 	on := v.Mode != "off" && v.Payments && !v.Recovery
-	return on && v.Sales, on, err
+	return pg.Selling{Sales: on && v.Sales, Payments: on, Test: on && v.Mode == StripeTest}, err
 }
 
-// sessionLife is how long a checkout can stay open at the provider. After
-// it the order's reference no longer finds one that was never recorded.
+// sessionLife is how long the provider is asked for a checkout whose
+// number was never recorded, before the operator has to look for it.
 const sessionLife = 24 * time.Hour
 
 const errUnknownSession = pg.PurchaseConflict("UnknownSession")
@@ -120,10 +135,7 @@ func reasonOf(err error) string {
 // that was closed, or has its environment, waits for nothing here.
 func (s *Service) failed(ctx context.Context, id string, cause error) error {
 	reason := reasonOf(cause)
-	switch reason {
-	case reasonProvider:
-		s.log().Warn("payment provider unavailable", "order", id)
-	case reasonInternal:
+	if reason == reasonInternal {
 		s.log().Error("order not processed", "order", id, "err", cause)
 	}
 	_, err := s.DB.Pool.Exec(ctx, `UPDATE orders SET reason=$3::text,
@@ -134,37 +146,50 @@ func (s *Service) failed(ctx context.Context, id string, cause error) error {
 	return err
 }
 
-type Event struct{ ID, Session, Kind string }
-type Receipt struct {
-	Order, Session, Intent, Mode, Currency, State, URL string
-	Amount                                             int64
-	AdjustmentID, Adjustment                           string
-	Adjusted                                           int64
-}
-type Provider interface {
-	Mode() string
-	Create(context.Context, pg.OrderRecord) (Receipt, error)
-	Lookup(context.Context, string) (Receipt, error)
-	Expire(context.Context, string) (Receipt, error)
-	Verify([]byte, string, time.Time) (Event, error)
-}
-
+// Webhook keeps a notification and wakes the job that acts on it. It only
+// says which order to look at: the provider is asked for the state.
 func (s *Service) Webhook(ctx context.Context, body []byte, signature string) error {
-	if s.Provider == nil {
+	list, err := s.all(ctx)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
 		return pg.ErrPaymentOff
 	}
-	e, err := s.Provider.Verify(body, signature, s.now())
-	if err != nil || e.ID == "" || e.Session == "" {
-		return pg.ErrInvalidEvent
+	for _, p := range list {
+		e, err := p.Verify(body, signature, s.now())
+		if err != nil || e.ID == "" {
+			continue
+		}
+		if e.Session == "" && e.Intent == "" {
+			return nil
+		}
+		if _, err = s.DB.Pool.Exec(ctx, `INSERT INTO payment_events(provider,event_id,session_id,intent_id,kind,received_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+			p.Mode(), e.ID, e.Session, e.Intent, e.Kind, s.now()); err != nil {
+			return err
+		}
+		select {
+		case s.woken() <- struct{}{}:
+		default: // it has yet to start on what came before
+		}
+		return nil
 	}
-	_, err = s.DB.Pool.Exec(ctx, `INSERT INTO payment_events VALUES ($1,$2,$3,$4,$5,NULL) ON CONFLICT DO NOTHING`, s.mode(), e.ID, e.Session, e.Kind, s.now())
-	return err
+	return pg.ErrInvalidEvent
+}
+
+func (s *Service) woken() chan struct{} {
+	s.wakeOnce.Do(func() { s.wake = make(chan struct{}, 1) })
+	return s.wake
 }
 
 func (s *Service) Buy(ctx context.Context, b pg.Buyer, req pg.Buy) (pg.Checkout, error) {
 	id := "ord_" + ulid.Make().String()
 	now := s.now()
-	err := s.DB.Tx(ctx, func(tx pgx.Tx) error {
+	provider, err := s.Chosen(ctx, "")
+	if err != nil {
+		return pg.Checkout{}, err
+	}
+	err = s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		u, err := pg.LockActive(ctx, tx, b.User, b.Session)
 		if err != nil {
 			return err
@@ -188,7 +213,7 @@ func (s *Service) Buy(ctx context.Context, b pg.Buyer, req pg.Buy) (pg.Checkout,
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if s.Provider == nil {
+		if provider == nil {
 			return pg.ErrPaymentOff
 		}
 		var enabled bool
@@ -263,7 +288,7 @@ func (s *Service) Buy(ctx context.Context, b pg.Buyer, req pg.Buy) (pg.Checkout,
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO payments(order_id,provider) VALUES($1,$2)`, id, s.mode()); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO payments(order_id,provider) VALUES($1,$2)`, id, provider.Mode()); err != nil {
 			return err
 		}
 		if tenant != nil {
@@ -292,7 +317,12 @@ func (s *Service) Action(ctx context.Context, user, id, action string) (pg.Check
 	if err != nil {
 		return out, err
 	}
-	if v.Recovery || s.Provider == nil || o.Provider != s.mode() {
+	provider, err := s.named(ctx, o.Provider)
+	if err != nil {
+		return out, err
+	}
+	// Nobody starts to pay any more at a provider that was replaced.
+	if v.Recovery || provider == nil || action == "checkout" && (!v.Payments || v.Mode != o.Provider) {
 		return out, pg.ErrPaymentOff
 	}
 	if action == "cancel" {
@@ -301,11 +331,8 @@ func (s *Service) Action(ctx context.Context, user, id, action string) (pg.Check
 		}
 		o.Cancelled = true
 	}
-	if action == "checkout" && !v.Payments {
-		return out, pg.ErrPaymentOff
-	}
 	if o.State != "Closed" && (o.State != "Paid" || action == "reconcile" || action == "release" || action == "retry") {
-		receipt, err := s.check(ctx, o)
+		receipt, err := s.check(ctx, provider, o)
 		if err != nil {
 			if e := s.failed(ctx, id, err); e != nil {
 				return out, e
@@ -319,6 +346,9 @@ func (s *Service) Action(ctx context.Context, user, id, action string) (pg.Check
 				default:
 					return out, pg.PurchaseConflict(reason)
 				}
+			}
+			if action == "checkout" && faultOf(err).Never {
+				return out, pg.ErrPaymentOff
 			}
 		} else if action == "checkout" {
 			out.URL = receipt.URL
@@ -335,21 +365,27 @@ func (s *Service) Action(ctx context.Context, user, id, action string) (pg.Check
 	return out, nil
 }
 
-func (s *Service) check(ctx context.Context, o pg.OrderRecord) (Receipt, error) {
+func (s *Service) check(ctx context.Context, provider Provider, o pg.OrderRecord) (Receipt, error) {
 	var r Receipt
 	var err error
 	// Taken before the lookup: apply settles the events received up to now,
 	// and one that comes in later may not be in the answer.
 	now := s.now()
 	if o.SessionID == "" {
-		if now.Sub(o.CreatedAt) >= sessionLife {
-			return r, errUnknownSession
-		}
-		r, err = s.Provider.Create(ctx, o)
+		r, err = provider.Create(ctx, o)
 	} else {
-		r, err = s.Provider.Lookup(ctx, o.SessionID)
+		r, err = provider.Lookup(ctx, o.SessionID)
 	}
 	if err != nil {
+		s.blame(ctx, o.ID, err)
+		f := faultOf(err)
+		if f.Never {
+			if e := s.unopened(ctx, o.ID); e != nil || f.Class == "" {
+				return r, e
+			}
+		} else if o.SessionID != "" && f.Class == FaultNoSession || o.SessionID == "" && now.Sub(o.CreatedAt) >= sessionLife {
+			return r, errUnknownSession
+		}
 		return r, &failure{reasonProvider, err}
 	}
 	if o.Kind == "Renew" && o.State != "Paid" {
@@ -362,8 +398,9 @@ func (s *Service) check(ctx context.Context, o pg.OrderRecord) (Receipt, error) 
 		}
 	}
 	if r.Order == o.ID && r.Mode == o.Provider && r.Session != "" && (o.SessionID == "" || r.Session == o.SessionID) && r.State == "Open" && (o.Cancelled || !now.Before(o.ExpiresAt)) {
-		r, err = s.Provider.Expire(ctx, r.Session)
+		r, err = provider.Expire(ctx, r.Session)
 		if err != nil {
+			s.blame(ctx, o.ID, err)
 			return r, &failure{reasonProvider, err}
 		}
 	}
@@ -374,16 +411,29 @@ func (s *Service) check(ctx context.Context, o pg.OrderRecord) (Receipt, error) 
 	return r, err
 }
 
+// unopened closes an order that nobody can pay for, as it never got a
+// checkout. Its place goes to the next one.
+func (s *Service) unopened(ctx context.Context, id string) error {
+	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
+		o, err := pg.LockOrder(ctx, tx, id)
+		if err != nil || o.SessionID != "" || o.State != "PendingPayment" {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE orders SET state='Closed',issue=CASE WHEN held THEN issue ELSE '' END,attempts=0 WHERE id=$1`, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE tenant_terms SET renewal_id=NULL WHERE renewal_id=$1`, id)
+		return err
+	})
+}
+
 // matches: the receipt is for this order and for what it costs. A closed
 // order has nothing left to compare the amount with.
-func (s *Service) matches(o pg.OrderRecord, r Receipt) bool {
-	return r.Order == o.ID && r.Mode == o.Provider && r.Mode == s.mode() && r.Session != "" && (o.SessionID == "" || o.SessionID == r.Session) &&
+func matches(o pg.OrderRecord, r Receipt) bool {
+	return r.Order == o.ID && r.Mode == o.Provider && r.Session != "" && (o.SessionID == "" || o.SessionID == r.Session) &&
 		(r.State != "Paid" || r.Intent != "" && (o.IntentID == "" || o.IntentID == r.Intent)) &&
 		(o.State == "Closed" || r.Amount == o.Product.Amount && r.Currency == o.Product.Currency)
 }
-
-// returned: the whole payment went back to the customer.
-func (r Receipt) returned() bool { return r.Adjustment == "Refunded" && r.Adjusted == r.Amount }
 
 func (s *Service) apply(ctx context.Context, id string, r Receipt, now time.Time) error {
 	var tenant, host string
@@ -396,13 +446,13 @@ func (s *Service) apply(ctx context.Context, id string, r Receipt, now time.Time
 			_, err := tx.Exec(ctx, `UPDATE orders SET held=true,issue='PaymentMismatch' WHERE id=$1`, id)
 			return err
 		}
-		ok, session := s.matches(o, r), o.SessionID
+		ok, session, intent := matches(o, r), o.SessionID, o.IntentID
 		if ok {
-			session = r.Session
+			session, intent = r.Session, r.Intent
 		}
 		// A mismatch settles the events as well: asking again would only
 		// bring the same answer.
-		if _, err = tx.Exec(ctx, `UPDATE payment_events SET processed_at=$3 WHERE provider=$1 AND session_id=$2 AND processed_at IS NULL AND received_at<=$3`, o.Provider, session, now); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE payment_events SET processed_at=$3 WHERE provider=$1 AND (session_id<>'' AND session_id=$2 OR intent_id<>'' AND intent_id=$4) AND processed_at IS NULL AND received_at<=$3`, o.Provider, session, now, intent); err != nil {
 			return err
 		}
 		if !ok {
@@ -430,41 +480,45 @@ func (s *Service) apply(ctx context.Context, id string, r Receipt, now time.Time
 				return err
 			}
 		}
-		if r.Adjustment != "" {
+		kept, changed := true, false
+		for _, a := range r.Adjustments {
 			tag, err := tx.Exec(ctx, `INSERT INTO payment_adjustments VALUES($1,$2,$3,$4,$5,$6)
  ON CONFLICT(provider,adjustment_id) DO UPDATE SET state=excluded.state,amount=excluded.amount,updated_at=excluded.updated_at
- WHERE payment_adjustments.order_id=excluded.order_id AND (payment_adjustments.state,payment_adjustments.amount)<>(excluded.state,excluded.amount)`, r.Mode, r.AdjustmentID, id, r.Adjustment, r.Adjusted, now)
+ WHERE payment_adjustments.order_id=excluded.order_id AND (payment_adjustments.state,payment_adjustments.amount)<>(excluded.state,excluded.amount)`, r.Mode, a.ID, id, a.State, a.Amount, now)
 			if err != nil {
 				return err
 			}
-			changed := tag.RowsAffected() > 0
-			if !changed {
+			if tag.RowsAffected() == 0 {
 				var foreign bool
-				if err = tx.QueryRow(ctx, `SELECT order_id<>$3 FROM payment_adjustments WHERE provider=$1 AND adjustment_id=$2`, r.Mode, r.AdjustmentID, id).Scan(&foreign); err != nil {
+				if err = tx.QueryRow(ctx, `SELECT order_id<>$3 FROM payment_adjustments WHERE provider=$1 AND adjustment_id=$2`, r.Mode, a.ID, id).Scan(&foreign); err != nil {
 					return err
 				}
 				if foreign {
 					return mismatch()
 				}
 			}
-			switch {
-			case r.returned() && o.StartsAt == nil:
-				// Nothing was delivered for it and nothing will be. A tenant
-				// already made goes too: DestroyRefunded, below.
-				if o.Kind == "Renew" {
-					tenant = o.EnvironmentID
-					if host, err = s.Tenants.CancelRenewal(ctx, tx, o, false); err != nil {
-						return err
-					}
-				}
-				_, err = tx.Exec(ctx, `UPDATE orders SET held=false,issue='Refunded',state='Closed' WHERE id=$1`, id)
-				return err
-			case !pg.PaymentKept(r.Adjustment):
-				if changed { // else the operator may have settled it already
-					_, err = tx.Exec(ctx, `UPDATE orders SET held=true,issue='Adjustment' WHERE id=$1`, id)
-				}
-				return err
+			if !pg.PaymentKept(a.State) {
+				kept = false
+				changed = changed || tag.RowsAffected() > 0
 			}
+		}
+		if r.returned() && o.StartsAt == nil {
+			// Nothing was delivered for it and nothing will be. A tenant
+			// already made goes too: DestroyRefunded, below.
+			if o.Kind == "Renew" {
+				tenant = o.EnvironmentID
+				if host, err = s.Tenants.CancelRenewal(ctx, tx, o, false); err != nil {
+					return err
+				}
+			}
+			_, err = tx.Exec(ctx, `UPDATE orders SET held=false,issue='Refunded',state='Closed' WHERE id=$1`, id)
+			return err
+		}
+		if !kept {
+			if changed { // else the operator may have settled it already
+				_, err = tx.Exec(ctx, `UPDATE orders SET held=true,issue='Adjustment' WHERE id=$1`, id)
+			}
+			return err
 		}
 		if o.State == "Paid" || o.State == "Closed" {
 			return nil
@@ -548,21 +602,30 @@ func (s *Service) EndRecovery(ctx context.Context) error {
 // operator: by then a checkout whose answer was lost has been found.
 const strayAfter = 30 * time.Minute
 
-// strays reports the payments that belong to no order, each session once.
+// aboutPayment: the event e names the checkout or the payment of p.
+const aboutPayment = `(e.session_id<>'' AND e.session_id=p.session_id OR e.intent_id<>'' AND e.intent_id=p.intent_id)`
+
+// strays reports the payments that belong to no order, each one once.
 func (s *Service) strays(ctx context.Context, now time.Time) error {
 	return s.DB.Tx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH stray AS (UPDATE payment_events e SET processed_at=$1
- WHERE processed_at IS NULL AND received_at<=$2 AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.provider=e.provider AND p.session_id=e.session_id)
- RETURNING provider,session_id,event_id)
- SELECT provider,session_id,array_agg(event_id ORDER BY event_id) FROM stray GROUP BY provider,session_id ORDER BY session_id`, now, now.Add(-strayAfter))
+ WHERE processed_at IS NULL AND received_at<=$2 AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.provider=e.provider AND `+aboutPayment+`)
+ RETURNING provider,session_id,intent_id,event_id)
+ SELECT provider,session_id,intent_id,array_agg(event_id ORDER BY event_id) FROM stray GROUP BY provider,session_id,intent_id ORDER BY session_id,intent_id`, now, now.Add(-strayAfter))
 		if err != nil {
 			return err
 		}
-		var provider, session string
+		var provider, session, intent string
 		var ids []string
 		var found []map[string]any
-		if _, err = pgx.ForEachRow(rows, []any{&provider, &session, &ids}, func() error {
-			found = append(found, map[string]any{"provider": provider, "session": session, "events": ids})
+		if _, err = pgx.ForEachRow(rows, []any{&provider, &session, &intent, &ids}, func() error {
+			d := map[string]any{"provider": provider, "events": ids}
+			if session != "" {
+				d["session"] = session
+			} else {
+				d["intent"] = intent
+			}
+			found = append(found, d)
 			ids = nil
 			return nil
 		}); err != nil {
@@ -594,6 +657,9 @@ func (s *Service) Release(ctx context.Context, id string) error {
 		return err
 	})
 }
+
+// expirySkew allows for a provider whose clock is behind.
+const expirySkew = 10 * time.Minute
 
 func settleable(o pg.OrderRecord) error {
 	if pg.AdjustmentPending(o.Adjustment) {
@@ -632,14 +698,22 @@ func (s *Service) Settle(ctx context.Context, id string) error {
 				return pg.PurchaseConflict("CheckoutOpen")
 			}
 		} else {
-			if s.Provider == nil || o.Provider != s.mode() {
-				return pg.ErrPaymentOff
-			}
-			r, err := s.Provider.Expire(ctx, o.SessionID)
+			provider, err := s.named(ctx, o.Provider)
 			if err != nil {
+				return err
+			}
+			if provider == nil {
 				return pg.ErrPaymentOff
 			}
-			if r.State != "Paid" && r.State != "Closed" {
+			r, err := provider.Expire(ctx, o.SessionID)
+			gone := faultOf(err).Class == FaultNoSession
+			if err != nil && !gone {
+				s.blame(ctx, id, err)
+				return pg.ErrPaymentOff
+			}
+			// One that the provider does not know may be another account's:
+			// it can be paid for until the order runs out.
+			if !gone && r.State != "Paid" && r.State != "Closed" || gone && s.now().Before(o.ExpiresAt.Add(expirySkew)) {
 				return pg.PurchaseConflict("CheckoutOpen")
 			}
 			paid = r.State == "Paid"
@@ -688,46 +762,103 @@ func (s *Service) fulfill(ctx context.Context, id string) error {
 	return s.Tenants.Renew(ctx, o.UserID, id)
 }
 
-// Run reconciles even when the customer never returns from Checkout. A
-// bounded claim expires on crash. Old notifications can only cause a reread.
+// Run does everything once.
 func (s *Service) Run(ctx context.Context) error {
+	return errors.Join(s.RunPayments(ctx), s.RunTerms(ctx))
+}
+
+// Loop handles payments every interval, and at once after a notification.
+// It runs beside the other jobs: a provider that takes its time holds up
+// neither scheduling nor deletion.
+func (s *Service) Loop(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		if err := s.RunPayments(ctx); err != nil && ctx.Err() == nil {
+			s.log().Error("payment job failed", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.woken():
+		}
+	}
+}
+
+// resting: read-only, or recovering from a restore or a takeover.
+func (s *Service) resting(ctx context.Context) (Status, bool, error) {
 	if s.ReadOnly != nil {
-		ro, err := s.ReadOnly(ctx)
-		if ro || err != nil {
-			return err
+		if ro, err := s.ReadOnly(ctx); ro || err != nil {
+			return Status{}, true, err
 		}
 	}
 	st, err := s.Status(ctx)
-	if err != nil || st.Recovery {
+	return st, err != nil || st.Recovery, err
+}
+
+// RunPayments reconciles even when the customer never returns from
+// Checkout. A bounded claim expires on crash. Old notifications can only
+// cause a reread.
+func (s *Service) RunPayments(ctx context.Context) error {
+	if _, rest, err := s.resting(ctx); rest || err != nil {
 		return err
 	}
 	now := s.now()
-	if s.Provider != nil {
-		rows, err := s.DB.Pool.Query(ctx, `WITH work AS (
+	list, err := s.all(ctx)
+	if err != nil {
+		return err
+	}
+	providers := map[string]Provider{}
+	var modes []string
+	for _, p := range list {
+		providers[p.Mode()] = p
+		modes = append(modes, p.Mode())
+	}
+	rows, err := s.DB.Pool.Query(ctx, `WITH work AS (
  SELECT o.id FROM orders o JOIN payments p ON p.order_id=o.id
- WHERE p.provider=$2 AND (EXISTS(SELECT 1 FROM payment_events e WHERE e.provider=p.provider AND e.session_id=p.session_id AND e.processed_at IS NULL)
+ WHERE p.provider=ANY($2) AND (EXISTS(SELECT 1 FROM payment_events e WHERE e.provider=p.provider AND `+aboutPayment+` AND e.processed_at IS NULL)
  OR (NOT o.held AND o.next_check<=$1 AND (o.state IN ('PendingPayment','Processing') OR
  (o.state='Paid' AND (o.tenant_id IS NULL OR o.kind='Renew') AND NOT EXISTS(SELECT 1 FROM term_grants g WHERE g.order_id=o.id)))))
  ORDER BY o.next_check LIMIT 100 FOR UPDATE OF o SKIP LOCKED)
- UPDATE orders SET next_check=$1::timestamptz + interval '2 minutes',attempts=attempts+1 FROM work WHERE orders.id=work.id RETURNING orders.id`, now, s.mode())
-		if err != nil {
-			return err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			o, e := s.DB.Order(ctx, id, "")
-			if e == nil {
-				_, e = s.check(ctx, o)
+ UPDATE orders SET next_check=$1::timestamptz + interval '2 minutes',attempts=attempts+1 FROM work WHERE orders.id=work.id RETURNING orders.id`, now, modes)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	down := map[string]bool{}
+	for _, id := range ids {
+		o, e := s.DB.Order(ctx, id, "")
+		if e == nil {
+			if down[o.Provider] {
+				continue // its next check is set
 			}
-			if e != nil {
-				if err = s.failed(ctx, id, e); err != nil {
-					return err
-				}
+			_, e = s.check(ctx, providers[o.Provider], o)
+			down[o.Provider] = silent(e)
+		}
+		if e != nil {
+			if err = s.failed(ctx, id, e); err != nil {
+				return err
 			}
 		}
 	}
-	return errors.Join(s.strays(ctx, now), s.Tenants.DestroyRefunded(ctx), s.Tenants.RunTerms(ctx, s.Provider != nil && st.Payments, st.Cleanup))
+	return s.strays(ctx, now)
+}
+
+// silent: the provider would not answer about the next order either.
+func silent(err error) bool {
+	var f *Fault
+	return errors.As(err, &f) && (f.Class == FaultUnreachable || f.Class == FaultKey || f.Class == FaultRate)
+}
+
+// RunTerms ends the terms that ran out, and what a refund left behind.
+func (s *Service) RunTerms(ctx context.Context) error {
+	st, rest, err := s.resting(ctx)
+	if rest || err != nil {
+		return err
+	}
+	return errors.Join(s.Tenants.DestroyRefunded(ctx), s.Tenants.RunTerms(ctx, st.Mode != "off" && st.Payments, st.Cleanup))
 }

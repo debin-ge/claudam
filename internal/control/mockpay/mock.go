@@ -47,17 +47,17 @@ func (p *Provider) Create(ctx context.Context, o pg.OrderRecord) (commerce.Recei
 }
 func (p *Provider) Lookup(ctx context.Context, id string) (commerce.Receipt, error) {
 	r := commerce.Receipt{Mode: p.Mode(), Session: id}
+	var adjustment string
 	err := p.DB.Pool.QueryRow(ctx, `UPDATE mock_sessions SET state=CASE WHEN state='Open' AND expires_at<=$2 THEN 'Closed' ELSE state END
- WHERE id=$1 RETURNING ref,amount,currency,state,adjustment`, id, p.now()).Scan(&r.Order, &r.Amount, &r.Currency, &r.State, &r.Adjustment)
+ WHERE id=$1 RETURNING ref,amount,currency,state,adjustment`, id, p.now()).Scan(&r.Order, &r.Amount, &r.Currency, &r.State, &adjustment)
 	if r.State == "Open" {
 		r.URL = "/orders/" + r.Order + "#checkout"
 	}
 	if r.State == "Paid" {
 		r.Intent = "mock_intent_" + id
 	}
-	if r.Adjustment != "" {
-		r.AdjustmentID = "adjust_" + id
-		r.Adjusted = r.Amount
+	if adjustment != "" {
+		r.Adjustments = []commerce.Adjustment{{ID: "adjust_" + id, State: adjustment, Amount: r.Amount}}
 	}
 	return r, err
 }

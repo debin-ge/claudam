@@ -48,7 +48,7 @@ claudam 在 Proxmox VE 宿主机上为外部租户批量开通隔离的工作环
 | `proposals/meridian-keys.md` | Meridian 密钥的新方案：一把密钥对应一个 Meridian、控制面走内网直连；密钥在哪核对的三种做法和推荐。负责人 2026-12-26 定在平台入口核对、最多 10 把，设计写进 13 | 想知道为什么这么做时 |
 | `proposals/meridian-autostart.md` | 开通后 Meridian 自动跑起来、端口随机并自动开放、用户端改称「AI服务」的方案；负责人 2026-12-28 已定 | 想知道为什么这么做时 |
 | [proposals/meridian-origin-auth.md](proposals/meridian-origin-auth.md) | 方案 C 的风险分析、受管实例的认证与交付验收 | 排查密钥泄露或端口重开问题时 |
-| [14 产品、订单和服务期限](14-commerce.md) · [设计方案](proposals/products-orders-payments.md) | 本地模拟版。用户支付后自动开组，按自然月手动续费，到期暂停并保留 7 天。首接 Stripe | 规划购买、续费、到期处理和旧申请流程下线时 |
+| [14 产品、订单和服务期限](14-commerce.md) · [设计方案](proposals/products-orders-payments.md) | 用户支付后自动开组，按自然月手动续费，到期暂停并保留 7 天。Stripe 的代码写好了，还没连过真账户 | 规划购买、续费、到期处理和旧申请流程下线时 |
 | `reference/agent-skeleton/` | 语言选型时做的 agent 最小骨架 | 参考，不是产品代码 |
 
 各文档互相引用时写的是「04 第 6 节」这种形式，指对应编号的文件。

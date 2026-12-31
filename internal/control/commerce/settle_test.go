@@ -343,7 +343,7 @@ func TestReasons(t *testing.T) {
 	x, err := e.buy("a", "first-order", "")
 	e.must(err)
 	id := x.Order.ID
-	e.s.Provider = down{e.m}
+	e.s.Providers = commerce.Only{Provider: down{e.m}}
 	e.Advance(2 * time.Minute)
 	e.must(e.s.Run(e.Ctx))
 	if o := e.order(id); o.Issue != "CheckPending" || o.Reason != "PaymentUnavailable" {
@@ -355,7 +355,7 @@ func TestReasons(t *testing.T) {
 	if _, err = e.s.Action(e.Ctx, "", id, "reconcile"); !errors.Is(err, pg.ErrPaymentOff) {
 		t.Fatal(err)
 	}
-	e.s.Provider = e.m
+	e.s.Providers = commerce.Only{Provider: e.m}
 	e.must(e.m.Pay(e.Ctx, "a", id, "Paid"))
 	e.Exec("UPDATE users SET disabled_at=now() WHERE id='a'")
 	e.Advance(20 * time.Minute)
@@ -595,7 +595,7 @@ func TestSettleUnknownRenewal(t *testing.T) {
 	t.Parallel()
 	e := setup(t)
 	id, end := e.expired(false)
-	e.s.Provider = lost{e.m}
+	e.s.Providers = commerce.Only{Provider: lost{e.m}}
 	x, err := e.buy("a", "renew-key", id)
 	e.must(err)
 	e.Advance(3 * time.Minute)

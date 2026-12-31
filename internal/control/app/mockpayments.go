@@ -3,6 +3,7 @@
 package app
 
 import (
+	"claudam/internal/control/commerce"
 	"claudam/internal/control/mockpay"
 	"claudam/internal/control/portal"
 	"context"
@@ -26,7 +27,7 @@ func init() {
 		if err != nil {
 			return err
 		}
-		a.API.Commerce.Provider = m
+		a.API.Commerce.Providers = commerce.Only{Provider: m}
 		p.TestCheckout = m.Checkout(a.API.Commerce)
 		return nil
 	}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { change, get } from "../api/client";
@@ -9,9 +9,12 @@ import { Loaded } from "../components/loaded";
 import { Fields, PageHeader, Section, ToneBadge, Time } from "../components/page";
 import { Button, buttonVariants } from "../components/ui/button";
 import { explain } from "../lib/errors";
-import { OrderInfo, OrderRows, ProductCards, orderLabel, price, useCatalog } from "../pages/Commerce";
+import { OrderInfo, OrderRows, ProductCards, TestPayments, orderLabel, price, useCatalog } from "../pages/Commerce";
 import { Page } from "./Private";
 import { useUser } from "./user";
+
+/** Where Stripe's payment pages are; the browser is sent nowhere else. */
+const STRIPE = "https://checkout.stripe.com/";
 
 function usePay() {
   const { me } = useUser();
@@ -29,6 +32,8 @@ function usePay() {
       void cache.invalidateQueries({ queryKey: keys.overview(me.id) });
       void cache.invalidateQueries({ queryKey: ["of", me.id, "orders"] });
       await navigate(x.url === path + "#checkout" ? x.url : path, { replace: true });
+      // The order stays behind it in the history. The address is kept nowhere.
+      if (x.url?.startsWith(STRIPE)) window.location.assign(x.url);
     } catch (err) {
       setError(explain(err));
     } finally {
@@ -90,6 +95,7 @@ export function Purchase() {
                   env={env}
                   term={environments.find((e) => e.id === env)?.term}
                   simulation={data.simulation}
+                  test={data.test}
                 />
               );
             }}
@@ -100,7 +106,7 @@ export function Purchase() {
   );
 }
 
-function Confirmation({ product: p, env, simulation, term }: { product: Product; env?: string; simulation: boolean; term: Environment["term"] }) {
+function Confirmation({ product: p, env, simulation, test, term }: { product: Product; env?: string; simulation: boolean; test: boolean; term: Environment["term"] }) {
   const end = term?.state === "Active" && term.anchor && term.months ? new Date(term.anchor) : null;
   if (end) {
     const day = end.getUTCDate();
@@ -128,7 +134,8 @@ function Confirmation({ product: p, env, simulation, term }: { product: Product;
         </p>
       )}
       <p className="text-sm">付款后不支持退款，请先核对产品和时长。</p>
-      {simulation && <ToneBadge tone="warning">模拟支付 · 不会扣款</ToneBadge>}
+      {simulation ? <ToneBadge tone="warning">模拟支付 · 不会扣款</ToneBadge> : <p className="text-sm">提交后转到 Stripe 的页面用银行卡付款，付完回到订单。</p>}
+      {test && <TestPayments />}
       {error}
       <div className="flex flex-wrap gap-2">
         <Button
@@ -204,6 +211,15 @@ export function OrderDetail() {
   const simulation = useCatalog().data?.simulation;
   const checkout = useLocation().hash === "#checkout" && simulation;
   const { run, busy, error } = usePay();
+  // Back from Stripe: ask once. The answer's own navigation drops the mark.
+  const [params] = useSearchParams();
+  const back = params.get("checkout") === "done";
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!back || asked.current) return;
+    asked.current = true;
+    void run(() => change<Checkout>("POST", "/orders/" + id + "/reconcile"));
+  }, [back, id, run]);
   const act = (action: string) => run(() => change<Checkout>("POST", "/orders/" + id + "/" + action));
   return (
     <Page crumbs={["我的订单", "订单详情"]}>

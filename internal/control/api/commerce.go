@@ -1,6 +1,8 @@
 package api
 
 import (
+	"claudam/internal/control/commerce"
+	"claudam/internal/control/stripepay"
 	"claudam/internal/resources"
 	"claudam/internal/store/pg"
 	"errors"
@@ -58,6 +60,9 @@ func (s *Server) routesCommerce() {
 	s.handle("GET /api/v1/payments/status", s.paymentStatus)
 	s.handle("PUT /api/v1/payments/settings", s.paymentSettings)
 	s.handle("POST /api/v1/payments/end-recovery", s.endRecovery)
+	s.handle("GET /api/v1/payments/stripe", s.stripeKeys)
+	s.handle("PUT /api/v1/payments/stripe/{mode}", s.putStripeKeys)
+	s.handle("DELETE /api/v1/payments/stripe/{mode}", s.deleteStripeKeys)
 }
 
 // orderRefusal names why an order cannot be changed.
@@ -171,23 +176,55 @@ func (s *Server) paymentSettings(w http.ResponseWriter, r *http.Request) error {
 		Sales    bool   `json:"sales"`
 		Payments bool   `json:"payments"`
 		Cleanup  bool   `json:"cleanup"`
+		Provider string `json:"provider" claudam:"optional"`
 		Confirm  string `json:"confirm"`
 	}
 	if err := DecodeJSON(r, &req); err != nil {
 		return err
 	}
 	Target(r, "Commerce", "settings")
-	if req.Confirm != "payments" {
-		return invalid("confirm", "confirm payments")
+	now, err := s.Commerce.Status(r.Context())
+	if err != nil {
+		return err
+	}
+	switch req.Provider {
+	case "":
+		req.Provider = now.Provider
+	case commerce.StripeTest, commerce.StripeLive:
+	default:
+		return invalid("provider", "expected stripe_test or stripe_live")
+	}
+	live := req.Payments && req.Provider == commerce.StripeLive
+	want := "payments"
+	if live && !(now.Payments && now.Provider == req.Provider) {
+		want = "live"
+	}
+	if req.Confirm != want {
+		return invalid("confirm", "confirm must be %q", want)
 	}
 	if (req.Sales || req.Cleanup) && !req.Payments {
 		return invalid("payments", "collection is disabled")
 	}
-	if req.Payments && s.Commerce.Provider == nil {
-		return Errorf(503, resources.CodeUnavailable, "payment integration has not been configured")
+	if req.Payments {
+		p, err := s.Commerce.Chosen(r.Context(), req.Provider)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return Errorf(503, resources.CodeUnavailable, "payment integration has not been configured")
+		}
 	}
-	tag, err := s.DB.Pool.Exec(r.Context(), `UPDATE commerce_settings SET sales=$1,payments=$2,cleanup=$3,cleanup_off='',
- outage_since=CASE WHEN NOT $2 THEN COALESCE(outage_since,$4) ELSE outage_since END WHERE NOT recovery`, req.Sales, req.Payments, req.Cleanup, s.Now())
+	if live {
+		v, err := s.Stripe.View(r.Context())
+		if err != nil {
+			return err
+		}
+		if !v.Live.WebhookSet {
+			return conflictErr("WebhookMissing", "set the signing secret of the notifications first")
+		}
+	}
+	tag, err := s.DB.Pool.Exec(r.Context(), `UPDATE commerce_settings SET sales=$1,payments=$2,cleanup=$3,provider=$5,cleanup_off='',
+ outage_since=CASE WHEN NOT $2 THEN COALESCE(outage_since,$4) ELSE outage_since END WHERE NOT recovery`, req.Sales, req.Payments, req.Cleanup, s.Now(), req.Provider)
 	if err != nil {
 		return err
 	}
@@ -195,6 +232,65 @@ func (s *Server) paymentSettings(w http.ResponseWriter, r *http.Request) error {
 		return conflictErr("RecoveryActive", "end the recovery first")
 	}
 	return s.paymentStatus(w, r)
+}
+
+func (s *Server) stripeKeys(w http.ResponseWriter, r *http.Request) error {
+	v, err := s.Stripe.View(r.Context())
+	if err != nil {
+		return err
+	}
+	return OK(w, v)
+}
+
+// stripeMode reads {mode}: test or live.
+func stripeMode(r *http.Request) (string, error) {
+	mode := r.PathValue("mode")
+	if mode != stripepay.Test && mode != stripepay.Live {
+		return "", Errorf(http.StatusNotFound, resources.CodeNotFound, "expected test or live")
+	}
+	Target(r, "Commerce", "stripe-"+mode)
+	return mode, nil
+}
+
+func (s *Server) putStripeKeys(w http.ResponseWriter, r *http.Request) error {
+	// Before anything can fail: no part of the body goes into the audit.
+	sent := map[string]bool{}
+	AuditSummary(r, sent)
+	mode, err := stripeMode(r)
+	if err != nil {
+		return err
+	}
+	var in stripepay.Input
+	if err = DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	sent["apiKey"], sent["webhookSecret"] = in.APIKey != nil, in.WebhookSecret != nil
+	if err = s.Stripe.Save(r.Context(), mode, in); err != nil {
+		var e *resources.Error
+		if errors.As(err, &e) && e.Code == resources.CodeUnavailable {
+			return &HTTPError{Status: http.StatusServiceUnavailable, Err: e}
+		}
+		return err
+	}
+	return s.stripeKeys(w, r)
+}
+
+func (s *Server) deleteStripeKeys(w http.ResponseWriter, r *http.Request) error {
+	mode, err := stripeMode(r)
+	if err != nil {
+		return err
+	}
+	if err = RequireConfirm(r.URL.Query().Get("confirm"), "stripe-"+mode); err != nil {
+		return err
+	}
+	found, err := s.Stripe.Delete(r.Context(), mode)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return Errorf(http.StatusNotFound, resources.CodeNotFound, "no keys are set")
+	}
+	return s.stripeKeys(w, r)
 }
 
 // endRecovery is its own step, so that turning a switch does not end the

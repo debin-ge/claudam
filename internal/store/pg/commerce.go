@@ -127,6 +127,11 @@ type OrderRecord struct {
 	Attempts  int        `json:"attempts"`
 	CheckedAt *time.Time `json:"checkedAt,omitempty"`
 }
+
+// Selling is what a visitor can buy now. Test: with cards that are not
+// real.
+type Selling struct{ Sales, Payments, Test bool }
+
 type Checkout struct {
 	Order Order  `json:"order"`
 	URL   string `json:"url,omitempty"`

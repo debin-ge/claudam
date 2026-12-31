@@ -12,11 +12,17 @@ import (
 )
 
 type Store interface {
-	Available(context.Context) (bool, bool, error)
+	Available(context.Context) (pg.Selling, error)
 	Buy(context.Context, pg.Buyer, pg.Buy) (pg.Checkout, error)
 	Action(context.Context, string, string, string) (pg.Checkout, error)
 	Webhook(context.Context, []byte, string) error
 }
+
+const webhookPath = "/webhooks/stripe"
+
+// WebhookURL is where a portal takes the notifications, as registered with
+// Stripe.
+func WebhookURL(origin string) string { return origin + Prefix + webhookPath }
 
 func (s *Server) routesCommerce() {
 	s.handle(route{pattern: "GET /products", run: s.products, public: true})
@@ -26,7 +32,7 @@ func (s *Server) routesCommerce() {
 	for _, op := range []string{"checkout", "cancel", "reconcile"} {
 		s.handle(route{pattern: "POST /orders/{order}/" + op, run: func(c *call) error { return s.paymentAction(c, op) }})
 	}
-	s.handle(route{pattern: "POST /webhooks/stripe", run: s.webhook, public: true, webhook: true})
+	s.handle(route{pattern: "POST " + webhookPath, run: s.webhook, public: true, webhook: true})
 	if s.TestCheckout != nil {
 		s.handle(route{pattern: "POST /mock-checkout/{order}", run: func(c *call) error {
 			var req struct {
@@ -75,14 +81,14 @@ func (s *Server) products(c *call) error {
 	for i := range items {
 		items[i] = publicProduct(items[i])
 	}
-	var sales, payments bool
+	var now pg.Selling
 	if s.Store != nil {
-		sales, payments, err = s.Store.Available(c.ctx())
+		now, err = s.Store.Available(c.ctx())
 		if err != nil {
 			return err
 		}
 	}
-	return c.ok(map[string]any{"items": items, "sales": sales, "payments": payments, "simulation": s.TestCheckout != nil})
+	return c.ok(map[string]any{"items": items, "sales": now.Sales, "payments": now.Payments, "test": now.Test, "simulation": s.TestCheckout != nil})
 }
 
 func (s *Server) orders(c *call) error {

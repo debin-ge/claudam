@@ -184,7 +184,7 @@ test("只读: every change greyed with the reason", async ({ page, api }) => {
   await api.use("readOnly");
   for (const [path, names] of [
     [`/users/${ben.id}`, ["停用账号", "删除账号…"]],
-    ["/products", ["新增产品", "编辑"]],
+    ["/products", ["新增产品", "编辑", "修改开关", "更换测试环境的密钥…", "删掉测试环境的密钥…", "填写正式环境的密钥…"]],
     ["/orders", ["核对付款", "重试交付"]],
     ["/announcements", ["写公告…", "改…", "删除"]],
     ["/tenants/aB3xQ9", ["分给用户…"]],

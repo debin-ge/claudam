@@ -176,11 +176,12 @@ components:
     Catalog:
       type: object
       additionalProperties: false
-      required: [items, sales, payments, simulation]
+      required: [items, sales, payments, test, simulation]
       properties:
         items: {type: array, items: {$ref: "#/components/schemas/Product"}}
         sales: {type: boolean}
         payments: {type: boolean}
+        test: {type: boolean, description: Payments go to a test environment. No real card is charged}
         simulation: {type: boolean}
     Checkout:
       type: object

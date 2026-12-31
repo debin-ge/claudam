@@ -240,6 +240,12 @@ export const reasonLabels: Record<string, string> = {
   EnvironmentClosing: "环境正在删除或还没调度",
   Internal: "控制面内部错误，看控制面日志",
   RecoveryActive: "接管保护中，先核对订单再结束保护",
+  KeyRejected: "Stripe 不认这个接口密钥",
+  PermissionDenied: "接口密钥缺权限",
+  OtherAccount: "这个密钥看不到未结的订单，不是同一个 Stripe 账户",
+  ProviderInUse: "正在用这一套收款，先关掉收款或换另一套",
+  OrdersOpen: "还有订单没结，要靠这一套密钥核对",
+  WebhookMissing: "先填正式环境的通知签名密钥",
   UserDisabled: "这位用户停用了",
   TenantLimitReached: "这位用户的组数到了上限",
   OwnsTenants: "名下还有组、没完成的交接或未完成的订单",
@@ -308,6 +314,18 @@ export const cleanupOffLabels: Record<string, string> = {
   ScanGap: "到期扫描中断超过十分钟",
   ClockBack: "系统时钟往回跳了",
   BulkExpiry: "同一台宿主机上要销毁的环境太多",
+};
+
+/** Why the payment provider did not answer (02 §7.4). */
+export const paymentFaultLabels: Record<string, string> = {
+  Unreachable: "连不上 Stripe",
+  KeyRejected: "Stripe 不认接口密钥",
+  PermissionDenied: "接口密钥缺权限",
+  RateLimited: "请求太频繁",
+  ProviderError: "Stripe 自己出错",
+  RequestRefused: "Stripe 拒绝了请求",
+  SessionNotFound: "Stripe 没有这个收银台",
+  UntrustedAddress: "收银台地址不是 Stripe 的",
 };
 
 export const eventLabels: Record<string, string> = {

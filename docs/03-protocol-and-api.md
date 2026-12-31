@@ -701,6 +701,7 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 | `PATCH /api/v1/users/{id}` | `{disabled?, tenantLimit?}`。停用在同一个事务里作废全部会话和他名下各组的 Meridian 密钥，这些组的 Meridian 入口停着。恢复账号不恢复旧密钥。组数上限 0 到 20 |
 | `DELETE /api/v1/users/{id}?confirm=<用户标识>` | 删除账号，规则同用户自己注销 |
 | `/api/v1/products`、`/api/v1/orders`、`/api/v1/payments` | 产品维护、查单和异常处理、付款设置。详见[管理 OpenAPI](../api/public/openapi.yaml) |
+| `GET /api/v1/payments/stripe`；`PUT`、`DELETE /api/v1/payments/stripe/{mode}` | Stripe 的密钥，`mode` 是 `test` 或 `live`。`PUT` 正文 `{apiKey?, webhookSecret?}`，只写不读，不给的沿用。带 `apiKey` 时先向 Stripe 核对再保存，连不上回 503。`GET` 返回两套各自设了什么、要登记的回调地址、事件和接口版本。`DELETE` 要 `?confirm=stripe-test` 或 `stripe-live`。被挡的原因见 02 第 7.4 节 |
 | `PUT /api/v1/tenants/{id}/owner` | `{user: <用户标识>或 null}`。手动指派不受组数上限限制，不能给停用用户。相同归属幂等。现在没有归属的直接生效，200。跨用户转交或解除进入交接，202；重复提交相同目标返回进度，换目标 409 `OwnershipPending`；完成后再提交是 200。交接中只能把目标改成 `null`。`user` 必须给，不给的 400。返回 `{owner, ownership}`，同组详情。待删除、正在删除、已清除的组 409。这一组的内容怎么处理见 05 第 2.8 节 |
 | 组的 Meridian 入口 | 在第 4.6 节：`PUT …/services` 里标记，`PUT …/meridian/frozen` 停掉和恢复，`services.meridianKeys` 看有几把。没有管理员创建、查看、删除用户密钥的接口 |
 | `GET`、`PUT`、`DELETE /api/v1/system/mail`；`POST /api/v1/system/mail/test` | SMTP 的配置：`{host, port, security, username, password, from, fromName?}`。密码只写不读，返回里是 `passwordSet`；没配置时 `GET` 返回 `null`。修改时不给密码就沿用；换了服务器（`host`）或用户名必须重给密码，否则 400 `SchemaMissingField`。`DELETE` 要 `?confirm=mail`。测试：同样的正文加 `to`，发一封到这个地址，不保存配置，返回 `{result, code?}` |
@@ -967,3 +968,5 @@ M14。在 `/api/v1` 下，规矩同第 4.1、4.9 节，档在 11 第 6 节。用
 2026-12-29：第 4.5 节补轮换、编辑、删除、连接测试和质量检测。
 
 2026-12-29 · 明确代理导入校验、重新启用的状态和接管时的占用检查。
+
+2026-12-31：第 4.13 节加 Stripe 密钥的接口（14 第 5 节）。

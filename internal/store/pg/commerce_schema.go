@@ -87,6 +87,23 @@ ALTER TABLE orders ADD COLUMN reason text NOT NULL DEFAULT '';
 ALTER TABLE commerce_settings ADD COLUMN cleanup_off text NOT NULL DEFAULT '';
 `
 
+// Migration 24: the keys for Stripe, a test and a live set, and which
+// provider new orders go to. A dispute names a payment, not a checkout: its
+// events have an empty session_id.
+const commerceStripe = `
+CREATE TABLE stripe_keys (
+ mode text PRIMARY KEY CHECK(mode IN ('test','live')),
+ api_ct bytea NOT NULL, api_nonce bytea NOT NULL, restricted boolean NOT NULL,
+ hook_ct bytea, hook_nonce bytea,
+ old_hook_ct bytea, old_hook_nonce bytea, old_hook_until timestamptz,
+ key_id text NOT NULL, updated_at timestamptz NOT NULL,
+ CHECK((old_hook_ct IS NULL)=(old_hook_until IS NULL))
+);
+ALTER TABLE commerce_settings ADD COLUMN provider text NOT NULL DEFAULT 'stripe_test' CHECK(provider IN ('stripe_test','stripe_live')),
+ ADD COLUMN failure text NOT NULL DEFAULT '', ADD COLUMN failure_code text NOT NULL DEFAULT '', ADD COLUMN failed_at timestamptz;
+ALTER TABLE payment_events ADD COLUMN intent_id text NOT NULL DEFAULT '';
+`
+
 // A backup cannot authorize sales, provisioning or the destruction of a
 // tenant until the operator has reconciled it with the payment provider.
 const HoldCommerce = `UPDATE public.commerce_settings SET recovery=true, sales=false, payments=false, cleanup=false;`

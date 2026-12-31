@@ -32,6 +32,7 @@ import (
 	"claudam/internal/control/reqmeta"
 	"claudam/internal/control/scheduler"
 	"claudam/internal/control/status"
+	"claudam/internal/control/stripepay"
 	ccsync "claudam/internal/control/sync"
 	"claudam/internal/control/tenants"
 	"claudam/internal/resources"
@@ -44,10 +45,12 @@ const MaxBody = 8 << 20
 // Server is the public API.
 type Server struct {
 	Commerce *commerce.Service
-	DB       *pg.DB
-	Keys     *keys.Dir
-	Sync     *ccsync.Syncer
-	Enroll   *enroll.Enroller
+	// Stripe keeps the keys of the payment provider (14 §5.1).
+	Stripe *stripepay.Settings
+	DB     *pg.DB
+	Keys   *keys.Dir
+	Sync   *ccsync.Syncer
+	Enroll *enroll.Enroller
 	// Firewall runs firewall transactions (03 §3.3).
 	Firewall *fwconfirm.Confirmer
 	// Sched, Tenants and Status run the tenant lifecycle (M5).
@@ -165,8 +168,14 @@ func New(s *Server) *Server {
 	s.routesTakeover()
 	s.routesPortalAdmin()
 	s.routesPortalUsers()
+	if s.Stripe == nil && s.Keys != nil {
+		s.Stripe = &stripepay.Settings{DB: s.DB, Vault: s.Keys.Master, Now: s.Now}
+	}
 	if s.Commerce == nil {
 		s.Commerce = &commerce.Service{DB: s.DB, Sched: s.Sched, Tenants: s.Tenants, Now: s.Now}
+		if s.Stripe != nil {
+			s.Commerce.Providers = s.Stripe
+		}
 	}
 	s.Commerce.ReadOnly = s.ReadOnly
 	if s.Commerce.Log == nil {
@@ -510,7 +519,7 @@ func (s *Server) CheckHostWritable(ctx context.Context, host string) error {
 
 // redactKeys are removed from audited bodies (03 §4.1). Matching is by
 // substring, case-insensitive.
-var redactKeys = []string{"password", "secret", "privatekey", "token"}
+var redactKeys = []string{"password", "secret", "privatekey", "token", "apikey"}
 
 // redactExactKeys are removed by whole name, case-insensitive: an install
 // item's script (03 §4.10), wherever a body is audited without a handler's

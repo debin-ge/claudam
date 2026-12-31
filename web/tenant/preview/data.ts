@@ -67,6 +67,7 @@ export const privateKey = "（样子：真的页面上，这里是私钥的全�
 export const catalog: Catalog = {
   sales: true,
   payments: true,
+  test: false,
   simulation: true,
   items: [1, 3].map((months, i) => ({
     id: "prd_" + months,

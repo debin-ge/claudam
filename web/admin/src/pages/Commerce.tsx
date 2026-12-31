@@ -2,8 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { request } from "../api/client";
-import { useOrders, usePayments, useProducts, type Order, type Product, type PaymentStatus } from "../api/portal";
-import { Choose, TextField } from "../components/form";
+import { useOrders, usePayments, useProducts, useStripe, type Order, type Product, type PaymentStatus, type StripeSettings } from "../api/portal";
+import { Choose, ChooseField, TextField } from "../components/form";
 import { FormDialog } from "../components/FormDialog";
 import { Paging } from "../components/lists";
 import { OpButton, OpOutcome, refreshAfterChange, useOps, useWriteGate } from "../components/ops";
@@ -13,7 +13,8 @@ import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Field, FieldLabel } from "../components/ui/field";
 import { Textarea } from "../components/ui/textarea";
-import { cleanupOffLabels, reasonLabels } from "../lib/labels";
+import { cleanupOffLabels, paymentFaultLabels, reasonLabels } from "../lib/labels";
+import { modeNames, StripeSection } from "./Stripe";
 
 const units = (currency: string) => (currency === "JPY" ? 1 : 100);
 function price(p: Product) {
@@ -27,13 +28,37 @@ function Check({ value, set, children }: { value: boolean; set: (v: boolean) => 
     </FieldLabel>
   );
 }
-/** This build has no payment provider: the control plane refuses to turn payments on. */
-const unpaid = "这个版本还没有接入支付渠道";
+/** The chosen Stripe environment has no keys: the control plane refuses to turn payments on. */
+const unpaid = "还没有接入支付渠道";
+const anyone = "测试环境的假卡人人都能用：能登录用户端的人都能用它开出真环境，占用真的资源";
+const modeOf = (provider: string) => (provider === "stripe_live" ? "live" : "test");
+
+/** What the operator should know before anything else on this page. */
+function notice(s: PaymentStatus): string | undefined {
+  if (s.recovery) return "接管保护中：收款、交付和销毁都停着。核对订单和环境后结束保护，再逐个打开开关。";
+  if (s.mode === "mock") return "模拟支付，不产生真实扣款。";
+  if (s.mode === "off") return unpaid + "，收款、新购和自动销毁都不能打开。先在下面的「Stripe」一节填密钥。产品可以先建好，上架后用户看得到，但不能买。";
+  if (s.mode === "stripe_test" && s.payments) return "正在用测试环境收款，不产生真实扣款。" + anyone + "。";
+  return undefined;
+}
+
+function Fault({ status: s }: { status: PaymentStatus }) {
+  if (!s.failure) return <None text="没有" />;
+  const over = s.lastCheck && s.failedAt && s.lastCheck > s.failedAt;
+  return (
+    <span className={over ? undefined : "text-danger-text"}>
+      {paymentFaultLabels[s.failure] ?? s.failure} <code className="font-mono text-xs">{s.failureCode ? `${s.failure}/${s.failureCode}` : s.failure}</code> <Time at={s.failedAt} />
+      {over && <span className="text-xs text-muted-foreground">（之后核对正常）</span>}
+    </span>
+  );
+}
 
 export function ProductsPage() {
   const products = useProducts();
   const status = usePayments();
+  const stripe = useStripe();
   const gate = useWriteGate();
+  const keysSet = !!stripe.data && (stripe.data.test.keySet || stripe.data.live.keySet);
   const [editing, setEditing] = useState<Product | null | undefined>();
   const [settings, setSettings] = useState<PaymentStatus>();
   const [ending, setEnding] = useState(false);
@@ -44,15 +69,17 @@ export function ProductsPage() {
         {(s) => (
           <Section
             title="收款和到期处理"
-            description={s.recovery ? "接管保护中：收款、交付和销毁都停着。核对订单和环境后结束保护，再逐个打开开关。" : s.mode === "mock" ? "模拟支付，不产生真实扣款。" : s.mode === "off" ? unpaid + "，收款、新购和自动销毁都不能打开。产品可以先建好，上架后用户看得到，但不能买。" : undefined}
+            description={notice(s)}
           >
             <Fields
               rows={[
                 ["新购", s.sales ? "开放" : "暂停"],
                 ["收款", s.payments ? "开启" : "暂停"],
+                ["收款环境", s.mode === "mock" ? "模拟支付" : "Stripe " + modeNames[modeOf(s.provider)]],
                 ["自动销毁", s.cleanup ? "开启" : s.cleanupOff ? "已自动关闭：" + (cleanupOffLabels[s.cleanupOff] ?? s.cleanupOff) : "关闭"],
                 ["最近通知", <Time at={s.lastEvent} />],
                 ["最近核对", <Time at={s.lastCheck} />],
+                ["渠道故障", <Fault key="fault" status={s} />],
               ]}
             />
             {s.recovery ? (
@@ -65,8 +92,8 @@ export function ProductsPage() {
                 variant="outline"
                 className="mt-4 self-start"
                 // What is still on, as after restoring a backup, can be turned off.
-                disabled={gate.disabled || (s.mode === "off" && !s.payments && !s.sales && !s.cleanup)}
-                title={gate.reason ?? (s.mode === "off" ? unpaid : undefined)}
+                disabled={gate.disabled || (s.mode === "off" && !keysSet && !s.payments && !s.sales && !s.cleanup)}
+                title={gate.reason ?? (s.mode === "off" && !keysSet ? unpaid : undefined)}
                 onClick={() => setSettings(s)}
               >
                 修改开关
@@ -75,6 +102,7 @@ export function ProductsPage() {
           </Section>
         )}
       </Loaded>
+      <StripeSection collecting={status.data?.payments && status.data.mode.startsWith("stripe_") ? modeOf(status.data.mode) : null} />
       <Section title="产品列表" description="按排序值从小到大显示。">
         <Button size="sm" className="self-start" disabled={gate.disabled} title={gate.reason} onClick={() => setEditing(null)}>
           新增产品
@@ -111,7 +139,7 @@ export function ProductsPage() {
         </Loaded>
       </Section>
       {editing !== undefined && <ProductForm product={editing} close={() => setEditing(undefined)} />}
-      {settings && <Settings initial={settings} close={() => setSettings(undefined)} />}
+      {settings && <Settings initial={settings} stripe={stripe.data} close={() => setSettings(undefined)} />}
       {ending && <EndRecovery close={() => setEnding(false)} />}
     </>
   );
@@ -229,28 +257,62 @@ function EndRecovery({ close }: { close: () => void }) {
     </FormDialog>
   );
 }
-function Settings({ initial: s, close }: { initial: PaymentStatus; close: () => void }) {
+function Settings({ initial: s, stripe, close }: { initial: PaymentStatus; stripe?: StripeSettings; close: () => void }) {
   const qc = useQueryClient();
   const gate = useWriteGate();
   const [sales, setSales] = useState(s.sales);
   const [payments, setPayments] = useState(s.payments);
   const [cleanup, setCleanup] = useState(s.cleanup);
+  const [provider, setProvider] = useState(s.provider);
   const [confirm, setConfirm] = useState("");
+  const mock = s.mode === "mock";
+  const live = !mock && payments && provider === "stripe_live";
+  // Real money from now on: its own word.
+  const word = live && !(s.payments && s.provider === provider) ? "live" : "payments";
+  const keys = stripe?.[modeOf(provider)];
+  const invalid = !payments
+    ? sales || cleanup
+      ? "请先关闭新购和自动销毁"
+      : null
+    : mock
+      ? null
+      : !keys?.keySet
+        ? modeNames[modeOf(provider)] + "还没填接口密钥，不能收款"
+        : live && !keys.webhookSet
+          ? reasonLabels.WebhookMissing
+          : null;
   return (
     <FormDialog
       title="修改开关"
       submit="确认修改"
       api="PUT /api/v1/payments/settings"
       description="关闭新购仍可续费。关闭收款也会暂停自动销毁。"
-      invalid={s.mode === "off" && payments ? unpaid + "，只能关闭收款" : !payments && (sales || cleanup) ? "请先关闭新购和自动销毁" : confirm !== "payments" ? "请输入 payments 确认" : null}
+      invalid={invalid ?? (confirm !== word ? `请输入 ${word} 确认` : null)}
       blocked={gate.disabled}
       onClose={close}
       onSubmit={async () => {
-        await request("PUT", "/api/v1/payments/settings", { body: { payments, sales, cleanup, confirm } });
+        await request("PUT", "/api/v1/payments/settings", { body: { payments, sales, cleanup, confirm, ...(!mock && { provider }) } });
         await refreshAfterChange(qc);
         close();
       }}
     >
+      {!mock && (
+        <ChooseField
+          label="新订单的收款环境"
+          items={[
+            { value: "stripe_test", label: "测试环境：假卡，不扣钱" },
+            { value: "stripe_live", label: "正式环境：真实扣款" },
+          ]}
+          value={provider}
+          onValueChange={(v) => setProvider(v as PaymentStatus["provider"])}
+          hint="只影响新订单，原来的订单仍在原来的环境核对"
+        />
+      )}
+      {!mock && payments && provider === "stripe_test" && (
+        <p role="alert" className="text-sm text-danger-text">
+          {anyone}。先在系统页暂停注册，或确认只有自己的账号能登录。
+        </p>
+      )}
       <Check value={payments} set={setPayments}>
         启用收款
       </Check>
@@ -260,7 +322,7 @@ function Settings({ initial: s, close }: { initial: PaymentStatus; close: () => 
       <Check value={cleanup} set={setCleanup}>
         到期暂停并保留 7 天后自动进入销毁流程
       </Check>
-      <TextField label="输入 payments 确认" value={confirm} onValueChange={setConfirm} />
+      <TextField label={`输入 ${word} 确认`} value={confirm} onValueChange={setConfirm} />
     </FormDialog>
   );
 }

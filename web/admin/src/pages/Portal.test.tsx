@@ -6,9 +6,10 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Order } from "../api/portal";
-import { orders } from "../fixtures/portal";
+import { noKeys, orders, selling, stripeTest } from "../fixtures/portal";
 import { address, anna, ben } from "../fixtures/tenants";
 import { answer, encodeReply, fixtureTenants, hostile, scenarios, type Reply, type ScenarioName } from "../fixtures/scenarios";
+import { pickOption } from "../test-utils";
 import { AnnouncementsPage } from "./Announcements";
 import { PortalSettings } from "./PortalSettings";
 import { OrdersPage, ProductsPage } from "./Commerce";
@@ -210,14 +211,16 @@ describe("commerce", () => {
   });
   it("does not offer the switches without a payment provider, except to turn them off", async () => {
     const line = "GET /api/v1/payments/status";
-    const off = { mode: "off", payments: false, sales: false, cleanup: false, recovery: false };
-    serve("followUp", { [line]: { status: 200, body: off } });
+    const off = { mode: "off", provider: "stripe_test", payments: false, sales: false, cleanup: false, recovery: false };
+    const none = { "GET /api/v1/payments/stripe": { status: 200, body: { ...stripeTest, test: noKeys } } };
+    serve("followUp", { ...none, [line]: { status: 200, body: off } });
     const { unmount } = show(<ProductsPage />);
     expect(await screen.findByText(/还没有接入支付渠道，收款、新购和自动销毁都不能打开/)).toBeTruthy();
     expect(button("修改开关").disabled).toBe(true);
     unmount();
 
     const sent = serve("followUp", {
+      ...none,
       [line]: { status: 200, body: { ...off, payments: true } },
       "PUT /api/v1/payments/settings": { status: 200, body: off },
     });
@@ -229,8 +232,69 @@ describe("commerce", () => {
     fireEvent.click(within(box).getByRole("checkbox", { name: "启用收款" }));
     fireEvent.click(button("确认修改", box));
     await waitFor(() =>
-      expect(writes(sent)).toEqual([{ line: "PUT /api/v1/payments/settings", body: { payments: false, sales: false, cleanup: false, confirm: "payments" } }]),
+      expect(writes(sent)).toEqual([{ line: "PUT /api/v1/payments/settings", body: { payments: false, sales: false, cleanup: false, confirm: "payments", provider: "stripe_test" } }]),
     );
+  });
+  it("turns real payments on with their own word, once both live keys are set", async () => {
+    const stripeLine = "GET /api/v1/payments/stripe";
+    const live = { ...stripeTest.test, webhookSet: false };
+    for (const [keys, problem] of [
+      [noKeys, "正式环境还没填接口密钥，不能收款"],
+      [live, "先填正式环境的通知签名密钥"],
+      [{ ...live, webhookSet: true }, "请输入 live 确认"],
+    ] as const) {
+      const sent = serve("followUp", {
+        [stripeLine]: { status: 200, body: { ...stripeTest, live: keys } },
+        "PUT /api/v1/payments/settings": { status: 200, body: { ...selling, mode: "stripe_live", provider: "stripe_live" } },
+      });
+      const { unmount } = show(<ProductsPage />);
+      await press("修改开关");
+      const box = await screen.findByRole("form", { name: "修改开关" });
+      expect(within(box).getByRole("alert").textContent).toContain("能登录用户端的人都能用它开出真环境");
+      await pickOption(within(box).getByRole("combobox", { name: "新订单的收款环境" }), "正式环境：真实扣款");
+      expect(within(box).queryByRole("alert")).toBeNull();
+      expect(within(box).getByText(problem)).toBeTruthy();
+      if (problem.includes("live")) {
+        type("输入 live 确认", "live", box);
+        fireEvent.click(button("确认修改", box));
+        await waitFor(() =>
+          expect(writes(sent)).toEqual([{ line: "PUT /api/v1/payments/settings", body: { payments: true, sales: true, cleanup: false, confirm: "live", provider: "stripe_live" } }]),
+        );
+      }
+      unmount();
+    }
+  });
+  it("sends the Stripe keys once and forgets them, and says what a key lacks", async () => {
+    const put = "PUT /api/v1/payments/stripe/live";
+    const key = "rk_live_" + "abcdefghij";
+    const hook = "whsec_" + "abcdefghij";
+    const sent = serve("followUp", {
+      [put]: { status: 400, body: { error: { code: "SchemaInvalidValue", message: "this key lacks a permission", details: { field: "apiKey", reason: "PermissionDenied", permission: "Disputes: Read" } } } },
+    });
+    const { container } = show(<ProductsPage />);
+    await press("填写正式环境的密钥…");
+    const box = await screen.findByRole("form", { name: "填写正式环境的密钥" });
+    type("接口密钥", "rk_test_" + "abcdefghij", box);
+    expect(within(box).getByText("正式环境的接口密钥以 rk_live_ 或 sk_live_ 开头")).toBeTruthy();
+    type("接口密钥", ` ${key}\n`, box);
+    type("通知签名密钥", hook, box);
+    fireEvent.click(button("保存", box));
+    expect(await within(box).findByText("接口密钥缺权限：Disputes 读")).toBeTruthy();
+    expect(writes(sent)).toEqual([{ line: put, body: { apiKey: key, webhookSecret: hook } }]);
+    for (const label of ["接口密钥", "通知签名密钥"]) expect(within(box).getByLabelText<HTMLInputElement>(label).value).toBe("");
+    expect(container.ownerDocument.body.textContent).not.toContain(key);
+  });
+  it("shows the provider's last fault, and whether it is over", async () => {
+    const line = "GET /api/v1/payments/status";
+    const broken = { ...selling, failure: "RequestRefused", failureCode: "amount_too_small", failedAt: "2026-12-30T10:00:00Z", lastCheck: "2026-12-30T09:00:00Z" };
+    serve("followUp", { [line]: { status: 200, body: broken } });
+    const { unmount } = show(<ProductsPage />);
+    expect(await screen.findByText("RequestRefused/amount_too_small")).toBeTruthy();
+    expect(screen.queryByText("（之后核对正常）")).toBeNull();
+    unmount();
+    serve("followUp", { [line]: { status: 200, body: { ...broken, lastCheck: "2026-12-30T11:00:00Z" } } });
+    show(<ProductsPage />);
+    expect(await screen.findByText("（之后核对正常）")).toBeTruthy();
   });
   it("tells on the overview and the products page that the deletion turned itself off", async () => {
     const line = "GET /api/v1/status";

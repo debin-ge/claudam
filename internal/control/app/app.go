@@ -35,6 +35,7 @@ import (
 	"claudam/internal/control/portalenv"
 	"claudam/internal/control/scheduler"
 	"claudam/internal/control/status"
+	"claudam/internal/control/stripepay"
 	ccsync "claudam/internal/control/sync"
 	"claudam/internal/control/tenants"
 	"claudam/internal/resources"
@@ -102,6 +103,8 @@ type Config struct {
 	MailSender *mailer.Sender
 	// Google is where Google sign-in goes (tests; zero: Google).
 	Google googleid.Endpoints
+	// StripeAPI is where Stripe is (tests; empty: Stripe).
+	StripeAPI string
 	// TunePortal adjusts the portal before it is built (tests).
 	TunePortal func(*portal.Server)
 }
@@ -407,7 +410,11 @@ func Open(ctx context.Context, cfg Config, log *slog.Logger) (*App, error) {
 	if cfg.UserOrigin != "" {
 		a.PortalSettings.RedirectURI = portal.RedirectURI(cfg.UserOrigin)
 	}
-	a.API = api.New(&api.Server{PortalSettings: a.PortalSettings, Backups: a.Backups, DB: db, Keys: k, Sync: a.Sync, Enroll: a.Enroll, Firewall: a.Firewall, Jobs: a.jobs, Log: log,
+	stripe := &stripepay.Settings{DB: db, Vault: k.Master, Origin: cfg.UserOrigin, API: cfg.StripeAPI}
+	if cfg.UserOrigin != "" {
+		stripe.WebhookURL = portal.WebhookURL(cfg.UserOrigin)
+	}
+	a.API = api.New(&api.Server{PortalSettings: a.PortalSettings, Stripe: stripe, Backups: a.Backups, DB: db, Keys: k, Sync: a.Sync, Enroll: a.Enroll, Firewall: a.Firewall, Jobs: a.jobs, Log: log,
 		Version: version.Version, LocalHosts: cfg.LocalHosts, PublicHosts: cfg.PublicHosts, Sched: a.Sched, Tenants: a.Tenants, Status: a.Status,
 		DeleteGrace: cfg.DeleteGrace, AccessPoints: &accesspoint.Service{DB: db, Vault: k.Master, Kick: kick},
 		SessionIdle: cfg.SessionIdle, SessionMax: cfg.SessionMax, ReadSessionIdle: cfg.ReadSessionIdle, ReadSessionMax: cfg.ReadSessionMax})
@@ -565,6 +572,7 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	go a.Sync.Run(ctx)
 	go a.runJobs(ctx)
+	go a.API.Commerce.Loop(ctx, a.jobInterval())
 	go a.Backups.Run(ctx)
 	go a.Access.Run(ctx)
 	if a.Portal != nil {
@@ -591,15 +599,18 @@ func (a *App) reloadRoutes(ctx context.Context, host string) {
 	}
 }
 
+func (a *App) jobInterval() time.Duration {
+	if a.Cfg.JobInterval > 0 {
+		return a.Cfg.JobInterval
+	}
+	return time.Minute
+}
+
 // runJobs runs the tenant jobs once a minute (01 §5.6): the service routes, rescheduling,
 // expired deletion grace, re-evaluation, idempotency key cleanup, event
 // retention and dead session cleanup.
 func (a *App) runJobs(ctx context.Context) {
-	every := a.Cfg.JobInterval
-	if every <= 0 {
-		every = time.Minute
-	}
-	t := time.NewTicker(every)
+	t := time.NewTicker(a.jobInterval())
 	defer t.Stop()
 	for {
 		a.RunJobsOnce(ctx)
@@ -619,7 +630,7 @@ func (a *App) RunJobsOnce(ctx context.Context) {
 	}{
 		// First: until it ran once, every service address answers 503.
 		{"service-routes", a.Routes.Reload}, {"meridian-key-uses", a.saveKeyUses},
-		{"commerce", a.API.Commerce.Run}, {"reschedule", a.Sched.Reschedule}, {"expire-deletions", a.Tenants.ExpireDeletions},
+		{"terms", a.API.Commerce.RunTerms}, {"reschedule", a.Sched.Reschedule}, {"expire-deletions", a.Tenants.ExpireDeletions},
 		{"reevaluate", a.Status.ReevaluateAll}, {"idempotency-cleanup", a.Sched.CleanupKeys},
 		{"event-retention", a.PruneEvents}, {"session-cleanup", a.API.PruneSessions}, {"user-session-cleanup", a.pruneUserSessions},
 	} {

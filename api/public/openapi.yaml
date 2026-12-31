@@ -214,13 +214,15 @@ components:
         sales: {type: boolean}
         payments: {type: boolean}
         cleanup: {type: boolean}
-        confirm: {type: string}
+        provider: {type: string, enum: [stripe_test, stripe_live], description: Where new orders are paid; kept when absent}
+        confirm: {type: string, enum: [payments, live], description: live when this starts to collect real payments}
     PaymentStatus:
       type: object
       additionalProperties: false
-      required: [mode, sales, payments, cleanup, recovery]
+      required: [mode, provider, sales, payments, cleanup, recovery]
       properties:
-        mode: {type: string}
+        mode: {type: string, description: "What collects now: stripe_test, stripe_live, or off when the chosen one has no keys"}
+        provider: {type: string, enum: [stripe_test, stripe_live], description: The chosen one}
         sales: {type: boolean}
         payments: {type: boolean}
         cleanup: {type: boolean}
@@ -228,6 +230,30 @@ components:
         cleanupOff: {type: string, enum: [ScanGap, ClockBack, BulkExpiry], description: Why the automatic deletion turned itself off}
         lastEvent: {type: string, format: date-time}
         lastCheck: {type: string, format: date-time}
+        failure: {type: string, enum: [Unreachable, KeyRejected, PermissionDenied, RateLimited, ProviderError, RequestRefused, SessionNotFound, UntrustedAddress], description: The provider's last fault (02 §7.4)}
+        failureCode: {type: string, description: "The provider's own word for it, such as amount_too_small"}
+        failedAt: {type: string, format: date-time}
+    StripeKeys:
+      type: object
+      description: One Stripe environment, without its keys (14 §5.1)
+      additionalProperties: false
+      required: [keySet, restricted, webhookSet]
+      properties:
+        keySet: {type: boolean}
+        restricted: {type: boolean, description: The API key is a restricted one}
+        webhookSet: {type: boolean}
+        oldWebhookUntil: {type: string, format: date-time, description: The signing secret before this one is good until then}
+        updatedAt: {type: string, format: date-time}
+    StripeSettings:
+      type: object
+      additionalProperties: false
+      required: [test, live, webhookUrl, events, apiVersion]
+      properties:
+        test: {$ref: "#/components/schemas/StripeKeys"}
+        live: {$ref: "#/components/schemas/StripeKeys"}
+        webhookUrl: {type: [string, "null"], description: The address to register with Stripe; null while the user portal is off}
+        events: {type: array, items: {type: string}, description: The events to register for}
+        apiVersion: {type: string}
     TenantOwnership:
       type: object
       description: Who a tenant belongs to, and how far a handover is (05 §2.8)
@@ -1989,6 +2015,43 @@ paths:
         "200":
           description: OK
           content: {application/json: {schema: {$ref: "#/components/schemas/PaymentStatus"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/payments/stripe:
+    get:
+      summary: Which Stripe keys are set, and what to register with Stripe (14 §5)
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/StripeSettings"}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/payments/stripe/{mode}:
+    parameters:
+      - {name: mode, in: path, required: true, description: test or live, schema: {type: string, pattern: "^(test|live)$"}}
+    put:
+      summary: Set the keys of one environment; what is absent is kept. A new API key is tried with Stripe first. Sessions - tier 2 with reauthentication (11 §6)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                apiKey: {type: string}
+                webhookSecret: {type: string}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/StripeSettings"}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      summary: Forget the keys of one environment. 409 ProviderInUse while payments go there, OrdersOpen while orders still have to be looked up. Sessions - tier 2 with reauthentication (11 §6)
+      parameters:
+        - {name: confirm, in: query, required: true, schema: {type: string, enum: [stripe-test, stripe-live]}}
+      responses:
+        "200":
+          description: OK
+          content: {application/json: {schema: {$ref: "#/components/schemas/StripeSettings"}}}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/payments/end-recovery:
     post:

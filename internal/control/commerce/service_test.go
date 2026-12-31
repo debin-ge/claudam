@@ -58,7 +58,7 @@ func setup(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &commerce.Service{DB: e.DB, Tenants: e.Tenants, Sched: e.Sched, Now: e.Now, Provider: m}
+	s := &commerce.Service{DB: e.DB, Tenants: e.Tenants, Sched: e.Sched, Now: e.Now, Providers: commerce.Only{Provider: m}}
 	_, err = e.DB.SaveProduct(e.Ctx, "prd_a", 0, pg.ProductInput{Name: "sample", Months: 1, Amount: 500, Currency: "USD", AllowNew: true, AllowRenew: true, Published: true})
 	if err != nil {
 		t.Fatal(err)
@@ -232,13 +232,13 @@ func (p timeout) Create(ctx context.Context, o pg.OrderRecord) (commerce.Receipt
 }
 func TestTimeoutAndMismatch(t *testing.T) {
 	e := setup(t)
-	e.s.Provider = timeout{e.m}
+	e.s.Providers = commerce.Only{Provider: timeout{e.m}}
 	x, err := e.buy("a", "timeout-key", "")
 	e.must(err)
 	if x.URL != "" {
 		t.Fatal(x)
 	}
-	e.s.Provider = e.m
+	e.s.Providers = commerce.Only{Provider: e.m}
 	e.Exec("UPDATE mock_sessions SET state='Paid',amount=1")
 	e.Advance(3 * time.Minute)
 	e.must(e.s.Run(e.Ctx))
@@ -489,7 +489,7 @@ func TestBulkExpiryStopsCleanup(t *testing.T) {
 // to the order. A retry uses the original reference and looks it up once.
 func TestNotifyBeforeBinding(t *testing.T) {
 	e := setup(t)
-	e.s.Provider = timeout{e.m}
+	e.s.Providers = commerce.Only{Provider: timeout{e.m}}
 	x, err := e.buy("a", "early-notification", "")
 	e.must(err)
 	id := x.Order.ID
@@ -497,7 +497,7 @@ func TestNotifyBeforeBinding(t *testing.T) {
 	e.must(e.DB.Pool.QueryRow(e.Ctx, `UPDATE mock_sessions SET state='Paid' WHERE ref=$1 RETURNING id`, id).Scan(&session))
 	body, sig := e.m.Sign(commerce.Event{ID: "early", Session: session, Kind: "mock.checkout"})
 	e.must(e.s.Webhook(e.Ctx, body, sig))
-	e.s.Provider = e.m
+	e.s.Providers = commerce.Only{Provider: e.m}
 	e.Advance(2 * time.Minute)
 	e.must(e.s.Run(e.Ctx))
 	if o := e.order(id); o.EnvironmentID == "" || o.SessionID != session || o.State != "Paid" {
@@ -525,7 +525,7 @@ func TestCrossModePayment(t *testing.T) {
 	e.must(err)
 	id := x.Order.ID
 	e.must(e.m.Pay(e.Ctx, "a", id, "Paid"))
-	e.s.Provider = wrongMode{e.m}
+	e.s.Providers = commerce.Only{Provider: wrongMode{e.m}}
 	e.Advance(2 * time.Minute)
 	e.must(e.s.Run(e.Ctx))
 	if o := e.order(id); o.Issue != "PaymentMismatch" || !o.Held || o.EnvironmentID != "" {

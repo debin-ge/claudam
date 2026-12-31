@@ -2289,6 +2289,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payments/stripe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which Stripe keys are set, and what to register with Stripe (14 §5) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StripeSettings"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/stripe/{mode}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description test or live */
+                mode: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the keys of one environment; what is absent is kept. A new API key is tried with Stripe first. Sessions - tier 2 with reauthentication (11 §6) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description test or live */
+                    mode: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        apiKey?: string;
+                        webhookSecret?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StripeSettings"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        post?: never;
+        /** Forget the keys of one environment. 409 ProviderInUse while payments go there, OrdersOpen while orders still have to be looked up. Sessions - tier 2 with reauthentication (11 §6) */
+        delete: {
+            parameters: {
+                query: {
+                    confirm: "stripe-test" | "stripe-live";
+                };
+                header?: never;
+                path: {
+                    /** @description test or live */
+                    mode: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StripeSettings"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/end-recovery": {
         parameters: {
             query?: never;
@@ -5134,10 +5247,25 @@ export interface components {
             sales: boolean;
             payments: boolean;
             cleanup: boolean;
-            confirm: string;
+            /**
+             * @description Where new orders are paid; kept when absent
+             * @enum {string}
+             */
+            provider?: "stripe_test" | "stripe_live";
+            /**
+             * @description live when this starts to collect real payments
+             * @enum {string}
+             */
+            confirm: "payments" | "live";
         };
         PaymentStatus: {
+            /** @description What collects now: stripe_test, stripe_live, or off when the chosen one has no keys */
             mode: string;
+            /**
+             * @description The chosen one
+             * @enum {string}
+             */
+            provider: "stripe_test" | "stripe_live";
             sales: boolean;
             payments: boolean;
             cleanup: boolean;
@@ -5152,6 +5280,38 @@ export interface components {
             lastEvent?: string;
             /** Format: date-time */
             lastCheck?: string;
+            /**
+             * @description The provider's last fault (02 §7.4)
+             * @enum {string}
+             */
+            failure?: "Unreachable" | "KeyRejected" | "PermissionDenied" | "RateLimited" | "ProviderError" | "RequestRefused" | "SessionNotFound" | "UntrustedAddress";
+            /** @description The provider's own word for it, such as amount_too_small */
+            failureCode?: string;
+            /** Format: date-time */
+            failedAt?: string;
+        };
+        /** @description One Stripe environment, without its keys (14 §5.1) */
+        StripeKeys: {
+            keySet: boolean;
+            /** @description The API key is a restricted one */
+            restricted: boolean;
+            webhookSet: boolean;
+            /**
+             * Format: date-time
+             * @description The signing secret before this one is good until then
+             */
+            oldWebhookUntil?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        StripeSettings: {
+            test: components["schemas"]["StripeKeys"];
+            live: components["schemas"]["StripeKeys"];
+            /** @description The address to register with Stripe; null while the user portal is off */
+            webhookUrl: string | null;
+            /** @description The events to register for */
+            events: string[];
+            apiVersion: string;
         };
         /** @description Who a tenant belongs to, and how far a handover is (05 §2.8) */
         TenantOwnership: {

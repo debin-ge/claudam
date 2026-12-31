@@ -1,8 +1,8 @@
 // The real pages, as they are in the web image, against fixed answers
 // (12 §8.3, §10): what they ask for, what they say, and where they go.
 import { TERMS_VERSION } from "../src/lib/terms";
-import { announcements, meridian, privateKey, order, secondEnvironment } from "../preview/data";
-import type { ApiKey, Environment } from "../src/api/types";
+import { announcements, catalog, meridian, privateKey, order, secondEnvironment } from "../preview/data";
+import type { ApiKey, Environment, Order } from "../src/api/types";
 import { environment, expect, looksRight, refuse, test } from "./backend";
 
 const queued: Environment = {
@@ -405,6 +405,55 @@ test("more than one environment, and one that is not there", async ({ page, api 
   await page.goto("/environments/apply");
   await expect(page).toHaveURL(/\/products$/);
   await expect(page.getByText("最多可以有")).toHaveCount(0);
+});
+
+test("paying at Stripe: there, back, and asked once", async ({ page, api, baseURL }) => {
+  const stripe = "https://checkout.stripe.com/c/pay/cs_test_1";
+  const mine: Order = { ...order, id: "ord_pay", progress: "Waiting" };
+  const path = "/orders/" + mine.id;
+  let paid = false;
+  const now = (): Order => (paid ? { ...mine, state: "Paid", progress: "Preparing", paidAt: mine.createdAt } : mine);
+  api.login();
+  api.leaves = "https://checkout.stripe.com/";
+  await page.route("https://checkout.stripe.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: `<a href="${baseURL}${path}?checkout=done">paid</a>` }),
+  );
+  api.on("GET /products", () => ({ body: { ...catalog, simulation: false, test: true } }));
+  api.on("POST /orders", () => ({ status: 201, body: { order: mine, url: stripe } }));
+  api.on("GET " + path, () => ({ body: now() }));
+  api.on(`POST ${path}/reconcile`, () => ({ body: { order: now() } }));
+  await page.goto("/purchase/prd_1");
+  const main = page.getByRole("main");
+  await expect(main.getByText("测试付款 · 不会真实扣款")).toBeVisible();
+  await expect(main.getByText("转到 Stripe 的页面")).toBeVisible();
+  await looksRight(page);
+  await main.getByRole("button", { name: "提交订单并支付" }).click();
+  await expect(page).toHaveURL(stripe);
+  // The way back leads to the order, not to the form that made it.
+  await page.goBack();
+  await expect(page).toHaveURL(baseURL + path);
+  await expect(main.getByRole("button", { name: "继续支付" })).toBeEnabled();
+  await page.goForward();
+  paid = true;
+  await page.getByRole("link", { name: "paid" }).click();
+  await expect(main.getByText("准备中")).toBeVisible();
+  await expect(page).toHaveURL(baseURL + path);
+  expect(api.changes.filter((a) => a.includes("reconcile"))).toHaveLength(1);
+  const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+  expect(kept).not.toContain("stripe");
+});
+
+test("an address that is not Stripe's is not followed", async ({ page, api, baseURL }) => {
+  const path = "/orders/" + order.id;
+  api.login();
+  api.on("GET /products", () => ({ body: { ...catalog, simulation: false } }));
+  api.on("GET " + path, () => ({ body: order }));
+  api.on(`POST ${path}/checkout`, () => ({ body: { order, url: "https://checkout.stripe.com.example/c" } }));
+  await page.goto(path);
+  await page.getByRole("button", { name: "继续支付" }).click();
+  await expect.poll(() => api.changes.length).toBe(1);
+  await expect(page.getByRole("button", { name: "继续支付" })).toBeEnabled();
+  await expect(page).toHaveURL(baseURL + path);
 });
 
 test("the subscriptions: read, read again, and nothing old when they cannot be", async ({ page, api }) => {

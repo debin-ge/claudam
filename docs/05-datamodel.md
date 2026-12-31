@@ -1,6 +1,6 @@
 # 05 数据模型
 
-> 2026-12-30 · [购买与续费](14-commerce.md)更新　迁移 22 新增产品、订单、支付、事件、退款争议、服务期限、发放记录、提醒去重和运营开关。迁移 23 加 `orders.reason`（回查或交付没成的原因码）和 `commerce_settings.cleanup_off`（自动销毁自己关掉的原因码）。历史申请仅保留用于查询和注销清理。未完成新购占用配额。
+> 2026-12-30 · [购买与续费](14-commerce.md)更新　迁移 22 新增产品、订单、支付、事件、退款争议、服务期限、发放记录、提醒去重和运营开关。迁移 23 加 `orders.reason`（回查或交付没成的原因码）和 `commerce_settings.cleanup_off`（自动销毁自己关掉的原因码）。迁移 24 加 `stripe_keys`（第 2.7 节）、`commerce_settings` 的 `provider`（新订单用哪个渠道）和 `failure`、`failure_code`、`failed_at`（最近一次渠道故障）、`payment_events.intent_id`（争议通知的交易号，此时 `session_id` 是空串）。历史申请仅保留用于查询和注销清理。未完成新购占用配额。
 
 日期：2026-12-09（北京时间）
 配套：《01-architecture.md》v0.4、《02-resources.md》、《03-protocol-and-api.md》。
@@ -352,6 +352,7 @@ M14（《12-user-portal.md》），迁移 16 起，只加表、加列。迁移 1
 | **`tenant_resets`** | `id`、`tenant_id`、`host`、`user_id`、`at`。只追加，用来数用户的重装次数；满 7 天清 |
 | **`announcements`** | `id`、`title`、`body`、`starts_at`、`ends_at`、`created_at`、`updated_at` |
 | **`portal_settings`** | 只有一行。`registration_open`（默认假）；`smtp_host`、`smtp_port`、`smtp_security`、`smtp_username`、`smtp_password_ct`、`smtp_password_nonce`、`smtp_from`、`smtp_from_name`；`smtp_key_id`；`google_client_id`、`google_secret_ct`、`google_secret_nonce`、`google_key_id`；`version`、`updated_at`。两份密文分两次写，各记各的主密钥编号；加密时绑住表名和列名。`version` 每次改动加一，三样设置共用 |
+| **`stripe_keys`** | 每套环境一行，`mode`（主键，`test` 或 `live`）；`api_ct`、`api_nonce`；`restricted`（是不是受限密钥）；`hook_ct`、`hook_nonce`（通知的签名密钥，可空）；`old_hook_ct`、`old_hook_nonce`、`old_hook_until`（换下来的那把再认到什么时候）；`key_id`（一行里的密文一起重新加密，共用一个主密钥编号）；`updated_at` |
 | **`mail_outbox`** | 等着发的通知：`id`、`user_id`、`kind`、`data`（jsonb，不含链接、验证码、密钥）、`attempts`、`next_at`、`created_at`。发出或放弃后删掉这一行；删用户时一起删 |
 
 `user_sessions`、`mail_outbox` 的内容不进备份（`pg_dump` 的 `--exclude-table-data`，和 `sessions` 一样）：恢复出来不该让撤销过的会话复活，也不该把旧通知再发一遍。本节其余表进备份，密文列用主密钥加密。Meridian 的用户密钥也不进备份，见第 2.8 节。
@@ -669,3 +670,5 @@ agent 启动时发现库文件不存在或打不开：把坏文件改名留存�
 2026-12-29：第 2.4 节补代理轮换、编辑和删除的事务边界。
 
 2026-12-29 · 补充同时上报相同出口和停用后恢复轮换标记的处理。
+
+2026-12-31：迁移 24：`stripe_keys`、当前渠道、最近一次渠道故障、争议通知的交易号（14 第 5 节）。只加表、加列，旧版本照常能用这个库。

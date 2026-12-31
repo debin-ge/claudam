@@ -443,7 +443,8 @@ M14 另改这些地方：组列表和组详情加「归属」，详情里可以�
 | `PATCH /api/v1/users/{id}`（M14；停用、组数上限） | 一 | — | —（停用时写明他登录不了，名下各组的 Meridian 入口停着、密钥全部作废，组照常跑，SSH 要另外撤销公钥） |
 | `POST /api/v1/products`、`PATCH /api/v1/products/{id}`、`POST /api/v1/orders/{id}/reconcile`、`retry` | 一 | — | 只能重试原订单 |
 | `POST /api/v1/orders/{id}/hold`、`release`、`close` | 二 | 订单号 | 记录处理原因，恢复前核对。结案写明不会退款 |
-| `PUT /api/v1/payments/settings` | 二 | `payments` | 新购、收款、自动销毁分别控制 |
+| `PUT /api/v1/payments/settings` | 二 | `payments`；打开正式收款（原来没开，或原来选的是测试）是 `live` | 新购、收款、自动销毁分别控制，选新订单用测试还是正式环境。选测试时写明注册用户能用假卡开出真环境 |
+| `PUT`、`DELETE /api/v1/payments/stripe/{mode}`（都要重新验证） | 二 | 删除时 `?confirm=stripe-test`、`stripe-live` | 删除时输同样的字。密钥只写不读，提交后清空输入框 |
 | `POST /api/v1/payments/end-recovery` | 二 | `recovery` | 恢复备份或接管之后，核对完才结束保护。不打开任何开关 |
 | `PUT /api/v1/system/registration`；`POST /api/v1/announcements`、`PATCH`、`DELETE /api/v1/announcements/{id}`（M14） | 一 | — | —（打开注册时写明任何人都能注册） |
 | `DELETE /api/v1/users/{id}`（M14） | 二 | `?confirm=<用户标识>` | 用户的邮箱 |
@@ -700,3 +701,5 @@ M14 另改这些地方：组列表和组详情加「归属」，详情里可以�
 2026-12-29 · 代理重新启用时显示恢复的状态，总览与审批按可分配数量提示。
 
 2026-12-31：第 5 节产品页：没有接入支付渠道时不再让人填完「修改开关」才被拒，直接写明原因。
+
+2026-12-31：第 6 节加 Stripe 密钥的两个操作；产品页加「Stripe」一节，「修改开关」里选测试或正式环境（14 第 5 节）。

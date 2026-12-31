@@ -1,7 +1,7 @@
 // The user portal's side of the admin pages (M14, 03 §4.13): users, their
 // requests, announcements, and the settings of the system page. Addresses
 // are of example.com, some of them and most free text untrusted (11 §4.1).
-import type { Announcement, PortalGoogle, PortalMail, PortalRegistration, PortalUser } from "../api/portal";
+import type { Announcement, PaymentStatus, PortalGoogle, PortalMail, PortalRegistration, PortalUser, StripeKeys, StripeSettings } from "../api/portal";
 import type { AuditEntry, Page } from "../api/secondbatch";
 import { ago } from "./build";
 import type { Reply } from "./common";
@@ -165,6 +165,17 @@ export const portalGoogle: PortalGoogle = {
 };
 export const registrationClosed: PortalRegistration = { open: false, pilotEnabled: false };
 
+/** Test payments are on; nothing is set for real ones. */
+export const selling: PaymentStatus = { mode: "stripe_test", provider: "stripe_test", payments: true, sales: true, cleanup: false, recovery: false };
+export const noKeys: StripeKeys = { keySet: false, restricted: false, webhookSet: false };
+export const stripeTest: StripeSettings = {
+  test: { keySet: true, restricted: true, webhookSet: true, updatedAt: ago(3600) },
+  live: noKeys,
+  webhookUrl: "https://claudam.example/api/user/v1/webhooks/stripe",
+  events: ["checkout.session.completed", "checkout.session.expired", "charge.dispute.created"],
+  apiVersion: "2026-12-16.endive",
+};
+
 const enc = encodeURIComponent;
 
 export const portalReads: Record<string, Reply | Reply[]> = {
@@ -174,7 +185,8 @@ export const portalReads: Record<string, Reply | Reply[]> = {
   "GET /api/v1/users?state=Disabled&limit=50": ok(page(users.filter((u) => u.disabledAt))),
   "GET /api/v1/users?q=nobody&limit=50": ok(page([])),
   "GET /api/v1/users?q=nobody&limit=10": ok(page([])),
-  "GET /api/v1/payments/status": ok({ mode: "mock", payments: true, sales: true, cleanup: false, recovery: false }),
+  "GET /api/v1/payments/status": ok(selling),
+  "GET /api/v1/payments/stripe": ok(stripeTest),
   "GET /api/v1/products": ok({ items: [sample] }),
   "GET /api/v1/orders": ok(page(orders)),
   "GET /api/v1/orders?state=Attention&limit=50": ok(page(orders)),
@@ -213,6 +225,8 @@ export const portalTier2: Record<string, Reply | Reply[]> = {
   "DELETE /api/v1/system/mail?confirm=mail": { status: 204 },
   "PUT /api/v1/system/google-login": ok(portalGoogle),
   "DELETE /api/v1/system/google-login?confirm=google-login": { status: 204 },
+  "PUT /api/v1/payments/stripe/live": ok({ ...stripeTest, live: { keySet: true, restricted: true, webhookSet: false, updatedAt: ago(0) } }),
+  "DELETE /api/v1/payments/stripe/test?confirm=stripe-test": ok({ ...stripeTest, test: noKeys }),
 };
 
 /** Nothing set up and nobody there: the portal before 09 §16. */

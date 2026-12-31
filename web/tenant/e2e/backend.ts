@@ -39,6 +39,8 @@ export class Backend {
   subscriptions: Subscription[] | null = [maxPlan];
   /** Nothing answers. */
   down = false;
+  /** Where a page may send the browser. */
+  leaves = "";
   /** Every request with its body: "POST /session {…}". */
   readonly asked: string[] = [];
   private readonly answers = new Map<string, (body: Record<string, unknown>) => Answer>();
@@ -92,6 +94,7 @@ export const test = base.extend<{ api: Backend }>({
     const api = new Backend();
     const problems: string[] = [];
     page.on("request", (r) => {
+      if (api.leaves !== "" && r.isNavigationRequest() && r.url().startsWith(api.leaves)) return;
       if (!r.url().startsWith(`${origin}/`) && !r.url().startsWith("data:")) problems.push(`asks ${r.url()}`);
     });
     page.on("pageerror", (e) => problems.push(e.message));

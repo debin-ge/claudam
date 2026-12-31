@@ -5,7 +5,6 @@
 // prefilled, only in the dialog's own state, emptied when a save goes out
 // (as BackupRemote).
 import { useState, type ReactNode } from "react";
-import { CheckIcon, CopyIcon } from "lucide-react";
 import { ApiError } from "../api/client";
 import {
   deletePortalGoogle,
@@ -26,7 +25,8 @@ import { useStatus } from "../api/queries";
 import { ConfirmOp } from "../components/confirm";
 import { ChooseField, TextField } from "../components/form";
 import { FormDialog } from "../components/FormDialog";
-import { OpBar, OpButton, OpError, OpOutcome, useOps, useWriteGate, type Gate, type Ops } from "../components/ops";
+import { OpBar, OpButton, OpError, OpOutcome, useOps, useWriteGate, type Ops } from "../components/ops";
+import { CopyAddress, EditButton, Hint, refusedField } from "../components/settings";
 import { Fields, Loaded, None, Section } from "../components/status";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -190,34 +190,6 @@ function Mail() {
 }
 
 /** A button and what it opens; mounted only while open, so closing drops the secret. */
-function EditButton({ label, ops, gate, children }: { label: string; ops: Ops; gate: Gate; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const [wasGreyed, setWasGreyed] = useState(gate.disabled);
-  if (gate.disabled !== wasGreyed) {
-    setWasGreyed(gate.disabled);
-    if (gate.disabled) setOpen(false);
-  }
-  return (
-    <>
-      <Button type="button" size="sm" variant="outline" aria-expanded={open} disabled={gate.disabled || ops.pending} title={gate.reason} onClick={() => setOpen(true)}>
-        {label}…
-      </Button>
-      {open && !gate.disabled && children(() => setOpen(false))}
-    </>
-  );
-}
-
-const refusedField = (err: unknown): string | null => (err instanceof ApiError && typeof err.details.field === "string" ? err.details.field : null);
-
-function Hint({ children, bad }: { children?: ReactNode; bad?: string | null }) {
-  return (
-    <div className="flex flex-wrap gap-x-3">
-      {children && <span>{children}</span>}
-      {bad && <span className="text-danger-text">{bad}</span>}
-    </div>
-  );
-}
-
 function MailDialog({ stored, close, ops }: { stored: PortalMail | null; close: () => void; ops: Ops }) {
   const [f, setF] = useState<MailFields>(() => (stored === null ? emptyMail : fromMail(stored)));
   const [password, setPassword] = useState("");
@@ -404,7 +376,7 @@ function Google() {
               rows={[
                 ["客户端标识", g.clientId ? <code className="font-mono text-xs break-all">{g.clientId}</code> : <None text="没配置" />],
                 ...(g.clientId ? [["客户端密钥", g.secretSet ? <Badge variant="neutral">已设（不显示）</Badge> : <span className="text-danger-text">没设</span>] as [string, ReactNode]] : []),
-                ["回调地址", g.redirectUri ? <Callback uri={g.redirectUri} /> : <None text="用户端打开之后才有" />],
+                ["回调地址", g.redirectUri ? <CopyAddress uri={g.redirectUri} hint="在 Google 那边的「已获授权的重定向 URI」里登记这一条，一个字都不能差" /> : <None text="用户端打开之后才有" />],
               ]}
             />
             <OpBar gate={gate} inline>
@@ -437,31 +409,6 @@ function Google() {
       </Loaded>
       <OpOutcome ops={ops} />
     </Part>
-  );
-}
-
-function Callback({ uri }: { uri: string }) {
-  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(uri);
-      setCopied("ok");
-    } catch {
-      setCopied("failed");
-    }
-  };
-  return (
-    <span className="space-y-1">
-      <span className="flex flex-wrap items-center gap-2">
-        <code className="font-mono text-xs break-all">{uri}</code>
-        <Button type="button" size="xs" variant="outline" aria-label="复制回调地址" onClick={() => void copy()}>
-          {copied === "ok" ? <CheckIcon /> : <CopyIcon />}
-          复制
-        </Button>
-        {copied === "failed" && <span className="text-xs text-danger-text">浏览器不让复制，请手动选中</span>}
-      </span>
-      <span className="block text-xs text-muted-foreground">在 Google 那边的「已获授权的重定向 URI」里登记这一条，一个字都不能差</span>
-    </span>
   );
 }
 

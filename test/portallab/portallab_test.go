@@ -204,7 +204,7 @@ func (l *lab) control() string {
 				t.Fatal(err)
 			}
 			store := p.Store.(*commerce.Service)
-			store.Provider = m
+			store.Providers = commerce.Only{Provider: m}
 			p.TestCheckout = m.Checkout(store)
 			_, err = p.DB.SaveProduct(t.Context(), "prd_month", 0, pg.ProductInput{Name: "测试环境", Amount: 1500, Currency: "USD", Months: 1, Published: true, AllowNew: true, AllowRenew: true})
 			if err != nil {
