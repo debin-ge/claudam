@@ -21,14 +21,15 @@ function price(p: Product) {
 }
 function Check({ value, set, children }: { value: boolean; set: (v: boolean) => void; children: ReactNode }) {
   return (
-    <Field orientation="horizontal">
-      <FieldLabel>
-        <Checkbox checked={value} onCheckedChange={set} />
-        {children}
-      </FieldLabel>
-    </Field>
+    <FieldLabel className="items-start font-normal">
+      <Checkbox checked={value} onCheckedChange={set} className="mt-0.5" />
+      <span>{children}</span>
+    </FieldLabel>
   );
 }
+/** This build has no payment provider: the control plane refuses to turn payments on. */
+const unpaid = "这个版本还没有接入支付渠道";
+
 export function ProductsPage() {
   const products = useProducts();
   const status = usePayments();
@@ -43,7 +44,7 @@ export function ProductsPage() {
         {(s) => (
           <Section
             title="收款和到期处理"
-            description={s.recovery ? "接管保护中：收款、交付和销毁都停着。核对订单和环境后结束保护，再逐个打开开关。" : s.mode === "mock" ? "模拟支付，不产生真实扣款。" : "尚未配置支付服务。"}
+            description={s.recovery ? "接管保护中：收款、交付和销毁都停着。核对订单和环境后结束保护，再逐个打开开关。" : s.mode === "mock" ? "模拟支付，不产生真实扣款。" : s.mode === "off" ? unpaid + "，收款、新购和自动销毁都不能打开。产品可以先建好，上架后用户看得到，但不能买。" : undefined}
           >
             <Fields
               rows={[
@@ -55,11 +56,19 @@ export function ProductsPage() {
               ]}
             />
             {s.recovery ? (
-              <Button size="sm" variant="outline" className="mt-4" disabled={gate.disabled} title={gate.reason} onClick={() => setEnding(true)}>
+              <Button size="sm" variant="outline" className="mt-4 self-start" disabled={gate.disabled} title={gate.reason} onClick={() => setEnding(true)}>
                 结束接管保护…
               </Button>
             ) : (
-              <Button size="sm" variant="outline" className="mt-4" disabled={gate.disabled} title={gate.reason} onClick={() => setSettings(s)}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-4 self-start"
+                // What is still on, as after restoring a backup, can be turned off.
+                disabled={gate.disabled || (s.mode === "off" && !s.payments && !s.sales && !s.cleanup)}
+                title={gate.reason ?? (s.mode === "off" ? unpaid : undefined)}
+                onClick={() => setSettings(s)}
+              >
                 修改开关
               </Button>
             )}
@@ -67,7 +76,7 @@ export function ProductsPage() {
         )}
       </Loaded>
       <Section title="产品列表" description="按排序值从小到大显示。">
-        <Button size="sm" disabled={gate.disabled} title={gate.reason} onClick={() => setEditing(null)}>
+        <Button size="sm" className="self-start" disabled={gate.disabled} title={gate.reason} onClick={() => setEditing(null)}>
           新增产品
         </Button>
         <Loaded q={products}>
@@ -233,7 +242,7 @@ function Settings({ initial: s, close }: { initial: PaymentStatus; close: () => 
       submit="确认修改"
       api="PUT /api/v1/payments/settings"
       description="关闭新购仍可续费。关闭收款也会暂停自动销毁。"
-      invalid={!payments && (sales || cleanup) ? "请先关闭新购和自动销毁" : confirm !== "payments" ? "请输入 payments 确认" : null}
+      invalid={s.mode === "off" && payments ? unpaid + "，只能关闭收款" : !payments && (sales || cleanup) ? "请先关闭新购和自动销毁" : confirm !== "payments" ? "请输入 payments 确认" : null}
       blocked={gate.disabled}
       onClose={close}
       onSubmit={async () => {

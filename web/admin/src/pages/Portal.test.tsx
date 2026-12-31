@@ -208,6 +208,30 @@ describe("commerce", () => {
     fireEvent.click(button("结束保护", box));
     await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/payments/end-recovery", body: { reason: "逐笔核对过", confirm: "recovery" } }]));
   });
+  it("does not offer the switches without a payment provider, except to turn them off", async () => {
+    const line = "GET /api/v1/payments/status";
+    const off = { mode: "off", payments: false, sales: false, cleanup: false, recovery: false };
+    serve("followUp", { [line]: { status: 200, body: off } });
+    const { unmount } = show(<ProductsPage />);
+    expect(await screen.findByText(/还没有接入支付渠道，收款、新购和自动销毁都不能打开/)).toBeTruthy();
+    expect(button("修改开关").disabled).toBe(true);
+    unmount();
+
+    const sent = serve("followUp", {
+      [line]: { status: 200, body: { ...off, payments: true } },
+      "PUT /api/v1/payments/settings": { status: 200, body: off },
+    });
+    show(<ProductsPage />);
+    await press("修改开关");
+    const box = await screen.findByRole("form", { name: "修改开关" });
+    type("输入 payments 确认", "payments", box);
+    expect(button("确认修改", box).disabled).toBe(true);
+    fireEvent.click(within(box).getByRole("checkbox", { name: "启用收款" }));
+    fireEvent.click(button("确认修改", box));
+    await waitFor(() =>
+      expect(writes(sent)).toEqual([{ line: "PUT /api/v1/payments/settings", body: { payments: false, sales: false, cleanup: false, confirm: "payments" } }]),
+    );
+  });
   it("tells on the overview and the products page that the deletion turned itself off", async () => {
     const line = "GET /api/v1/status";
     const now = answer(scenarios.followUp, "GET", "/api/v1/status", 0)!;
