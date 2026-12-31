@@ -101,7 +101,6 @@ export function Purchase() {
 }
 
 function Confirmation({ product: p, env, simulation, term }: { product: Product; env?: string; simulation: boolean; term: Environment["term"] }) {
-  const { options } = useUser();
   const end = term?.state === "Active" && term.anchor && term.months ? new Date(term.anchor) : null;
   if (end) {
     const day = end.getUTCDate();
@@ -128,7 +127,7 @@ function Confirmation({ product: p, env, simulation, term }: { product: Product;
           到期前付款预计续至 <Time at={end.toISOString()} />
         </p>
       )}
-      {options.contact && <p className="text-sm text-muted-foreground">退款请联系 {options.contact}。</p>}
+      <p className="text-sm">付款后不支持退款，请先核对产品和时长。</p>
       {simulation && <ToneBadge tone="warning">模拟支付 · 不会扣款</ToneBadge>}
       {error}
       <div className="flex flex-wrap gap-2">
@@ -255,7 +254,7 @@ export function OrderDetail() {
                 </div>
               )
             )}
-            {options.contact && <p className="text-sm text-muted-foreground">如需退款，请附订单号联系 {options.contact}。</p>}
+            {options.contact && <p className="text-sm text-muted-foreground">对订单有疑问，请附订单号联系 {options.contact}。</p>}
           </>
         )}
       </Loaded>

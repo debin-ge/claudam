@@ -261,6 +261,7 @@ test("a visitor selects a term, signs in and returns to pay the original order",
   await page.getByLabel("密码").fill("sample-pass");
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "确认订单" })).toBeVisible();
+  await expect(page.getByText("付款后不支持退款，请先核对产品和时长。")).toBeVisible();
   await page.getByRole("button", { name: "提交订单并支付" }).click();
   await expect(page.getByRole("heading", { name: "模拟收银台" })).toBeVisible();
   await page.getByRole("link", { name: "暂不支付" }).click();

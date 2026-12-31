@@ -513,7 +513,7 @@ func (s *Service) apply(ctx context.Context, id string, r Receipt, now time.Time
 	return err
 }
 
-// Hold keeps an order from being delivered, for a refund at the provider.
+// Hold keeps an order from being delivered while its payment is in doubt.
 // Machines already being made are made, but the user does not get them.
 func (s *Service) Hold(ctx context.Context, id string) error {
 	return s.DB.Tx(ctx, func(tx pgx.Tx) error {

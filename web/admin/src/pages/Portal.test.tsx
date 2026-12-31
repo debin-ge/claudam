@@ -169,11 +169,11 @@ describe("commerce", () => {
     await press("人工结案");
     const box = await screen.findByRole("form", { name: "人工结案" });
     expect(box.textContent).toContain("结案不会退款");
-    type("处理原因", "已在渠道退款", box);
+    type("处理原因", "已在渠道核实", box);
     expect(button("确认", box).disabled).toBe(true);
     type("订单号确认", "ord_0", box);
     fireEvent.click(button("确认", box));
-    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/close", body: { reason: "已在渠道退款" } }]));
+    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/close", body: { reason: "已在渠道核实" } }]));
   });
   it("says why a delivery failed, and holds an order whose environment is being made", async () => {
     const waiting = { ...order, issue: "DeliveryPending", reason: "UserDisabled", environmentId: "aB3xQ9" };
@@ -187,10 +187,10 @@ describe("commerce", () => {
     expect(await screen.findByText("等待交付重试：这位用户停用了")).toBeTruthy();
     await press("暂停交付");
     const box = await screen.findByRole("form", { name: "暂停交付" });
-    type("处理原因", "用户要退款", box);
+    type("处理原因", "款项有疑问", box);
     type("订单号确认", "ord_0", box);
     fireEvent.click(button("确认", box));
-    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/hold", body: { reason: "用户要退款" } }]));
+    await waitFor(() => expect(writes(sent)).toEqual([{ line: "POST /api/v1/orders/ord_0/hold", body: { reason: "款项有疑问" } }]));
   });
   it("ends the recovery on its own, and offers no switch before", async () => {
     const status = { mode: "mock", payments: false, sales: false, cleanup: false, recovery: true };

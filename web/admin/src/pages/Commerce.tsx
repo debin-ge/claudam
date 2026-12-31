@@ -210,7 +210,7 @@ function EndRecovery({ close }: { close: () => void }) {
     >
       <p className="text-muted-foreground">先在支付渠道和这里逐项核对：</p>
       <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-        <li>备份时间前后的收款和退款，订单里都有</li>
+        <li>备份时间前后的收款，订单里都有</li>
         <li>已付款的订单没有重复，也没有缺环境</li>
         <li>付费环境的归属和到期时间正确</li>
       </ul>
@@ -468,8 +468,8 @@ function OrderItem({ o }: { o: Order }) {
           description={
             open !== "close"
               ? "不会退款或撤销已经生效的服务。请核对订单号。" +
-                (open === "hold" ? "暂停后不再交付给用户，正在准备的机器会继续装好等着。要退款的，先暂停再到支付渠道办。" : "")
-              : "结案不会退款，请先在支付渠道核实并处理完款项。" +
+                (open === "hold" ? "暂停后不再交付给用户，正在准备的机器会继续装好等着。" : "")
+              : "结案不会退款，请先在支付渠道核实这笔款项。" +
                 (o.startsAt
                   ? "服务不变，只清除这次异常。"
                   : "订单会关闭，不再交付。" + (o.kind === "Renew" ? "环境重新有 7 天续费期。" : o.environmentId ? "已开的环境需要另外销毁。" : ""))
